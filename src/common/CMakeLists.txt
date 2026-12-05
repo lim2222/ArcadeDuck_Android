@@ -101,7 +101,7 @@ if(APPLE)
   target_link_libraries(common PRIVATE ${COCOA_LIBRARY})
 endif()
 
-if(NOT WIN32 AND NOT APPLE)
+if(NOT WIN32 AND NOT APPLE AND NOT ANDROID)
   target_link_libraries(common PRIVATE libbacktrace::libbacktrace)
 endif()
 

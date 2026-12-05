@@ -33,6 +33,9 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#if defined(__ANDROID__)
+#include <sys/syscall.h>
+#endif
 #endif
 
 Log_SetChannel(MemMap);
@@ -628,7 +631,21 @@ std::string MemMap::GetFileMappingName(const char* prefix)
 void* MemMap::CreateSharedMemory(const char* name, size_t size, Error* error)
 {
   const bool is_anonymous = (!name || *name == 0);
-#if defined(__linux__) || defined(__FreeBSD__)
+#if defined(__ANDROID__)
+  // Android's bionic does not implement shm_open()/shm_unlink(), and
+  // memfd_create() is only available from API 30. The emulator is
+  // single-process, so an anonymous memfd (created via syscall to bypass the
+  // API-level guard) is sufficient for the core RAM mapping. The name is
+  // ignored because the mapping is never shared with another process.
+  (void)is_anonymous;
+  (void)name;
+  const int fd = static_cast<int>(syscall(__NR_memfd_create, "arcadeduck", 0));
+  if (fd < 0)
+  {
+    Error::SetErrno(error, "memfd_create() failed: ", errno);
+    return nullptr;
+  }
+#elif defined(__linux__) || defined(__FreeBSD__)
   const int fd = is_anonymous ? memfd_create("", 0) : shm_open(name, O_CREAT | O_EXCL | O_RDWR, 0600);
   if (fd < 0)
   {
@@ -649,7 +666,7 @@ void* MemMap::CreateSharedMemory(const char* name, size_t size, Error* error)
 #endif
 
   // use fallocate() to ensure we don't SIGBUS later on.
-#ifdef __linux__
+#if defined(__linux__) && !defined(__ANDROID__)
   if (fallocate(fd, 0, 0, static_cast<off_t>(size)) < 0)
   {
     Error::SetErrno(error, TinyString::from_format("fallocate({}) failed: ", size), errno);
@@ -664,8 +681,12 @@ void* MemMap::CreateSharedMemory(const char* name, size_t size, Error* error)
   {
     Error::SetErrno(error, TinyString::from_format("ftruncate({}) failed: ", size), errno);
     close(fd);
+#if !defined(__ANDROID__)
     if (!is_anonymous)
       shm_unlink(name);
+#else
+    (void)name;
+#endif
     return nullptr;
   }
 #endif
@@ -680,7 +701,13 @@ void MemMap::DestroySharedMemory(void* ptr)
 
 void MemMap::DeleteSharedMemory(const char* name)
 {
+#if !defined(__ANDROID__)
   shm_unlink(name);
+#else
+  // Anonymous memfd mappings are released when the descriptor is closed, so
+  // there is no named object to unlink on Android.
+  (void)name;
+#endif
 }
 
 void* MemMap::MapSharedMemory(void* handle, size_t offset, void* baseaddr, size_t size, PageProtect mode)

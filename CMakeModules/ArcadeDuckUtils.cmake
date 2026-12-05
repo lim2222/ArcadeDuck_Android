@@ -19,6 +19,8 @@ function(detect_operating_system)
 
 	if(WIN32)
 		message(STATUS "Building for Windows.")
+	elseif(ANDROID)
+		message(STATUS "Building for Android.")
 	elseif(APPLE AND NOT IOS)
 		message(STATUS "Building for MacOS.")
 	elseif(LINUX)
@@ -110,6 +112,14 @@ function(detect_page_size)
     return()
   endif()
 
+  # Android's page size is a runtime property (4KB or 16KB). Use a 16KB compile-time
+  # granule so the JIT works on 16KB-page devices; the runtime query is still used
+  # where the kernel requires an exact page size.
+  if(ANDROID)
+    set(HOST_PAGE_SIZE 16384 CACHE STRING "Reported host page size" FORCE)
+    return()
+  endif()
+
   if(NOT LINUX)
     # For universal Apple builds, we use preprocessor macros to determine page size.
     # Similar for Windows, except it's always 4KB.
@@ -149,6 +159,12 @@ endfunction()
 function(detect_cache_line_size)
   # This is only needed for ARM64, or if the user hasn't overridden it explicitly.
   if(NOT CPU_ARCH_ARM64 OR HOST_CACHE_LINE_SIZE)
+    return()
+  endif()
+
+  if(ANDROID)
+    # Most ARM64 Android devices use 64-byte cache lines. This only controls padding.
+    set(HOST_CACHE_LINE_SIZE 64 CACHE STRING "Reported host cache line size" FORCE)
     return()
   endif()
 

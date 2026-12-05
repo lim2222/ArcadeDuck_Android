@@ -1,0 +1,82 @@
+// SPDX-FileCopyrightText: 2026 lim2222
+// SPDX-License-Identifier: GPL-3.0
+//
+// JNI entry points for libarcadeduck.so. The Java/Kotlin side is expected to
+// declare a class named org.arcadeduck.ArcadeDuckNative with static native
+// methods matching the names below.
+
+#include "android_host.h"
+
+#include <android/native_window_jni.h>
+#include <jni.h>
+
+#include <string>
+
+namespace {
+
+std::string JStringToStdString(JNIEnv* env, jstring value)
+{
+  if (!value)
+    return {};
+
+  const char* chars = env->GetStringUTFChars(value, nullptr);
+  if (!chars)
+    return {};
+
+  std::string result(chars);
+  env->ReleaseStringUTFChars(value, chars);
+  return result;
+}
+
+jstring StdStringToJString(JNIEnv* env, const std::string& value)
+{
+  return env->NewStringUTF(value.c_str());
+}
+
+} // namespace
+
+// JNI_OnLoad is provided by SDL2's Android core, which is linked statically.
+// It caches the JavaVM and registers SDL's Java methods; defining our own here
+// would be a duplicate symbol.
+
+extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_init(JNIEnv* env, jclass clazz,
+                                                                                jstring data_root,
+                                                                                jstring resources_root)
+{
+  AndroidHost::SetFolders(JStringToStdString(env, data_root), JStringToStdString(env, resources_root));
+  return AndroidHost::Initialize() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_bootArcade(JNIEnv* env, jclass clazz,
+                                                                                      jstring rom_path)
+{
+  return AndroidHost::BootArcade(JStringToStdString(env, rom_path)) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_stop(JNIEnv* env, jclass clazz)
+{
+  AndroidHost::Stop();
+}
+
+extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_shutdown(JNIEnv* env, jclass clazz)
+{
+  AndroidHost::Shutdown();
+}
+
+extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setSurface(JNIEnv* env, jclass clazz,
+                                                                                  jobject surface, jint width,
+                                                                                  jint height)
+{
+  ANativeWindow* window = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
+  AndroidHost::SetNativeWindow(window, static_cast<u32>(width), static_cast<u32>(height));
+}
+
+extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_clearSurface(JNIEnv* env, jclass clazz)
+{
+  AndroidHost::ClearNativeWindow();
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_org_arcadeduck_ArcadeDuckNative_getLastError(JNIEnv* env, jclass clazz)
+{
+  return StdStringToJString(env, AndroidHost::GetLastError());
+}

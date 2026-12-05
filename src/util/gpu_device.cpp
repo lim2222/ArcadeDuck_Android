@@ -21,8 +21,13 @@
 
 #include "fmt/format.h"
 #include "imgui.h"
+#if !defined(__ANDROID__)
+// Shaderc and SPIRV-Cross are only used to transpile shaders for the Vulkan,
+// Metal and D3D backends. The Android build uses OpenGL ES and generates
+// GLSL ES directly, and the NDK does not provide these libraries.
 #include "shaderc/shaderc.h"
 #include "spirv_cross/spirv_cross_c.h"
+#endif
 #include "xxhash.h"
 
 Log_SetChannel(GPUDevice);
@@ -1234,6 +1239,8 @@ std::unique_ptr<GPUDevice> GPUDevice::CreateDeviceForAPI(RenderAPI api)
   }
 }
 
+#if !defined(__ANDROID__)
+
 #define SHADERC_FUNCTIONS(X)                                                                                           \
   X(shaderc_compiler_initialize)                                                                                       \
   X(shaderc_compiler_release)                                                                                          \
@@ -1764,3 +1771,5 @@ std::unique_ptr<GPUShader> GPUDevice::TranspileAndCreateShaderFromSource(
 
   return CreateShaderFromSource(stage, target_language, dest_source, entry_point, out_binary, error);
 }
+
+#endif // !defined(__ANDROID__)

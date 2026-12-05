@@ -1,7 +1,13 @@
 # Renderer options.
 option(ENABLE_OPENGL "Build with OpenGL renderer" ON)
-option(ENABLE_VULKAN "Build with Vulkan renderer" ON)
-option(BUILD_QT_FRONTEND "Build the Qt frontend" ON)
+if(ANDROID)
+  # Vulkan Android support is intentionally deferred until after the GLES surface path works.
+  option(ENABLE_VULKAN "Build with Vulkan renderer" OFF)
+  option(BUILD_QT_FRONTEND "Build the Qt frontend" OFF)
+else()
+  option(ENABLE_VULKAN "Build with Vulkan renderer" ON)
+  option(BUILD_QT_FRONTEND "Build the Qt frontend" ON)
+endif()
 option(BUILD_REGTEST "Build regression test runner" OFF)
 option(BUILD_TESTS "Build unit tests" OFF)
 

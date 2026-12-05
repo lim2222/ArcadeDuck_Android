@@ -8,6 +8,10 @@ if(WIN32 OR APPLE)
 endif()
 
 
+if(ANDROID)
+  add_subdirectory(arcadeduck-android)
+endif()
+
 if(BUILD_QT_FRONTEND)
   add_subdirectory(arcadeduck-qt)
 endif()

@@ -160,7 +160,7 @@ static constexpr u32 RECOMPILER_CODE_CACHE_ALLOCATION_SIZE = RECOMPILER_CODE_CAC
 // On Linux ARM32/ARM64, we use a dedicated section in the ELF for storing code.
 // This is because without ASLR, or on certain ASLR offsets, the sbrk() heap ends up immediately following the text/data
 // sections, which means there isn't a large enough gap to fit within range on ARM32.
-#if defined(__linux__) && (defined(CPU_ARCH_ARM32) || defined(CPU_ARCH_ARM64))
+#if defined(__linux__) && !defined(__ANDROID__) && (defined(CPU_ARCH_ARM32) || defined(CPU_ARCH_ARM64))
 #define USE_CODE_BUFFER_SECTION 1
 #ifdef __clang__
 #pragma clang section bss = ".jitstorage"

@@ -122,7 +122,12 @@ public:
   static constexpr u32 MIN_EXPANSION_BLOCK_SIZE = 256;
   static constexpr u32 MAX_EXPANSION_BLOCK_SIZE = 4096;
 
+#if defined(__ANDROID__)
+  // cubeb is not built for Android in this port; SDL2 provides the audio backend.
+  static constexpr AudioBackend DEFAULT_BACKEND = AudioBackend::SDL;
+#else
   static constexpr AudioBackend DEFAULT_BACKEND = AudioBackend::Cubeb;
+#endif
 
   struct DeviceInfo
   {

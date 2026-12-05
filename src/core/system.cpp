@@ -104,7 +104,12 @@ Log_SetChannel(System);
 #include <objbase.h>
 #endif
 
+// Discord RPC is not built for Android: there is no desktop Discord client to
+// talk to, and the Android dependency set omits discord-rpc. The remaining
+// optional features below are still enabled.
+#ifndef __ANDROID__
 #define ENABLE_DISCORD_PRESENCE 1
+#endif
 #define ENABLE_GDB_SERVER 1
 #define ENABLE_SOCKET_MULTIPLEXER 1
 #include "gdb_server.h"
@@ -443,6 +448,20 @@ bool System::Internal::PerformEarlyHardwareChecks(Error* error)
     Error::SetStringFmt(error, "Cannot determine size of page. Continuing with expectation of {} byte pages.",
                         runtime_host_page_size);
   }
+#if defined(__ANDROID__)
+  // Android devices may have 4KB or 16KB pages, but a single APK can only be
+  // built with one compile-time granule. A 16KB granule is a multiple of 4KB,
+  // so mmap/mprotect allocations remain correctly aligned on either device;
+  // the tradeoff is that code invalidation is coarser on 4KB devices.
+  else if (HOST_PAGE_SIZE < runtime_host_page_size || (HOST_PAGE_SIZE % runtime_host_page_size) != 0)
+  {
+    Error::SetStringFmt(
+      error, "Page size mismatch. This build was compiled with {} byte pages, but the system has {} byte pages.",
+      HOST_PAGE_SIZE, runtime_host_page_size);
+    CPUThreadShutdown();
+    return false;
+  }
+#else
   else if (HOST_PAGE_SIZE != runtime_host_page_size)
   {
     Error::SetStringFmt(
@@ -451,6 +470,7 @@ bool System::Internal::PerformEarlyHardwareChecks(Error* error)
     CPUThreadShutdown();
     return false;
   }
+#endif
 
   return true;
 }

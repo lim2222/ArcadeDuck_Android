@@ -35,10 +35,16 @@ detect_cache_line_size()
 include(ArcadeDuckBuildOptions)
 
 # Enable PIC on Linux, otherwise the builds do not support ASLR.
-if(LINUX OR BSD)
+if(LINUX OR BSD OR ANDROID)
   include(CheckPIESupported)
   check_pie_supported()
   set(CMAKE_POSITION_INDEPENDENT_CODE TRUE)
+endif()
+
+# Android 15+ devices may use 16KB pages. Request 16KB segment alignment so the
+# native library can be loaded on both 4KB and 16KB devices.
+if(ANDROID)
+  add_link_options("-Wl,-z,max-page-size=16384")
 endif()
 
 # Set _DEBUG macro for Debug builds.

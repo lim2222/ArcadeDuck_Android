@@ -59,8 +59,6 @@ add_library(util
   postprocessing.h
   postprocessing_shader.cpp
   postprocessing_shader.h
-  postprocessing_shader_fx.cpp
-  postprocessing_shader_fx.h
   postprocessing_shader_glsl.cpp
   postprocessing_shader_glsl.h
   shadergen.cpp
@@ -79,7 +77,14 @@ target_precompile_headers(util PRIVATE "pch.h")
 target_include_directories(util PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_include_directories(util PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_link_libraries(util PUBLIC common simpleini imgui)
-target_link_libraries(util PRIVATE libchdr JPEG::JPEG PNG::PNG WebP::libwebp ZLIB::ZLIB SoundTouch::SoundTouchDLL xxhash Zstd::Zstd reshadefx kissfft freesurround)
+target_link_libraries(util PRIVATE libchdr JPEG::JPEG PNG::PNG WebP::libwebp ZLIB::ZLIB SoundTouch::SoundTouchDLL xxhash Zstd::Zstd kissfft freesurround)
+if(NOT ANDROID)
+  target_sources(util PRIVATE
+    postprocessing_shader_fx.cpp
+    postprocessing_shader_fx.h
+  )
+  target_link_libraries(util PRIVATE reshadefx)
+endif()
 if(ENABLE_X11)
   target_compile_definitions(util PRIVATE "-DENABLE_X11=1")
   target_link_libraries(util PRIVATE X11::X11 X11::Xrandr)
@@ -114,12 +119,20 @@ if(ENABLE_OPENGL)
     target_link_libraries(util PRIVATE "opengl32.lib")
   endif()
 
-  if(LINUX OR BSD)
+  if(LINUX OR BSD OR ANDROID)
     target_sources(util PRIVATE
       opengl_context_egl.cpp
       opengl_context_egl.h
     )
     target_compile_definitions(util PRIVATE "-DENABLE_EGL=1")
+
+    if(ANDROID)
+      target_sources(util PRIVATE
+        opengl_context_egl_android.cpp
+        opengl_context_egl_android.h
+      )
+      target_link_libraries(util PRIVATE android EGL GLESv2 dl)
+    endif()
 
     if(ENABLE_X11)
       target_sources(util PRIVATE
@@ -173,18 +186,24 @@ if(ENABLE_VULKAN OR APPLE)
   target_include_directories(util PUBLIC ${SHADERC_INCLUDE_DIR})
 endif()
 
+if(NOT ANDROID)
   target_sources(util PRIVATE
     cubeb_audio_stream.cpp
-    sdl_audio_stream.cpp
-    sdl_input_source.cpp
-    sdl_input_source.h
   )
-  target_link_libraries(util PUBLIC
-    cubeb
-    SDL2::SDL2
-  )
-  # FFmpeg loaded dynamically on demand.
-  target_include_directories(util PUBLIC ${FFMPEG_INCLUDE_DIRS})
+  target_link_libraries(util PUBLIC cubeb)
+  target_compile_definitions(util PUBLIC "ENABLE_CUBEB=1")
+endif()
+
+target_sources(util PRIVATE
+  sdl_audio_stream.cpp
+  sdl_input_source.cpp
+  sdl_input_source.h
+)
+target_link_libraries(util PUBLIC
+  SDL2::SDL2
+)
+# FFmpeg loaded dynamically on demand.
+target_include_directories(util PUBLIC ${FFMPEG_INCLUDE_DIRS})
 
 if(WIN32)
   target_sources(util PRIVATE
@@ -226,6 +245,10 @@ if(WIN32)
   if("${CMAKE_BUILD_TYPE}" STREQUAL "Debug")
     target_link_libraries(util PRIVATE WinPixEventRuntime::WinPixEventRuntime)
   endif()
+elseif(ANDROID)
+  target_sources(util PRIVATE
+    platform_misc_android.cpp
+  )
 elseif(APPLE)
   include(AddMetalSources)
 
@@ -261,7 +284,13 @@ else()
   endif()
 endif()
 
-if(NOT WIN32)
+if(ANDROID)
+  # libcurl/TLS is deferred for the initial Android milestones. The null
+  # downloader lets achievements and cover lookups fail gracefully.
+  target_sources(util PRIVATE
+    http_downloader_null.cpp
+  )
+elseif(NOT WIN32)
   target_sources(util PRIVATE
     http_downloader_curl.cpp
     http_downloader_curl.h
@@ -308,8 +337,10 @@ function(add_util_resources target)
     set_target_properties(${target} PROPERTIES INSTALL_RPATH "$ORIGIN")
 
     # Copy dependency libraries to installation directory.
-    install_imported_dep_library(Shaderc::shaderc_shared)
-    install_imported_dep_library(spirv-cross-c-shared)
+    if(NOT ANDROID)
+      install_imported_dep_library(Shaderc::shaderc_shared)
+      install_imported_dep_library(spirv-cross-c-shared)
+    endif()
     install_imported_dep_library(SoundTouch::SoundTouchDLL)
   endif()
 endfunction()

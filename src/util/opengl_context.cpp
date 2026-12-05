@@ -27,6 +27,9 @@
 #ifdef ENABLE_X11
 #include "opengl_context_egl_x11.h"
 #endif
+#ifdef __ANDROID__
+#include "opengl_context_egl_android.h"
+#endif
 #endif
 #endif
 
@@ -34,7 +37,10 @@ Log_SetChannel(OpenGLContext);
 
 static bool ShouldPreferESContext()
 {
-#if !defined(_MSC_VER)
+#if defined(__ANDROID__)
+  // Android only provides OpenGL ES contexts.
+  return true;
+#elif !defined(_MSC_VER)
   const char* value = std::getenv("PREFER_GLES_CONTEXT");
   return (value && std::strcmp(value, "1") == 0);
 #else
@@ -156,6 +162,10 @@ std::unique_ptr<OpenGLContext> OpenGLContext::Create(const WindowInfo& wi, Error
 #if defined(ENABLE_WAYLAND)
   if (wi.type == WindowInfo::Type::Wayland)
     context = OpenGLContextEGLWayland::Create(wi, versions_to_try, error);
+#endif
+#if defined(__ANDROID__)
+  if (wi.type == WindowInfo::Type::Android)
+    context = OpenGLContextEGLAndroid::Create(wi, versions_to_try, error);
 #endif
   if (wi.type == WindowInfo::Type::Surfaceless)
     context = OpenGLContextEGL::Create(wi, versions_to_try, error);

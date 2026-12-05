@@ -77,9 +77,11 @@ std::vector<std::pair<std::string, std::string>> AudioStream::GetDriverNames(Aud
   std::vector<std::pair<std::string, std::string>> ret;
   switch (backend)
   {
+#ifdef ENABLE_CUBEB
     case AudioBackend::Cubeb:
       ret = GetCubebDriverNames();
       break;
+#endif
 
     default:
       break;
@@ -94,9 +96,11 @@ std::vector<AudioStream::DeviceInfo> AudioStream::GetOutputDevices(AudioBackend 
   std::vector<AudioStream::DeviceInfo> ret;
   switch (backend)
   {
+#ifdef ENABLE_CUBEB
     case AudioBackend::Cubeb:
       ret = GetCubebOutputDevices(driver, sample_rate);
       break;
+#endif
 
     default:
       break;
@@ -111,8 +115,10 @@ std::unique_ptr<AudioStream> AudioStream::CreateStream(AudioBackend backend, u32
 {
   switch (backend)
   {
+#ifdef ENABLE_CUBEB
     case AudioBackend::Cubeb:
       return CreateCubebAudioStream(sample_rate, parameters, driver_name, device_name, error);
+#endif
 
     case AudioBackend::SDL:
       return CreateSDLAudioStream(sample_rate, parameters, error);

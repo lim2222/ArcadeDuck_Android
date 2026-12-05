@@ -6,7 +6,9 @@
 #include "host.h"
 #include "imgui_manager.h"
 #include "postprocessing_shader.h"
+#ifndef __ANDROID__
 #include "postprocessing_shader_fx.h"
+#endif
 #include "postprocessing_shader_glsl.h"
 
 // TODO: Remove me
@@ -703,6 +705,7 @@ std::unique_ptr<PostProcessing::Shader> PostProcessing::TryLoadingShader(const s
   std::optional<std::string> resource_str;
 
   // Try reshade first.
+#ifndef __ANDROID__
   filename = Path::Combine(
     EmuFolders::Shaders,
     fmt::format("reshade" FS_OSPATH_SEPARATOR_STR "Shaders" FS_OSPATH_SEPARATOR_STR "{}.fx", shader_name));
@@ -712,6 +715,7 @@ std::unique_ptr<PostProcessing::Shader> PostProcessing::TryLoadingShader(const s
     if (shader->LoadFromFile(std::string(shader_name), filename.c_str(), only_config, error))
       return shader;
   }
+#endif
 
   filename = Path::Combine(EmuFolders::Shaders, fmt::format("{}.glsl", shader_name));
   if (FileSystem::FileExists(filename.c_str()))
@@ -721,6 +725,7 @@ std::unique_ptr<PostProcessing::Shader> PostProcessing::TryLoadingShader(const s
       return shader;
   }
 
+#ifndef __ANDROID__
   filename =
     fmt::format("shaders/reshade" FS_OSPATH_SEPARATOR_STR "Shaders" FS_OSPATH_SEPARATOR_STR "{}.fx", shader_name);
   resource_str = Host::ReadResourceFileToString(filename.c_str(), true);
@@ -733,6 +738,7 @@ std::unique_ptr<PostProcessing::Shader> PostProcessing::TryLoadingShader(const s
       return shader;
     }
   }
+#endif
 
   filename = fmt::format("shaders" FS_OSPATH_SEPARATOR_STR "{}.glsl", shader_name);
   resource_str = Host::ReadResourceFileToString(filename.c_str(), true);

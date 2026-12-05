@@ -182,9 +182,17 @@ std::unique_ptr<GPUShader> OpenGLDevice::CreateShaderFromSource(GPUShaderStage s
   const GPUShaderLanguage expected_language = IsGLES() ? GPUShaderLanguage::GLSLES : GPUShaderLanguage::GLSL;
   if (language != expected_language)
   {
+#if !defined(__ANDROID__)
     return TranspileAndCreateShaderFromSource(
       stage, language, source, entry_point, expected_language,
       ShaderGen::GetGLSLVersion(IsGLES() ? RenderAPI::OpenGLES : RenderAPI::OpenGL), out_binary, error);
+#else
+    // Android builds do not include the Shaderc/SPIRV-Cross transpiler. The
+    // GLES renderer generates GLSL ES directly, so this path is unreachable.
+    Error::SetStringFmt(error, "Cannot transpile shader from {} to {} on this platform.",
+                        ShaderLanguageToString(language), ShaderLanguageToString(expected_language));
+    return {};
+#endif
   }
 
   if (std::strcmp(entry_point, "main") != 0)

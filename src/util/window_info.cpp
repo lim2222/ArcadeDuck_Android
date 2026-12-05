@@ -161,6 +161,28 @@ std::optional<float> WindowInfo::QueryRefreshRateForWindow(const WindowInfo& wi)
   return ret;
 }
 
+#elif defined(__ANDROID__)
+
+#include <android/native_window.h>
+#include <dlfcn.h>
+
+std::optional<float> WindowInfo::QueryRefreshRateForWindow(const WindowInfo& wi)
+{
+  if (wi.type != Type::Android || !wi.window_handle)
+    return std::nullopt;
+
+  // ANativeWindow_getDefaultFrameRate() is only available from API 30. Resolve it
+  // at runtime so the same binary still runs on API 26 devices.
+  using GetDefaultFrameRateFn = float (*)(ANativeWindow*);
+  static const GetDefaultFrameRateFn get_default_frame_rate =
+    reinterpret_cast<GetDefaultFrameRateFn>(dlsym(RTLD_DEFAULT, "ANativeWindow_getDefaultFrameRate"));
+  if (!get_default_frame_rate)
+    return std::nullopt;
+
+  const float rate = get_default_frame_rate(static_cast<ANativeWindow*>(wi.window_handle));
+  return (rate > 0.0f) ? std::optional<float>(rate) : std::nullopt;
+}
+
 #elif defined(__APPLE__)
 
 #include "util/platform_misc.h"

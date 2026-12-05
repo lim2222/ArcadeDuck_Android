@@ -167,8 +167,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "MSDOS")
   message(STATUS "MSDOS is incompatible with gtest")
 endif()
 
-# Get version from core.h
-file(READ include/fmt/core.h core_h)
+# Get version from base.h (fmt >= 11 keeps the version macro there; older
+# releases only had it in core.h, so fall back to that).
+file(READ include/fmt/base.h core_h)
+if (NOT core_h MATCHES "FMT_VERSION ([0-9]+)([0-9][0-9])([0-9][0-9])")
+  file(READ include/fmt/core.h core_h)
+endif()
 if (NOT core_h MATCHES "FMT_VERSION ([0-9]+)([0-9][0-9])([0-9][0-9])")
   message(FATAL_ERROR "Cannot get FMT_VERSION from core.h.")
 endif ()

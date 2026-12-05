@@ -1,0 +1,711 @@
+// SPDX-FileCopyrightText: 2026 lim2222
+// SPDX-License-Identifier: GPL-3.0
+//
+// Android host implementation for the ArcadeDuck core. This is intentionally a
+// thin frontend: the Java/Kotlin activity owns the Surface and lifecycle, while
+// this file implements the Host callbacks the core expects and runs the
+// emulation on a dedicated CPU thread.
+
+#include "android_host.h"
+
+#include "core/achievements.h"
+#include "core/arcade/arcade_input.h"
+#include "core/arcade/arcade_save_state.h"
+#include "core/cpu_code_cache.h"
+#include "core/fullscreen_ui.h"
+#include "core/game_list.h"
+#include "core/gpu.h"
+#include "core/host.h"
+#include "core/settings.h"
+#include "core/system.h"
+#include "core/timing_event.h"
+
+#include "common/crash_handler.h"
+#include "common/error.h"
+#include "common/file_system.h"
+#include "common/log.h"
+#include "common/memory_settings_interface.h"
+#include "common/path.h"
+#include "common/string_util.h"
+
+#include "util/audio_stream.h"
+#include "util/gpu_device.h"
+#include "util/imgui_fullscreen.h"
+#include "util/imgui_manager.h"
+#include "util/input_manager.h"
+#include "util/platform_misc.h"
+#include "util/window_info.h"
+
+#include <android/log.h>
+
+#include <array>
+#include <atomic>
+#include <condition_variable>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <functional>
+#include <future>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+Log_SetChannel(AndroidHost);
+
+namespace AndroidHost {
+
+static std::string s_data_root;
+static std::string s_resources_root;
+static std::string s_last_error;
+
+static std::unique_ptr<MemorySettingsInterface> s_base_settings_interface;
+
+static std::thread s_cpu_thread;
+static std::thread::id s_cpu_thread_id;
+static std::mutex s_task_mutex;
+static std::condition_variable s_task_cv;
+static std::deque<std::function<void()>> s_tasks;
+static std::atomic<bool> s_thread_started{false};
+static std::atomic<bool> s_thread_exit{false};
+static std::atomic<bool> s_stop_emulation{false};
+static std::atomic<bool> s_init_complete{false};
+static std::atomic<bool> s_init_ok{false};
+static std::mutex s_init_mutex;
+static std::condition_variable s_init_cv;
+
+static std::mutex s_window_mutex;
+static ANativeWindow* s_native_window = nullptr;
+static u32 s_surface_width = 0;
+static u32 s_surface_height = 0;
+
+static void SetError(std::string message);
+static void CPUThreadMain();
+static void RunTask(std::function<void()> function, bool block);
+static void InstallDefaultSettings();
+
+void SetFolders(std::string data_root, std::string resources_root)
+{
+  s_data_root = std::move(data_root);
+  s_resources_root = std::move(resources_root);
+}
+
+void SetNativeWindow(ANativeWindow* window, u32 width, u32 height)
+{
+  ANativeWindow* old_window;
+  {
+    std::lock_guard lock(s_window_mutex);
+    old_window = s_native_window;
+    s_native_window = window;
+    s_surface_width = width;
+    s_surface_height = height;
+  }
+
+  if (old_window && old_window != window)
+    ANativeWindow_release(old_window);
+}
+
+void ClearNativeWindow()
+{
+  ANativeWindow* old_window;
+  {
+    std::lock_guard lock(s_window_mutex);
+    old_window = s_native_window;
+    s_native_window = nullptr;
+    s_surface_width = 0;
+    s_surface_height = 0;
+  }
+
+  if (old_window)
+    ANativeWindow_release(old_window);
+}
+
+ANativeWindow* GetNativeWindow()
+{
+  std::lock_guard lock(s_window_mutex);
+  return s_native_window;
+}
+
+const std::string& GetLastError()
+{
+  return s_last_error;
+}
+
+bool IsInitialized()
+{
+  return s_thread_started.load();
+}
+
+static void SetError(std::string message)
+{
+  s_last_error = std::move(message);
+}
+
+static void RunTask(std::function<void()> function, bool block)
+{
+  // Before the CPU thread exists (or when called from it), run inline.
+  if (!s_thread_started.load() || std::this_thread::get_id() == s_cpu_thread_id)
+  {
+    function();
+    return;
+  }
+
+  if (block)
+  {
+    auto task = std::make_shared<std::packaged_task<void()>>(std::move(function));
+    std::future<void> future = task->get_future();
+    {
+      std::lock_guard lock(s_task_mutex);
+      s_tasks.emplace_back([task]() { (*task)(); });
+    }
+    s_task_cv.notify_one();
+    future.wait();
+  }
+  else
+  {
+    {
+      std::lock_guard lock(s_task_mutex);
+      s_tasks.emplace_back(std::move(function));
+    }
+    s_task_cv.notify_one();
+  }
+}
+
+static void InstallDefaultSettings()
+{
+  SettingsInterface& si = *s_base_settings_interface.get();
+
+  System::SetDefaultSettings(si);
+
+  // Headless-friendly defaults for the first Android milestone.
+  si.SetStringValue("GPU", "Renderer", Settings::GetRendererName(GPURenderer::Software));
+  si.SetBoolValue("GPU", "DisableShaderCache", true);
+  si.SetStringValue("Audio", "Backend", AudioStream::GetBackendName(AudioBackend::Null));
+  si.SetBoolValue("Logging", "LogToConsole", false);
+  si.SetBoolValue("Logging", "LogToFile", true);
+  si.SetStringValue("Logging", "LogLevel", Settings::GetLogLevelName(LOGLEVEL_INFO));
+  si.SetBoolValue("Main", "ApplyGameSettings", false);
+  si.SetBoolValue("BIOS", "PatchFastBoot", true);
+  si.SetFloatValue("Main", "EmulationSpeed", 0.0f);
+
+  // The Android frontend does not yet provide keyboard/controller sources.
+  for (u32 i = 0; i < static_cast<u32>(InputSourceType::Count); i++)
+    si.SetBoolValue("InputSources", InputManager::InputSourceToString(static_cast<InputSourceType>(i)), false);
+
+  EmuFolders::LoadConfig(si);
+  EmuFolders::EnsureFoldersExist();
+
+  // Keep ImGui from trying to load a font before the UI exists.
+  ImGuiManager::SetFontPathAndRange(std::string(), {0x0020, 0x00FF, 0, 0});
+}
+
+bool Initialize()
+{
+  if (s_thread_started.load())
+    return true;
+
+  if (s_data_root.empty())
+  {
+    SetError("AndroidHost::SetFolders() must be called before Initialize()");
+    return false;
+  }
+
+  EmuFolders::AppRoot = s_data_root;
+  EmuFolders::DataRoot = s_data_root;
+  EmuFolders::Resources = s_resources_root.empty() ? Path::Combine(s_data_root, "resources") : s_resources_root;
+
+  // Log to a file in the app data directory. Logcat is not guaranteed to
+  // receive stdout/stderr from a native library.
+  Log::SetFileOutputParams(true, Path::Combine(EmuFolders::DataRoot, "arcadeduck.log").c_str());
+  Log::SetLogLevel(LOGLEVEL_INFO);
+
+  s_base_settings_interface = std::make_unique<MemorySettingsInterface>();
+  Host::Internal::SetBaseSettingsLayer(s_base_settings_interface.get());
+  InstallDefaultSettings();
+
+  CrashHandler::SetWriteDirectory(EmuFolders::DataRoot);
+
+  s_thread_exit.store(false);
+  s_stop_emulation.store(false);
+  s_init_complete.store(false);
+  s_init_ok.store(false);
+
+  s_cpu_thread = std::thread(CPUThreadMain);
+  s_cpu_thread_id = s_cpu_thread.get_id();
+  s_thread_started.store(true);
+
+  std::unique_lock lock(s_init_mutex);
+  s_init_cv.wait(lock, []() { return s_init_complete.load(); });
+
+  if (!s_init_ok.load())
+  {
+    // Let the thread finish and join before reporting failure.
+    s_thread_exit.store(true);
+    s_task_cv.notify_all();
+    if (s_cpu_thread.joinable())
+      s_cpu_thread.join();
+    s_thread_started.store(false);
+    if (s_last_error.empty())
+      SetError("CPU thread initialization failed");
+    return false;
+  }
+
+  return true;
+}
+
+static void CPUThreadMain()
+{
+  Error startup_error;
+  const bool ok = System::Internal::PerformEarlyHardwareChecks(&startup_error) &&
+                  System::Internal::ProcessStartup(&startup_error) &&
+                  System::Internal::CPUThreadInitialize(&startup_error);
+  if (!ok)
+    SetError(startup_error.GetDescription());
+
+  {
+    std::lock_guard lock(s_init_mutex);
+    s_init_ok.store(ok);
+    s_init_complete.store(true);
+  }
+  s_init_cv.notify_all();
+
+  if (ok)
+  {
+    for (;;)
+    {
+      std::function<void()> task;
+      {
+        std::unique_lock lock(s_task_mutex);
+        s_task_cv.wait(lock, []() { return s_thread_exit.load() || !s_tasks.empty(); });
+        if (s_tasks.empty())
+          break;
+        task = std::move(s_tasks.front());
+        s_tasks.pop_front();
+      }
+
+      task();
+
+      // A boot task leaves the system in the Running state. Run it until it
+      // stops, pauses, or the frontend asks us to stop. Pausing returns to the
+      // task loop so the UI can still deliver commands.
+      while (System::IsRunning() && !s_stop_emulation.load())
+        System::Execute();
+    }
+  }
+
+  if (System::IsValid())
+    System::ShutdownSystem(false);
+
+  System::Internal::CPUThreadShutdown();
+}
+
+bool BootArcade(const std::string& rom_path)
+{
+  if (!s_thread_started.load())
+  {
+    SetError("Initialize() must be called before BootArcade()");
+    return false;
+  }
+
+  if (rom_path.empty())
+  {
+    SetError("No ROM path was supplied");
+    return false;
+  }
+
+  s_stop_emulation.store(false);
+
+  bool booted = false;
+  Error boot_error;
+  RunTask(
+    [&booted, &boot_error, rom_path]() {
+      SystemBootParameters params;
+      params.filename = rom_path;
+      params.boot_intent = SystemBootIntent::PublicArcade;
+      booted = System::BootSystem(std::move(params), &boot_error);
+    },
+    true);
+
+  if (!booted)
+  {
+    SetError(boot_error.GetDescription());
+    return false;
+  }
+
+  s_last_error.clear();
+  return true;
+}
+
+void Stop()
+{
+  if (!s_thread_started.load())
+    return;
+
+  s_stop_emulation.store(true);
+  System::InterruptExecution();
+
+  RunTask(
+    []() {
+      if (System::IsValid())
+        System::ShutdownSystem(false);
+    },
+    true);
+}
+
+void Shutdown()
+{
+  if (!s_thread_started.load())
+    return;
+
+  Stop();
+
+  s_thread_exit.store(true);
+  s_task_cv.notify_all();
+  if (s_cpu_thread.joinable())
+    s_cpu_thread.join();
+
+  s_thread_started.store(false);
+  s_cpu_thread_id = std::thread::id();
+
+  System::Internal::ProcessShutdown();
+
+  s_base_settings_interface.reset();
+  Host::Internal::SetBaseSettingsLayer(nullptr);
+}
+
+} // namespace AndroidHost
+
+void Host::ReportFatalError(std::string_view title, std::string_view message)
+{
+  ERROR_LOG("ReportFatalError: {}: {}", title, message);
+  AndroidHost::SetError(std::string(message));
+  abort();
+}
+
+void Host::ReportErrorAsync(std::string_view title, std::string_view message)
+{
+  if (!title.empty() && !message.empty())
+    ERROR_LOG("ReportErrorAsync: {}: {}", title, message);
+  else if (!message.empty())
+    ERROR_LOG("ReportErrorAsync: {}", message);
+}
+
+bool Host::ConfirmMessage(std::string_view title, std::string_view message)
+{
+  if (!title.empty() && !message.empty())
+    ERROR_LOG("ConfirmMessage: {}: {}", title, message);
+  else if (!message.empty())
+    ERROR_LOG("ConfirmMessage: {}", message);
+  return true;
+}
+
+void Host::ReportDebuggerMessage(std::string_view message)
+{
+  ERROR_LOG("ReportDebuggerMessage: {}", message);
+}
+
+std::span<const std::pair<const char*, const char*>> Host::GetAvailableLanguageList()
+{
+  return {};
+}
+
+bool Host::ChangeLanguage(const char* new_language)
+{
+  return false;
+}
+
+s32 Host::Internal::GetTranslatedStringImpl(std::string_view context, std::string_view msg, char* tbuf,
+                                            size_t tbuf_space)
+{
+  if (msg.size() > tbuf_space)
+    return -1;
+  else if (msg.empty())
+    return 0;
+
+  std::memcpy(tbuf, msg.data(), msg.size());
+  return static_cast<s32>(msg.size());
+}
+
+std::string Host::TranslatePluralToString(const char* context, const char* msg, const char* disambiguation, int count)
+{
+  std::string ret(msg);
+  const std::string count_str = std::to_string(count);
+  for (;;)
+  {
+    const std::string::size_type pos = ret.find("%n");
+    if (pos == std::string::npos)
+      break;
+    ret.replace(pos, 2, count_str);
+  }
+  return ret;
+}
+
+SmallString Host::TranslatePluralToSmallString(const char* context, const char* msg, const char* disambiguation,
+                                               int count)
+{
+  SmallString ret(msg);
+  ret.replace("%n", TinyString::from_format("{}", count));
+  return ret;
+}
+
+void Host::LoadSettings(SettingsInterface& si, std::unique_lock<std::mutex>& lock)
+{
+}
+
+void Host::CheckForSettingsChanges(const Settings& old_settings)
+{
+}
+
+void Host::CommitBaseSettingChanges()
+{
+  // Settings are in memory until persistence is implemented for Android.
+}
+
+bool Host::ResourceFileExists(std::string_view filename, bool allow_override)
+{
+  const std::string path(Path::Combine(EmuFolders::Resources, filename));
+  return FileSystem::FileExists(path.c_str());
+}
+
+std::optional<DynamicHeapArray<u8>> Host::ReadResourceFile(std::string_view filename, bool allow_override)
+{
+  const std::string path(Path::Combine(EmuFolders::Resources, filename));
+  std::optional<DynamicHeapArray<u8>> ret(FileSystem::ReadBinaryFile(path.c_str()));
+  if (!ret.has_value())
+    ERROR_LOG("Failed to read resource file '{}'", filename);
+  return ret;
+}
+
+std::optional<std::string> Host::ReadResourceFileToString(std::string_view filename, bool allow_override)
+{
+  const std::string path(Path::Combine(EmuFolders::Resources, filename));
+  std::optional<std::string> ret(FileSystem::ReadFileToString(path.c_str()));
+  if (!ret.has_value())
+    ERROR_LOG("Failed to read resource file to string '{}'", filename);
+  return ret;
+}
+
+std::optional<std::time_t> Host::GetResourceFileTimestamp(std::string_view filename, bool allow_override)
+{
+  const std::string path(Path::Combine(EmuFolders::Resources, filename));
+  FILESYSTEM_STAT_DATA sd;
+  if (!FileSystem::StatFile(path.c_str(), &sd))
+  {
+    ERROR_LOG("Failed to stat resource file '{}'", filename);
+    return std::nullopt;
+  }
+  return sd.ModificationTime;
+}
+
+void Host::OnSystemStarting()
+{
+}
+
+void Host::OnSystemStarted()
+{
+}
+
+void Host::OnSystemDestroyed()
+{
+}
+
+void Host::OnSystemPaused()
+{
+}
+
+void Host::OnSystemResumed()
+{
+}
+
+void Host::OnIdleStateChanged()
+{
+}
+
+void Host::OnPerformanceCountersUpdated()
+{
+}
+
+void Host::OnGameChanged(const std::string& disc_path, const std::string& game_serial, const std::string& game_name)
+{
+  INFO_LOG("Disc Path: {}", disc_path);
+  INFO_LOG("Game Serial: {}", game_serial);
+  INFO_LOG("Game Name: {}", game_name);
+}
+
+void Host::OnMediaCaptureStarted()
+{
+}
+
+void Host::OnMediaCaptureStopped()
+{
+}
+
+void Host::PumpMessagesOnCPUThread()
+{
+  // Input polling is added with the Android input source. The emulation loop
+  // itself reacts to AndroidHost::Stop() through System::InterruptExecution().
+}
+
+void Host::RunOnCPUThread(std::function<void()> function, bool block /* = false */)
+{
+  if (block)
+    AndroidHost::RunTask(std::move(function), true);
+  else
+    AndroidHost::RunTask(std::move(function), false);
+}
+
+void Host::RequestResizeHostDisplay(s32 width, s32 height)
+{
+}
+
+void Host::RequestExitApplication(bool save_state_if_running)
+{
+}
+
+void Host::RequestExitBigPicture()
+{
+}
+
+void Host::RequestSystemShutdown(bool allow_confirm, bool save_state)
+{
+}
+
+bool Host::IsFullscreen()
+{
+  return true;
+}
+
+void Host::SetFullscreen(bool enabled)
+{
+}
+
+std::optional<WindowInfo> Host::AcquireRenderWindow(bool recreate_window)
+{
+  WindowInfo wi;
+  std::lock_guard lock(AndroidHost::s_window_mutex);
+  if (AndroidHost::s_native_window)
+  {
+    wi.type = WindowInfo::Type::Android;
+    wi.window_handle = AndroidHost::s_native_window;
+    wi.surface_width = AndroidHost::s_surface_width;
+    wi.surface_height = AndroidHost::s_surface_height;
+    wi.surface_scale = 1.0f;
+    if (wi.surface_refresh_rate <= 0.0f)
+      wi.surface_refresh_rate = WindowInfo::QueryRefreshRateForWindow(wi).value_or(60.0f);
+  }
+  else
+  {
+    wi.SetSurfaceless();
+  }
+  return wi;
+}
+
+void Host::ReleaseRenderWindow()
+{
+}
+
+void Host::FrameDone()
+{
+}
+
+void Host::OpenURL(std::string_view url)
+{
+}
+
+bool Host::CopyTextToClipboard(std::string_view text)
+{
+  return false;
+}
+
+void Host::SetMouseMode(bool relative, bool hide_cursor)
+{
+}
+
+void Host::OnAchievementsLoginRequested(Achievements::LoginRequestReason reason)
+{
+}
+
+void Host::OnAchievementsLoginSuccess(const char* username, u32 points, u32 sc_points, u32 unread_messages)
+{
+}
+
+void Host::OnAchievementsRefreshed()
+{
+}
+
+void Host::OnAchievementsHardcoreModeChanged(bool enabled)
+{
+}
+
+void Host::OnCoverDownloaderOpenRequested()
+{
+}
+
+bool Host::ShouldPreferHostFileSelector()
+{
+  return false;
+}
+
+void Host::OpenHostFileSelectorAsync(std::string_view title, bool select_directory, FileSelectorCallback callback,
+                                     FileSelectorFilters filters /* = FileSelectorFilters() */,
+                                     std::string_view initial_directory /* = std::string_view() */)
+{
+  callback(std::string());
+}
+
+static constexpr std::array<std::string_view, 24> s_android_key_names = {
+  {"Up", "Down", "Left", "Right", "Enter", "Space", "F1", "F2", "F3", "F4", "F5", "F6",
+   "1",  "2",    "3",    "4",     "5",     "6",     "A",  "B",  "C",  "D",  "E",  "F"}};
+
+std::optional<u32> InputManager::ConvertHostKeyboardStringToCode(std::string_view str)
+{
+  for (size_t i = 0; i < s_android_key_names.size(); i++)
+  {
+    if (s_android_key_names[i] == str)
+      return static_cast<u32>(i + 1);
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string> InputManager::ConvertHostKeyboardCodeToString(u32 code)
+{
+  if (code == 0 || code > s_android_key_names.size())
+    return std::nullopt;
+  return std::string(s_android_key_names[code - 1]);
+}
+
+const char* InputManager::ConvertHostKeyboardCodeToIcon(u32 code)
+{
+  return nullptr;
+}
+
+void Host::AddFixedInputBindings(SettingsInterface& si)
+{
+  ArcadeInput::RegisterBindings(si, *AndroidHost::s_base_settings_interface, System::GetGameSerial());
+}
+
+void Host::OnInputDeviceConnected(std::string_view identifier, std::string_view device_name)
+{
+}
+
+void Host::OnInputDeviceDisconnected(InputBindingKey key, std::string_view identifier)
+{
+}
+
+std::optional<WindowInfo> Host::GetTopLevelWindowInfo()
+{
+  return AcquireRenderWindow(false);
+}
+
+void Host::RefreshGameListAsync(bool invalidate_cache)
+{
+}
+
+void Host::CancelGameListRefresh()
+{
+}
+
+BEGIN_HOTKEY_LIST(g_host_hotkeys)
+END_HOTKEY_LIST()
