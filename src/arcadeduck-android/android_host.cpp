@@ -7,6 +7,7 @@
 // emulation on a dedicated CPU thread.
 
 #include "android_host.h"
+#include "asset_extractor.h"
 
 #include "core/achievements.h"
 #include "core/arcade/arcade_input.h"
@@ -38,6 +39,9 @@
 
 #include <android/log.h>
 
+#include <sys/mman.h>
+#include <unistd.h>
+
 #include <array>
 #include <atomic>
 #include <condition_variable>
@@ -60,6 +64,9 @@ namespace AndroidHost {
 static std::string s_data_root;
 static std::string s_resources_root;
 static std::string s_last_error;
+
+static JNIEnv* s_init_env = nullptr;
+static jobject s_init_asset_manager = nullptr;
 
 static std::unique_ptr<MemorySettingsInterface> s_base_settings_interface;
 
@@ -86,10 +93,32 @@ static void CPUThreadMain();
 static void RunTask(std::function<void()> function, bool block);
 static void InstallDefaultSettings();
 
+// Android may be configured with W^X/SELinux policy that denies anonymous
+// read-write-execute mappings, which the recompiler needs for its code buffer.
+static bool ProbeJitMemory()
+{
+  const long page_size = sysconf(_SC_PAGESIZE);
+  const size_t probe_size = (page_size > 0) ? static_cast<size_t>(page_size) : 4096;
+  void* ptr = mmap(nullptr, probe_size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (ptr == MAP_FAILED)
+    return false;
+
+  munmap(ptr, probe_size);
+  return true;
+}
+
 void SetFolders(std::string data_root, std::string resources_root)
 {
   s_data_root = std::move(data_root);
   s_resources_root = std::move(resources_root);
+}
+
+void SetAssetManager(JNIEnv* env, jobject asset_manager)
+{
+  // Borrowed references: Initialize() consumes them synchronously from the same
+  // JNI call that supplied them.
+  s_init_env = env;
+  s_init_asset_manager = asset_manager;
 }
 
 void SetNativeWindow(ANativeWindow* window, u32 width, u32 height)
@@ -179,6 +208,13 @@ static void InstallDefaultSettings()
 
   System::SetDefaultSettings(si);
 
+  // The Android host probes for anonymous RWX mappings before starting the CPU
+  // thread. If they are denied (common under W^X policies), fall back to the
+  // cached interpreter, which does not need executable memory.
+  const bool jit_available = ProbeJitMemory();
+  if (!jit_available)
+    WARNING_LOG("Anonymous RWX mappings are not permitted; using the cached interpreter.");
+
   // Headless-friendly defaults for the first Android milestone.
   si.SetStringValue("GPU", "Renderer", Settings::GetRendererName(GPURenderer::Software));
   si.SetBoolValue("GPU", "DisableShaderCache", true);
@@ -197,12 +233,25 @@ static void InstallDefaultSettings()
   EmuFolders::LoadConfig(si);
   EmuFolders::EnsureFoldersExist();
 
+  // Apply this after loading the config so a stale config cannot force a
+  // recompiler on a device that forbids executable memory.
+  const CPUExecutionMode execution_mode =
+    jit_available ? CPUExecutionMode::Recompiler : CPUExecutionMode::CachedInterpreter;
+  si.SetStringValue("CPU", "ExecutionMode", Settings::GetCPUExecutionModeName(execution_mode));
+
   // Keep ImGui from trying to load a font before the UI exists.
   ImGuiManager::SetFontPathAndRange(std::string(), {0x0020, 0x00FF, 0, 0});
 }
 
 bool Initialize()
 {
+  // Consume the borrowed JNI references immediately so they cannot outlive the
+  // JNI call that supplied them, regardless of which path returns below.
+  JNIEnv* const init_env = s_init_env;
+  jobject const init_asset_manager = s_init_asset_manager;
+  s_init_env = nullptr;
+  s_init_asset_manager = nullptr;
+
   if (s_thread_started.load())
     return true;
 
@@ -220,6 +269,16 @@ bool Initialize()
   // receive stdout/stderr from a native library.
   Log::SetFileOutputParams(true, Path::Combine(EmuFolders::DataRoot, "arcadeduck.log").c_str());
   Log::SetLogLevel(LOGLEVEL_INFO);
+
+  if (init_asset_manager)
+  {
+    std::string asset_error;
+    if (!AndroidAssets::ExtractAll(init_env, init_asset_manager, EmuFolders::Resources, &asset_error))
+    {
+      SetError("Failed to extract APK assets: " + asset_error);
+      return false;
+    }
+  }
 
   s_base_settings_interface = std::make_unique<MemorySettingsInterface>();
   Host::Internal::SetBaseSettingsLayer(s_base_settings_interface.get());

@@ -42,6 +42,7 @@ Log_SetChannel(CPU::CodeCache);
 
 #include <bitset>
 #include <map>
+#include <optional>
 #include <unordered_set>
 #include <zlib.h>
 
@@ -200,17 +201,40 @@ bool CPU::CodeCache::IsUsingFastmem()
 
 bool CPU::CodeCache::ProcessStartup(Error* error)
 {
-#ifdef USE_CODE_BUFFER_SECTION
-  const u8* module_base = static_cast<const u8*>(MemMap::GetBaseAddress());
-  INFO_LOG("Using JIT buffer section of size {} at {} (0x{:X} bytes / {} MB away)", sizeof(s_code_buffer_ptr),
-           static_cast<void*>(s_code_buffer_ptr), std::abs(static_cast<ptrdiff_t>(s_code_buffer_ptr - module_base)),
-           (std::abs(static_cast<ptrdiff_t>(s_code_buffer_ptr - module_base)) + (1024 * 1024 - 1)) / (1024 * 1024));
-  const bool code_buffer_allocated =
-    MemMap::MemProtect(s_code_buffer_ptr, RECOMPILER_CODE_CACHE_ALLOCATION_SIZE, PageProtect::ReadWriteExecute);
-#else
-  s_code_buffer_ptr = static_cast<u8*>(MemMap::AllocateJITMemory(RECOMPILER_CODE_CACHE_ALLOCATION_SIZE));
-  const bool code_buffer_allocated = (s_code_buffer_ptr != nullptr);
+  bool code_buffer_allocated = true;
+
+#if defined(__ANDROID__)
+  // Android may forbid anonymous RWX mappings. The host probes for this and
+  // selects the cached interpreter when they are unavailable. The LUTs and page
+  // fault handler are still required for block management, so only skip the
+  // executable code buffer. g_settings is not loaded yet, query the host layer.
+  const std::optional<CPUExecutionMode> execution_mode =
+    Settings::ParseCPUExecutionMode(Host::GetStringSettingValue("CPU", "ExecutionMode", "").c_str());
+  const bool use_recompiler =
+    execution_mode.has_value() && (execution_mode.value() == CPUExecutionMode::Recompiler ||
+                                   execution_mode.value() == CPUExecutionMode::NewRec);
+  if (!use_recompiler)
+  {
+    INFO_LOG("CPU execution mode does not use a recompiler; not allocating JIT memory.");
+    s_code_buffer_ptr = nullptr;
+    code_buffer_allocated = true;
+  }
+  else
 #endif
+  {
+#ifdef USE_CODE_BUFFER_SECTION
+    const u8* module_base = static_cast<const u8*>(MemMap::GetBaseAddress());
+    INFO_LOG("Using JIT buffer section of size {} at {} (0x{:X} bytes / {} MB away)", sizeof(s_code_buffer_ptr),
+             static_cast<void*>(s_code_buffer_ptr), std::abs(static_cast<ptrdiff_t>(s_code_buffer_ptr - module_base)),
+             (std::abs(static_cast<ptrdiff_t>(s_code_buffer_ptr - module_base)) + (1024 * 1024 - 1)) / (1024 * 1024));
+    code_buffer_allocated =
+      MemMap::MemProtect(s_code_buffer_ptr, RECOMPILER_CODE_CACHE_ALLOCATION_SIZE, PageProtect::ReadWriteExecute);
+#else
+    s_code_buffer_ptr = static_cast<u8*>(MemMap::AllocateJITMemory(RECOMPILER_CODE_CACHE_ALLOCATION_SIZE));
+    code_buffer_allocated = (s_code_buffer_ptr != nullptr);
+#endif
+  }
+
   if (!code_buffer_allocated) [[unlikely]]
   {
     Error::SetStringView(error, "Failed to allocate code storage. The log may contain more information, you will need "
@@ -231,7 +255,9 @@ void CPU::CodeCache::ProcessShutdown()
   DeallocateLUTs();
 
 #ifndef USE_CODE_BUFFER_SECTION
-  MemMap::ReleaseJITMemory(s_code_buffer_ptr, RECOMPILER_CODE_CACHE_ALLOCATION_SIZE);
+  // The interpreter path in ProcessStartup() does not allocate a code buffer.
+  if (s_code_buffer_ptr)
+    MemMap::ReleaseJITMemory(s_code_buffer_ptr, RECOMPILER_CODE_CACHE_ALLOCATION_SIZE);
 #endif
 }
 

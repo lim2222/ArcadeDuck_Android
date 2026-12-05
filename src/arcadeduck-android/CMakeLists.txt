@@ -4,6 +4,8 @@
 add_library(arcadeduck SHARED
   android_host.cpp
   android_host.h
+  asset_extractor.cpp
+  asset_extractor.h
   jni_bridge.cpp
 )
 

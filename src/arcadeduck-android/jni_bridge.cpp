@@ -47,6 +47,15 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_init(
   return AndroidHost::Initialize() ? JNI_TRUE : JNI_FALSE;
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_arcadeduck_ArcadeDuckNative_initWithAssets(JNIEnv* env, jclass clazz, jstring data_root,
+                                                    jstring resources_root, jobject asset_manager)
+{
+  AndroidHost::SetFolders(JStringToStdString(env, data_root), JStringToStdString(env, resources_root));
+  AndroidHost::SetAssetManager(env, asset_manager);
+  return AndroidHost::Initialize() ? JNI_TRUE : JNI_FALSE;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_bootArcade(JNIEnv* env, jclass clazz,
                                                                                       jstring rom_path)
 {

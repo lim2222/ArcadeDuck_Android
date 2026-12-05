@@ -6,6 +6,7 @@
 #include "common/types.h"
 
 #include <android/native_window.h>
+#include <jni.h>
 
 #include <string>
 
@@ -13,6 +14,11 @@ namespace AndroidHost {
 /// Sets the application data directory and the directory containing ArcadeDuck's resources.
 /// Must be called once before ArcadeDuck::Initialize().
 void SetFolders(std::string data_root, std::string resources_root);
+
+/// Supplies the APK AssetManager whose assets/ tree is extracted into the
+/// resource directory during Initialize(). Must be called before Initialize(),
+/// on the same thread and before the JNI local reference becomes invalid.
+void SetAssetManager(JNIEnv* env, jobject asset_manager);
 
 /// Installs the EGL surface window used by the renderer. Can be called before or after boot.
 void SetNativeWindow(ANativeWindow* window, u32 width, u32 height);
