@@ -82,6 +82,7 @@ static std::atomic<bool> s_init_complete{false};
 static std::atomic<bool> s_init_ok{false};
 static std::mutex s_init_mutex;
 static std::condition_variable s_init_cv;
+static bool s_in_task_pump = false;
 
 static std::mutex s_window_mutex;
 static ANativeWindow* s_native_window = nullptr;
@@ -91,6 +92,7 @@ static u32 s_surface_height = 0;
 static void SetError(std::string message);
 static void CPUThreadMain();
 static void RunTask(std::function<void()> function, bool block);
+static void DrainTasks();
 static void InstallDefaultSettings();
 
 // Android may be configured with W^X/SELinux policy that denies anonymous
@@ -123,29 +125,59 @@ void SetAssetManager(JNIEnv* env, jobject asset_manager)
 
 void SetNativeWindow(ANativeWindow* window, u32 width, u32 height)
 {
+  if (!window)
+  {
+    ClearNativeWindow();
+    return;
+  }
+
+  // The Java side normally reports the SurfaceView size, but fall back to the
+  // window's own dimensions if it does not.
+  if (width == 0 || height == 0)
+  {
+    width = static_cast<u32>(ANativeWindow_getWidth(window));
+    height = static_cast<u32>(ANativeWindow_getHeight(window));
+  }
+
   ANativeWindow* old_window;
+  bool changed;
   {
     std::lock_guard lock(s_window_mutex);
     old_window = s_native_window;
+    changed = (old_window != window || s_surface_width != width || s_surface_height != height);
     s_native_window = window;
     s_surface_width = width;
     s_surface_height = height;
   }
 
-  if (old_window && old_window != window)
+  // Ask the emulation thread to detach/reattach its EGL surface before the old
+  // window reference is dropped, so EGL is never bound to a released window.
+  if (changed && s_thread_started.load() && !s_thread_exit.load())
+    RunTask([]() { Host::UpdateDisplayWindow(); }, true);
+
+  // Every ANativeWindow_fromSurface() call returns a new reference, even when it
+  // yields the same pointer, so always release the reference we are replacing.
+  if (old_window)
     ANativeWindow_release(old_window);
 }
 
 void ClearNativeWindow()
 {
   ANativeWindow* old_window;
+  bool had_window;
   {
     std::lock_guard lock(s_window_mutex);
     old_window = s_native_window;
+    had_window = (old_window != nullptr);
     s_native_window = nullptr;
     s_surface_width = 0;
     s_surface_height = 0;
   }
+
+  // Destroy the EGL surface before the window can go away. This blocks until the
+  // emulation thread has processed the request, as required by surfaceDestroyed().
+  if (had_window && s_thread_started.load() && !s_thread_exit.load())
+    RunTask([]() { Host::UpdateDisplayWindow(); }, true);
 
   if (old_window)
     ANativeWindow_release(old_window);
@@ -202,6 +234,31 @@ static void RunTask(std::function<void()> function, bool block)
   }
 }
 
+// Executes commands queued by the frontend. Called once per emulated frame from
+// PumpMessagesOnCPUThread(), so surface changes and hotkeys are applied without
+// having to pause emulation first.
+static void DrainTasks()
+{
+  if (s_in_task_pump)
+    return;
+
+  s_in_task_pump = true;
+  for (;;)
+  {
+    std::function<void()> task;
+    {
+      std::lock_guard lock(s_task_mutex);
+      if (s_tasks.empty())
+        break;
+      task = std::move(s_tasks.front());
+      s_tasks.pop_front();
+    }
+
+    task();
+  }
+  s_in_task_pump = false;
+}
+
 static void InstallDefaultSettings()
 {
   SettingsInterface& si = *s_base_settings_interface.get();
@@ -215,8 +272,9 @@ static void InstallDefaultSettings()
   if (!jit_available)
     WARNING_LOG("Anonymous RWX mappings are not permitted; using the cached interpreter.");
 
-  // Headless-friendly defaults for the first Android milestone.
-  si.SetStringValue("GPU", "Renderer", Settings::GetRendererName(GPURenderer::Software));
+  // Present through OpenGL ES. The core falls back to the software renderer if
+  // the device cannot create a GLES hardware renderer.
+  si.SetStringValue("GPU", "Renderer", Settings::GetRendererName(GPURenderer::HardwareOpenGL));
   si.SetBoolValue("GPU", "DisableShaderCache", true);
   si.SetStringValue("Audio", "Backend", AudioStream::GetBackendName(AudioBackend::Null));
   si.SetBoolValue("Logging", "LogToConsole", false);
@@ -603,8 +661,10 @@ void Host::OnMediaCaptureStopped()
 
 void Host::PumpMessagesOnCPUThread()
 {
-  // Input polling is added with the Android input source. The emulation loop
-  // itself reacts to AndroidHost::Stop() through System::InterruptExecution().
+  // Apply frontend commands queued while emulation is running (for example,
+  // Android Surface changes). Without this, a blocking RunOnCPUThread() from the
+  // UI thread would not complete until the system paused or stopped.
+  AndroidHost::DrainTasks();
 }
 
 void Host::RunOnCPUThread(std::function<void()> function, bool block /* = false */)
@@ -650,6 +710,12 @@ std::optional<WindowInfo> Host::AcquireRenderWindow(bool recreate_window)
     wi.window_handle = AndroidHost::s_native_window;
     wi.surface_width = AndroidHost::s_surface_width;
     wi.surface_height = AndroidHost::s_surface_height;
+    if (wi.surface_width == 0 || wi.surface_height == 0)
+    {
+      wi.surface_width = static_cast<u32>(ANativeWindow_getWidth(AndroidHost::s_native_window));
+      wi.surface_height = static_cast<u32>(ANativeWindow_getHeight(AndroidHost::s_native_window));
+    }
+    wi.surface_format = GPUTexture::Format::RGBA8;
     wi.surface_scale = 1.0f;
     if (wi.surface_refresh_rate <= 0.0f)
       wi.surface_refresh_rate = WindowInfo::QueryRefreshRateForWindow(wi).value_or(60.0f);

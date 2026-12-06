@@ -489,7 +489,15 @@ bool OpenGLContextEGL::CreateContext(const Version& version, EGLContext share_co
                                       ((version.major_version == 2) ? EGL_OPENGL_ES2_BIT : EGL_OPENGL_ES_BIT)) :
       EGL_OPENGL_BIT,
     EGL_SURFACE_TYPE,
+#if defined(__ANDROID__)
+    // The Android host may create the graphics device before a Surface is
+    // available. Selecting window- and pbuffer-capable configs up front lets
+    // ChangeSurface() attach a Surface later without recreating the device, and
+    // still provides a fallback when EGL_KHR_surfaceless_context is missing.
+    EGL_WINDOW_BIT | EGL_PBUFFER_BIT,
+#else
     (m_wi.type != WindowInfo::Type::Surfaceless) ? EGL_WINDOW_BIT : 0,
+#endif
   };
   int nsurface_attribs = 4;
 
