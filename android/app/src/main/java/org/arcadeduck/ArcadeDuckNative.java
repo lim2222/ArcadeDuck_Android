@@ -1,0 +1,68 @@
+// SPDX-FileCopyrightText: 2026 lim2222
+// SPDX-License-Identifier: GPL-3.0
+
+package org.arcadeduck;
+
+import android.content.res.AssetManager;
+import android.view.Surface;
+
+/**
+ * Thin Java binding for libarcadeduck.so.
+ *
+ * <p>The native methods are implemented in {@code src/arcadeduck-android/jni_bridge.cpp}. Keep
+ * the names and signatures in sync with the JNI entry points there; adding an overload would
+ * change the exported symbol name.
+ */
+public final class ArcadeDuckNative {
+    static {
+        System.loadLibrary("arcadeduck");
+    }
+
+    private ArcadeDuckNative() {}
+
+    /**
+     * Initializes the emulator and starts its CPU thread. Resources are expected to be present
+     * in {@code resourcesRoot}.
+     *
+     * @return true on success; see {@link #getLastError()} on failure.
+     */
+    public static native boolean init(String dataRoot, String resourcesRoot);
+
+    /**
+     * Same as {@link #init}, but extracts the resources bundled in the APK's assets into
+     * {@code resourcesRoot} first. Blocks until initialization has finished.
+     *
+     * @return true on success; see {@link #getLastError()} on failure.
+     */
+    public static native boolean initWithAssets(String dataRoot, String resourcesRoot, AssetManager assetManager);
+
+    /**
+     * Boots an arcade ROM. Blocks until the system has booted, then emulation continues on the
+     * native CPU thread.
+     *
+     * @return true on success; see {@link #getLastError()} on failure.
+     */
+    public static native boolean bootArcade(String romPath);
+
+    /** Stops the running system. Blocks until the native side has shut it down. */
+    public static native void stop();
+
+    /** Stops the running system and tears down the native CPU thread. */
+    public static native void shutdown();
+
+    /**
+     * Attaches (or resizes) the renderer's EGL surface for the given Android Surface. Blocks
+     * until the renderer has processed the change, so the Surface stays valid for the call.
+     * May be called before initialization; the window is picked up when the renderer starts.
+     */
+    public static native void setSurface(Surface surface, int width, int height);
+
+    /**
+     * Detaches the renderer from the current Android Surface. Must return before the Surface is
+     * destroyed, so it blocks until the EGL surface has been released.
+     */
+    public static native void clearSurface();
+
+    /** Returns the message for the most recent native failure, or an empty string. */
+    public static native String getLastError();
+}

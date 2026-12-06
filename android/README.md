@@ -1,0 +1,74 @@
+# ArcadeDuck Android frontend
+
+This is the Android app shell for the native layer in `src/arcadeduck-android`. It hosts a
+`SurfaceView`, drives the JNI entry points in `libarcadeduck.so`, and lets the user pick a ROM
+with the Storage Access Framework.
+
+## Requirements
+
+- Android SDK with platform 36 (`compileSdk 36`) and matching build-tools
+- JDK 17
+- Gradle 8.13 or newer (the build uses Android Gradle Plugin 8.13.2)
+- An `arm64-v8a` device running Android 8.0 (API 26) or newer with OpenGL ES 3.1
+
+## Building
+
+1. Build the native layer first (Linux/WSL with the NDK, see `scripts/build-android.sh`):
+
+   ```sh
+   bash scripts/build-android.sh
+   ```
+
+   This produces `build-android/src/arcadeduck-android/libarcadeduck.so`.
+
+2. Point the app at your SDK, either with `ANDROID_HOME` or with `android/local.properties`:
+
+   ```properties
+   sdk.dir=/path/to/Android/Sdk
+   ```
+
+3. Build the APK:
+
+   ```sh
+   cd android
+   gradle :app:assembleDebug
+   ```
+
+   The APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+4. Install and run on a connected device:
+
+   ```sh
+   adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+   ```
+
+Then push a ROM (for example `adb push game.zip /sdcard/Download/`), open ArcadeDuck, and tap
+**Load ROM**.
+
+## Layout
+
+- `app/src/main/java/org/arcadeduck/ArcadeDuckNative.java` – JNI declarations matching
+  `src/arcadeduck-android/jni_bridge.cpp`.
+- `app/src/main/java/org/arcadeduck/MainActivity.java` – Surface lifecycle, ROM picker, UI.
+- `app/build.gradle` – packages `libarcadeduck.so` from `build-android/` and the resources from
+  `data/resources/` into the APK.
+
+## How it works
+
+- `surfaceChanged()` calls `setSurface()`, `surfaceDestroyed()` calls `clearSurface()`. Both
+  block until the render thread has processed the change, as the Android Surface lifecycle
+  requires.
+- On first launch the native layer extracts the APK assets into `filesDir/resources`.
+- The ROM picker copies the selected document into `filesDir/roms` and calls `bootArcade()`.
+- All native calls are serialized on one `ArcadeDuckNative` worker thread, so a stop from an old
+  activity always completes before a boot from a new one.
+- Output is rendered with OpenGL ES 3.1 through EGL into the Surface. The software renderer
+  presents through the same GPU device.
+
+## Limitations
+
+- Only `arm64-v8a` is supported.
+- No touch controls, gamepad input or audio output yet; the audio backend defaults to Null.
+- A Surface change that happens while a ROM is still booting can block the UI thread until boot
+  finishes. Normal play and rotation are handled per frame.
+- ROMs are user-supplied and are not bundled with the app.

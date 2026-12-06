@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: 2026 lim2222 -->
+<!-- SPDX-License-Identifier: GPL-3.0 -->
+<resources>
+    <string name="app_name">ArcadeDuck</string>
+    <string name="load_rom">Load ROM</string>
+    <string name="status_starting">Starting…</string>
+    <string name="status_ready">Ready</string>
+    <string name="status_init_failed">Initialization failed: %1$s</string>
+    <string name="status_copying_rom">Copying ROM…</string>
+    <string name="status_rom_copy_failed">Could not copy the selected ROM</string>
+    <string name="status_booting">Booting %1$s…</string>
+    <string name="status_running">Running %1$s</string>
+    <string name="status_boot_failed">Failed to boot: %1$s</string>
+</resources>

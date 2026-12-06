@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: 2026 lim2222 -->
+<!-- SPDX-License-Identifier: GPL-3.0 -->
+<!--
+  Pre-Android 12 equivalent of data_extraction_rules.xml: nothing in the app's
+  storage is worth backing up.
+-->
+<full-backup-content>
+    <exclude domain="root" path="." />
+    <exclude domain="file" path="." />
+    <exclude domain="database" path="." />
+    <exclude domain="sharedpref" path="." />
+    <exclude domain="external" path="." />
+</full-backup-content>

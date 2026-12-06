@@ -1,0 +1,84 @@
+// SPDX-FileCopyrightText: 2026 lim2222
+// SPDX-License-Identifier: GPL-3.0
+
+plugins {
+    id 'com.android.application'
+}
+
+// The native layer is built by scripts/build-android.sh (Linux/WSL with the NDK).
+def arcadeDuckRoot = file('../..')
+def nativeLibrary = new File(arcadeDuckRoot, 'build-android/src/arcadeduck-android/libarcadeduck.so')
+def packagedJniLibs = layout.buildDirectory.dir('jniLibs').get().asFile
+
+android {
+    namespace 'org.arcadeduck'
+    compileSdk 36
+
+    // Used to strip libarcadeduck.so when packaging. The library itself is built
+    // by scripts/build-android.sh with the NDK in the Linux/WSL environment.
+    ndkVersion '27.3.13750724'
+
+    defaultConfig {
+        applicationId 'org.arcadeduck'
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName '0.1.0'
+
+        ndk {
+            // libarcadeduck.so is only produced for arm64-v8a.
+            abiFilters 'arm64-v8a'
+        }
+    }
+
+    sourceSets {
+        main {
+            // libarcadeduck.so is copied here by packageNativeLibrary below.
+            jniLibs.srcDirs += [packagedJniLibs]
+            // The native layer extracts these from the APK on first launch.
+            assets.srcDirs += [new File(arcadeDuckRoot, 'data/resources')]
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        buildConfig false
+    }
+
+    packaging {
+        jniLibs {
+            // Store the library uncompressed so it can be mapped directly from the APK.
+            useLegacyPackaging = false
+        }
+    }
+
+    lint {
+        abortOnError true
+    }
+}
+
+tasks.register('packageNativeLibrary', Copy) {
+    doFirst {
+        if (!nativeLibrary.isFile()) {
+            throw new GradleException("libarcadeduck.so was not found at ${nativeLibrary}. " +
+                                      "Build it first with scripts/build-android.sh.")
+        }
+    }
+    from nativeLibrary
+    into new File(packagedJniLibs, 'arm64-v8a')
+}
+
+tasks.named('preBuild') {
+    dependsOn 'packageNativeLibrary'
+}

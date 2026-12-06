@@ -123,6 +123,14 @@ void SetAssetManager(JNIEnv* env, jobject asset_manager)
   s_init_asset_manager = asset_manager;
 }
 
+// Returns true if the CPU thread is far enough along to process a queued task.
+// Before initialization completes there is no GPU device yet, so surface
+// changes only need to be stored: the device picks them up when it is created.
+static bool CanRunDisplayTask()
+{
+  return s_thread_started.load() && !s_thread_exit.load() && s_init_complete.load();
+}
+
 void SetNativeWindow(ANativeWindow* window, u32 width, u32 height)
 {
   if (!window)
@@ -152,7 +160,7 @@ void SetNativeWindow(ANativeWindow* window, u32 width, u32 height)
 
   // Ask the emulation thread to detach/reattach its EGL surface before the old
   // window reference is dropped, so EGL is never bound to a released window.
-  if (changed && s_thread_started.load() && !s_thread_exit.load())
+  if (changed && CanRunDisplayTask())
     RunTask([]() { Host::UpdateDisplayWindow(); }, true);
 
   // Every ANativeWindow_fromSurface() call returns a new reference, even when it
@@ -176,7 +184,7 @@ void ClearNativeWindow()
 
   // Destroy the EGL surface before the window can go away. This blocks until the
   // emulation thread has processed the request, as required by surfaceDestroyed().
-  if (had_window && s_thread_started.load() && !s_thread_exit.load())
+  if (had_window && CanRunDisplayTask())
     RunTask([]() { Host::UpdateDisplayWindow(); }, true);
 
   if (old_window)

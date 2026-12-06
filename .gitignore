@@ -42,8 +42,16 @@ CMakeLists.txt.user
 # python bytecode
 __pycache__
 
-# other repos
-/android
+# android app build outputs
+/android/.gradle/
+/android/.idea/
+/android/.cxx/
+/android/build/
+/android/app/build/
+/android/local.properties
+/android/captures/
+*.apk
+*.aab
 
 
 # Local audit and diagnostic output
