@@ -288,7 +288,6 @@ static void InstallDefaultSettings()
   si.SetStringValue("Logging", "LogLevel", Settings::GetLogLevelName(LOGLEVEL_INFO));
   si.SetBoolValue("Main", "ApplyGameSettings", false);
   si.SetBoolValue("BIOS", "PatchFastBoot", true);
-  si.SetFloatValue("Main", "EmulationSpeed", 0.0f);
 
   // The Android input source receives touch and gamepad events from the Java
   // frontend. The other sources stay off until the shell provides them.
