@@ -28,6 +28,9 @@ enum class AudioBackend : u8
   Null,
   Cubeb,
   SDL,
+#ifdef __ANDROID__
+  AAudio,
+#endif
   Count
 };
 
@@ -123,8 +126,9 @@ public:
   static constexpr u32 MAX_EXPANSION_BLOCK_SIZE = 4096;
 
 #if defined(__ANDROID__)
-  // cubeb is not built for Android in this port; SDL2 provides the audio backend.
-  static constexpr AudioBackend DEFAULT_BACKEND = AudioBackend::SDL;
+  // AAudio is the native Android output API. SDL's Android audio driver needs SDL's Java glue
+  // classes, which this frontend does not ship.
+  static constexpr AudioBackend DEFAULT_BACKEND = AudioBackend::AAudio;
 #else
   static constexpr AudioBackend DEFAULT_BACKEND = AudioBackend::Cubeb;
 #endif
@@ -252,6 +256,10 @@ private:
                                                              Error* error);
   static std::unique_ptr<AudioStream> CreateSDLAudioStream(u32 sample_rate, const AudioStreamParameters& parameters,
                                                            Error* error);
+#ifdef __ANDROID__
+  static std::unique_ptr<AudioStream> CreateAAudioStream(u32 sample_rate, const AudioStreamParameters& parameters,
+                                                         Error* error);
+#endif
 
   ALWAYS_INLINE bool IsExpansionEnabled() const { return m_parameters.expansion_mode != AudioExpansionMode::Disabled; }
   ALWAYS_INLINE bool IsStretchEnabled() const { return m_parameters.stretch_mode != AudioStretchMode::Off; }

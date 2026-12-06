@@ -29,7 +29,6 @@
 #include "common/path.h"
 #include "common/string_util.h"
 
-#include "util/audio_stream.h"
 #include "util/gpu_device.h"
 #include "util/imgui_fullscreen.h"
 #include "util/imgui_manager.h"
@@ -284,7 +283,6 @@ static void InstallDefaultSettings()
   // the device cannot create a GLES hardware renderer.
   si.SetStringValue("GPU", "Renderer", Settings::GetRendererName(GPURenderer::HardwareOpenGL));
   si.SetBoolValue("GPU", "DisableShaderCache", true);
-  si.SetStringValue("Audio", "Backend", AudioStream::GetBackendName(AudioBackend::Null));
   si.SetBoolValue("Logging", "LogToConsole", false);
   si.SetBoolValue("Logging", "LogToFile", true);
   si.SetStringValue("Logging", "LogLevel", Settings::GetLogLevelName(LOGLEVEL_INFO));

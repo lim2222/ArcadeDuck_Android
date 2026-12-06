@@ -69,6 +69,8 @@ Then push a ROM (for example `adb push game.zip /sdcard/Download/`), open Arcade
   activity always completes before a boot from a new one.
 - Output is rendered with OpenGL ES 3.1 through EGL into the Surface. The software renderer
   presents through the same GPU device.
+- Audio output uses the native AAudio API. SDL's Android audio driver is not used, because it
+  depends on SDL's Java glue classes, which this frontend does not ship.
 - Input comes from the touch overlay and from physical gamepads (key, hat and axis events).
   Both feed the `Android` input source through JNI; the Android host installs default
   `ArcadeControllerPort1` bindings for them.
@@ -86,7 +88,7 @@ adb shell am start -n org.arcadeduck/.MainActivity \
 ## Limitations
 
 - Only `arm64-v8a` is supported.
-- No audio output yet; the audio backend defaults to Null.
+- There is no in-app volume, mute or audio-device UI yet.
 - A Surface change that happens while a ROM is still booting can block the UI thread until boot
   finishes. Normal play and rotation are handled per frame.
 - ROMs are user-supplied and are not bundled with the app.
