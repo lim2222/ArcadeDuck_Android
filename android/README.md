@@ -73,6 +73,16 @@ Then push a ROM (for example `adb push game.zip /sdcard/Download/`), open Arcade
   Both feed the `Android` input source through JNI; the Android host installs default
   `ArcadeControllerPort1` bindings for them.
 
+## Developer hooks
+
+`MainActivity` accepts an optional `rom_path` string extra that boots a ROM already in the
+app's storage (used for automation; the normal flow is the ROM picker):
+
+```sh
+adb shell am start -n org.arcadeduck/.MainActivity \
+  --es rom_path /data/user/0/org.arcadeduck/files/roms/game.zip
+```
+
 ## Limitations
 
 - Only `arm64-v8a` is supported.

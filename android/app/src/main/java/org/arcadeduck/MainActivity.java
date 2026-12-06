@@ -46,6 +46,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static final String TAG = "ArcadeDuck";
     private static final int REQUEST_OPEN_ROM = 1;
     private static final long OVERLAY_HIDE_DELAY_MS = 2500;
+    /** Developer/automation hook: boot this path (in app storage) at startup. */
+    private static final String EXTRA_ROM_PATH = "rom_path";
 
     // The native emulator state is process-wide, so the worker thread and flags are shared
     // between activity instances. Serializing every native call on one thread avoids races
@@ -70,10 +72,29 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         super.onCreate(savedInstanceState);
 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        hideSystemUi();
         buildLayout();
+        hideSystemUi();
 
         nativeHandler().post(this::initializeNative);
+        handleLaunchIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleLaunchIntent(intent);
+    }
+
+    private void handleLaunchIntent(Intent intent) {
+        if (intent == null)
+            return;
+
+        final String romPath = intent.getStringExtra(EXTRA_ROM_PATH);
+        if (romPath == null || romPath.isEmpty())
+            return;
+
+        nativeHandler().post(() -> bootRomFile(new File(romPath)));
     }
 
     @Override
@@ -263,6 +284,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             return;
         }
 
+        bootRomFile(romFile);
+    }
+
+    /** Boots a ROM that is already on the app's filesystem. Runs on the native thread. */
+    private void bootRomFile(File romFile) {
         runOnUiThread(() -> {
             showOverlay();
             mStatusView.setText(getString(R.string.status_booting, romFile.getName()));
@@ -463,7 +489,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         final Window window = getWindow();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false);
-            final WindowInsetsController controller = window.getInsetsController();
+            // getInsetsController() requires the decor view; it does not exist before
+            // setContentView() and can still be null during teardown.
+            final WindowInsetsController controller =
+                (window.getDecorView() != null) ? window.getInsetsController() : null;
             if (controller != null) {
                 controller.hide(WindowInsets.Type.systemBars());
                 controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
