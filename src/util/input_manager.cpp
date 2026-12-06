@@ -649,6 +649,9 @@ static std::array<const char*, static_cast<u32>(InputSourceType::Count)> s_input
 #endif
   "SDL",
   "RawInput",
+#ifdef __ANDROID__
+  "Android",
+#endif
 }};
 
 InputSource* InputManager::GetInputSourceInterface(InputSourceType type)
@@ -681,6 +684,11 @@ bool InputManager::GetInputSourceDefaultEnabled(InputSourceType type)
       return true;
     case InputSourceType::RawInput:
       return false;
+
+#ifdef __ANDROID__
+    case InputSourceType::Android:
+      return true;
+#endif
 
     default:
       return false;
@@ -1603,6 +1611,9 @@ void InputManager::ReloadSources(SettingsInterface& si, std::unique_lock<std::mu
   UpdateInputSourceState(si, settings_lock, InputSourceType::RawInput, &InputSource::CreateWin32RawInputSource);
 #endif
   UpdateInputSourceState(si, settings_lock, InputSourceType::SDL, &InputSource::CreateSDLSource);
+#ifdef __ANDROID__
+  UpdateInputSourceState(si, settings_lock, InputSourceType::Android, &InputSource::CreateAndroidSource);
+#endif
 
   UpdatePointerCount();
 }

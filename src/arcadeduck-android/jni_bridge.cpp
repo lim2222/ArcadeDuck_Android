@@ -6,6 +6,7 @@
 // methods matching the names below.
 
 #include "android_host.h"
+#include "android_input_source.h"
 
 #include <android/native_window_jni.h>
 #include <jni.h>
@@ -83,6 +84,23 @@ extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setSurfac
 extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_clearSurface(JNIEnv* env, jclass clazz)
 {
   AndroidHost::ClearNativeWindow();
+}
+
+extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setButton(JNIEnv* env, jclass clazz,
+                                                                               jint button, jboolean pressed)
+{
+  AndroidInput::PushButtonEvent(static_cast<u32>(button), pressed == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setAxis(JNIEnv* env, jclass clazz, jint axis,
+                                                                             jfloat value)
+{
+  AndroidInput::PushAxisEvent(static_cast<u32>(axis), value);
+}
+
+extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_releaseAllInputs(JNIEnv* env, jclass clazz)
+{
+  AndroidInput::ReleaseAllEvents();
 }
 
 extern "C" JNIEXPORT jstring JNICALL Java_org_arcadeduck_ArcadeDuckNative_getLastError(JNIEnv* env, jclass clazz)

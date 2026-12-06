@@ -49,7 +49,12 @@ Then push a ROM (for example `adb push game.zip /sdcard/Download/`), open Arcade
 
 - `app/src/main/java/org/arcadeduck/ArcadeDuckNative.java` – JNI declarations matching
   `src/arcadeduck-android/jni_bridge.cpp`.
-- `app/src/main/java/org/arcadeduck/MainActivity.java` – Surface lifecycle, ROM picker, UI.
+- `app/src/main/java/org/arcadeduck/MainActivity.java` – Surface lifecycle, ROM picker, gamepad
+  events, UI.
+- `app/src/main/java/org/arcadeduck/TouchControlsView.java` – on-screen D-pad, action buttons,
+  Start and Coin.
+- `app/src/main/java/org/arcadeduck/VirtualPad.java` – button/axis indices shared with
+  `src/arcadeduck-android/android_input_source.h`.
 - `app/build.gradle` – packages `libarcadeduck.so` from `build-android/` and the resources from
   `data/resources/` into the APK.
 
@@ -64,11 +69,14 @@ Then push a ROM (for example `adb push game.zip /sdcard/Download/`), open Arcade
   activity always completes before a boot from a new one.
 - Output is rendered with OpenGL ES 3.1 through EGL into the Surface. The software renderer
   presents through the same GPU device.
+- Input comes from the touch overlay and from physical gamepads (key, hat and axis events).
+  Both feed the `Android` input source through JNI; the Android host installs default
+  `ArcadeControllerPort1` bindings for them.
 
 ## Limitations
 
 - Only `arm64-v8a` is supported.
-- No touch controls, gamepad input or audio output yet; the audio backend defaults to Null.
+- No audio output yet; the audio backend defaults to Null.
 - A Surface change that happens while a ROM is still booting can block the UI thread until boot
   finishes. Normal play and rotation are handled per frame.
 - ROMs are user-supplied and are not bundled with the app.

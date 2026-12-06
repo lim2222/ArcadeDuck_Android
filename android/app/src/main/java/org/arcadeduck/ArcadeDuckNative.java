@@ -63,6 +63,18 @@ public final class ArcadeDuckNative {
      */
     public static native void clearSurface();
 
+    /**
+     * Sets the state of a virtual-pad button. Touch controls and physical gamepads both feed
+     * the same indices, see {@link VirtualPad}. Queued and delivered on the emulation thread.
+     */
+    public static native void setButton(int button, boolean pressed);
+
+    /** Sets a virtual-pad axis value, see {@link VirtualPad}. */
+    public static native void setAxis(int axis, float value);
+
+    /** Releases all held buttons and re-centers all axes, e.g. when the app loses focus. */
+    public static native void releaseAllInputs();
+
     /** Returns the message for the most recent native failure, or an empty string. */
     public static native String getLastError();
 }

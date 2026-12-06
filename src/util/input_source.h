@@ -81,4 +81,7 @@ public:
   static std::unique_ptr<InputSource> CreateWin32RawInputSource();
 #endif
   static std::unique_ptr<InputSource> CreateSDLSource();
+#ifdef __ANDROID__
+  static std::unique_ptr<InputSource> CreateAndroidSource();
+#endif
 };

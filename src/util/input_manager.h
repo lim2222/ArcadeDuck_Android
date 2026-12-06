@@ -35,6 +35,9 @@ enum class InputSourceType : u32
 #endif
   SDL,
   RawInput,
+#ifdef __ANDROID__
+  Android,
+#endif
   Count,
 };
 

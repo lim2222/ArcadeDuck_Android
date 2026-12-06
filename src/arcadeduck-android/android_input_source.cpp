@@ -1,0 +1,286 @@
+// SPDX-FileCopyrightText: 2026 lim2222
+// SPDX-License-Identifier: GPL-3.0
+//
+// Input source for the Android frontend. The Java activity pushes touch and
+// gamepad events through JNI; they are queued here and dispatched from
+// InputManager::PollSources() on the emulation thread.
+
+#include "android_input_source.h"
+
+#include "common/log.h"
+#include "common/string_util.h"
+
+#include "util/input_manager.h"
+#include "util/input_source.h"
+
+#include <array>
+#include <deque>
+#include <mutex>
+
+Log_SetChannel(AndroidInputSource);
+
+namespace {
+
+constexpr u32 MAX_QUEUED_EVENTS = 256;
+
+struct Event
+{
+  bool is_axis;
+  u32 index;
+  float value;
+};
+
+std::mutex s_event_mutex;
+std::deque<Event> s_events;
+std::array<bool, AndroidInput::NUM_BUTTONS> s_button_state = {};
+std::array<float, AndroidInput::NUM_AXES> s_axis_state = {};
+bool s_source_active = false;
+
+/// Returns the generic binding for a virtual pad button, so the UI can offer
+/// automatic controller mapping.
+GenericInputBinding GetGenericBindingForButton(u32 button)
+{
+  switch (button)
+  {
+    case AndroidInput::BUTTON_UP:
+      return GenericInputBinding::DPadUp;
+    case AndroidInput::BUTTON_DOWN:
+      return GenericInputBinding::DPadDown;
+    case AndroidInput::BUTTON_LEFT:
+      return GenericInputBinding::DPadLeft;
+    case AndroidInput::BUTTON_RIGHT:
+      return GenericInputBinding::DPadRight;
+    case AndroidInput::BUTTON_1:
+      return GenericInputBinding::Cross;
+    case AndroidInput::BUTTON_2:
+      return GenericInputBinding::Circle;
+    case AndroidInput::BUTTON_3:
+      return GenericInputBinding::Square;
+    case AndroidInput::BUTTON_4:
+      return GenericInputBinding::Triangle;
+    case AndroidInput::BUTTON_5:
+      return GenericInputBinding::L1;
+    case AndroidInput::BUTTON_6:
+      return GenericInputBinding::R1;
+    case AndroidInput::BUTTON_START:
+      return GenericInputBinding::Start;
+    case AndroidInput::BUTTON_COIN:
+      return GenericInputBinding::Select;
+    case AndroidInput::BUTTON_L2:
+      return GenericInputBinding::L2;
+    case AndroidInput::BUTTON_R2:
+      return GenericInputBinding::R2;
+    case AndroidInput::BUTTON_L3:
+      return GenericInputBinding::L3;
+    case AndroidInput::BUTTON_R3:
+      return GenericInputBinding::R3;
+    default:
+      return GenericInputBinding::Unknown;
+  }
+}
+
+void PushEvent(bool is_axis, u32 index, float value)
+{
+  std::lock_guard lock(s_event_mutex);
+  if (!s_source_active)
+    return;
+
+  if (is_axis)
+  {
+    if (index >= AndroidInput::NUM_AXES || s_axis_state[index] == value)
+      return;
+    s_axis_state[index] = value;
+  }
+  else
+  {
+    const bool pressed = (value != 0.0f);
+    if (index >= AndroidInput::NUM_BUTTONS || s_button_state[index] == pressed)
+      return;
+    s_button_state[index] = pressed;
+  }
+
+  if (s_events.size() >= MAX_QUEUED_EVENTS)
+    s_events.pop_front();
+  s_events.push_back(Event{is_axis, index, value});
+}
+
+class AndroidInputSource final : public InputSource
+{
+public:
+  AndroidInputSource() = default;
+  ~AndroidInputSource() override = default;
+
+  bool Initialize(SettingsInterface& si, std::unique_lock<std::mutex>& settings_lock) override
+  {
+    std::lock_guard lock(s_event_mutex);
+    s_source_active = true;
+    s_events.clear();
+    s_button_state = {};
+    s_axis_state = {};
+    return true;
+  }
+
+  void UpdateSettings(SettingsInterface& si, std::unique_lock<std::mutex>& settings_lock) override {}
+
+  bool ReloadDevices() override { return true; }
+
+  void Shutdown() override
+  {
+    std::lock_guard lock(s_event_mutex);
+    s_source_active = false;
+    s_events.clear();
+    s_button_state = {};
+    s_axis_state = {};
+  }
+
+  void PollEvents() override
+  {
+    std::deque<Event> events;
+    {
+      std::lock_guard lock(s_event_mutex);
+      events.swap(s_events);
+    }
+
+    for (const Event& ev : events)
+    {
+      if (ev.is_axis)
+      {
+        const InputBindingKey key =
+          InputSource::MakeGenericControllerAxisKey(InputSourceType::Android, 0, static_cast<s32>(ev.index));
+        InputManager::InvokeEvents(key, ev.value, GenericInputBinding::Unknown);
+      }
+      else
+      {
+        const InputBindingKey key =
+          InputSource::MakeGenericControllerButtonKey(InputSourceType::Android, 0, static_cast<s32>(ev.index));
+        InputManager::InvokeEvents(key, ev.value, GetGenericBindingForButton(ev.index));
+      }
+    }
+  }
+
+  std::optional<InputBindingKey> ParseKeyString(std::string_view device, std::string_view binding) override
+  {
+    if (!device.starts_with("Android-") || binding.empty())
+      return std::nullopt;
+
+    bool invert = false;
+    if (binding.ends_with('~'))
+    {
+      invert = true;
+      binding.remove_suffix(1);
+    }
+
+    std::optional<InputBindingKey> key =
+      InputSource::ParseGenericControllerKey(InputSourceType::Android, device, binding);
+    if (key.has_value() && invert)
+      key->invert = 1;
+    return key;
+  }
+
+  TinyString ConvertKeyToString(InputBindingKey key) override
+  {
+    TinyString ret;
+    if (key.source_type != InputSourceType::Android)
+      return ret;
+
+    if (key.source_subtype == InputSubclass::ControllerAxis)
+    {
+      const char* modifier =
+        (key.modifier == InputModifier::FullAxis ? "Full" : (key.modifier == InputModifier::Negate ? "-" : "+"));
+      ret.format("Android-{}/{}Axis{}{}", static_cast<u32>(key.source_index), modifier, key.data,
+                 key.invert ? "~" : "");
+    }
+    else if (key.source_subtype == InputSubclass::ControllerButton)
+    {
+      ret.format("Android-{}/Button{}", static_cast<u32>(key.source_index), key.data);
+    }
+
+    return ret;
+  }
+
+  TinyString ConvertKeyToIcon(InputBindingKey key) override { return TinyString(); }
+
+  std::vector<std::pair<std::string, std::string>> EnumerateDevices() override
+  {
+    return {{"Android-0", "Android Touch/Gamepad"}};
+  }
+
+  std::vector<InputBindingKey> EnumerateMotors() override { return {}; }
+
+  bool GetGenericBindingMapping(std::string_view device, GenericInputBindingMapping* mapping) override
+  {
+    if (device != "Android-0")
+      return false;
+
+    mapping->emplace_back(GenericInputBinding::DPadUp, "Android-0/Button0");
+    mapping->emplace_back(GenericInputBinding::DPadDown, "Android-0/Button1");
+    mapping->emplace_back(GenericInputBinding::DPadLeft, "Android-0/Button2");
+    mapping->emplace_back(GenericInputBinding::DPadRight, "Android-0/Button3");
+    mapping->emplace_back(GenericInputBinding::Cross, "Android-0/Button4");
+    mapping->emplace_back(GenericInputBinding::Circle, "Android-0/Button5");
+    mapping->emplace_back(GenericInputBinding::Square, "Android-0/Button6");
+    mapping->emplace_back(GenericInputBinding::Triangle, "Android-0/Button7");
+    mapping->emplace_back(GenericInputBinding::L1, "Android-0/Button8");
+    mapping->emplace_back(GenericInputBinding::R1, "Android-0/Button9");
+    mapping->emplace_back(GenericInputBinding::Start, "Android-0/Button10");
+    mapping->emplace_back(GenericInputBinding::Select, "Android-0/Button11");
+    mapping->emplace_back(GenericInputBinding::L2, "Android-0/+Axis4");
+    mapping->emplace_back(GenericInputBinding::R2, "Android-0/+Axis5");
+    mapping->emplace_back(GenericInputBinding::LeftStickUp, "Android-0/-Axis1");
+    mapping->emplace_back(GenericInputBinding::LeftStickDown, "Android-0/+Axis1");
+    mapping->emplace_back(GenericInputBinding::LeftStickLeft, "Android-0/-Axis0");
+    mapping->emplace_back(GenericInputBinding::LeftStickRight, "Android-0/+Axis0");
+    mapping->emplace_back(GenericInputBinding::RightStickUp, "Android-0/-Axis3");
+    mapping->emplace_back(GenericInputBinding::RightStickDown, "Android-0/+Axis3");
+    mapping->emplace_back(GenericInputBinding::RightStickLeft, "Android-0/-Axis2");
+    mapping->emplace_back(GenericInputBinding::RightStickRight, "Android-0/+Axis2");
+    return true;
+  }
+
+  void UpdateMotorState(InputBindingKey key, float intensity) override {}
+
+  void UpdateMotorState(InputBindingKey large_key, InputBindingKey small_key, float large_intensity,
+                        float small_intensity) override
+  {
+  }
+};
+
+} // namespace
+
+std::unique_ptr<InputSource> InputSource::CreateAndroidSource()
+{
+  return std::make_unique<AndroidInputSource>();
+}
+
+void AndroidInput::PushButtonEvent(u32 button, bool pressed)
+{
+  PushEvent(false, button, pressed ? 1.0f : 0.0f);
+}
+
+void AndroidInput::PushAxisEvent(u32 axis, float value)
+{
+  PushEvent(true, axis, value);
+}
+
+void AndroidInput::ReleaseAllEvents()
+{
+  std::lock_guard lock(s_event_mutex);
+  if (!s_source_active)
+    return;
+
+  for (u32 i = 0; i < AndroidInput::NUM_BUTTONS; i++)
+  {
+    if (!s_button_state[i])
+      continue;
+    s_button_state[i] = false;
+    s_events.push_back(Event{false, i, 0.0f});
+  }
+
+  for (u32 i = 0; i < AndroidInput::NUM_AXES; i++)
+  {
+    if (s_axis_state[i] == 0.0f)
+      continue;
+    s_axis_state[i] = 0.0f;
+    s_events.push_back(Event{true, i, 0.0f});
+  }
+}

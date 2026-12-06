@@ -292,9 +292,31 @@ static void InstallDefaultSettings()
   si.SetBoolValue("BIOS", "PatchFastBoot", true);
   si.SetFloatValue("Main", "EmulationSpeed", 0.0f);
 
-  // The Android frontend does not yet provide keyboard/controller sources.
+  // The Android input source receives touch and gamepad events from the Java
+  // frontend. The other sources stay off until the shell provides them.
   for (u32 i = 0; i < static_cast<u32>(InputSourceType::Count); i++)
-    si.SetBoolValue("InputSources", InputManager::InputSourceToString(static_cast<InputSourceType>(i)), false);
+  {
+    const InputSourceType type = static_cast<InputSourceType>(i);
+    si.SetBoolValue("InputSources", InputManager::InputSourceToString(type),
+                    type == InputSourceType::Android);
+  }
+
+  // Default controls for the virtual Android pad. The touch overlay and a
+  // physical gamepad both feed the same button indices, so these bindings cover
+  // either one. Arcade games with a control profile pick the ones they use.
+  static constexpr const char* default_arcade_bindings[][2] = {
+    {"Up", "Android-0/Button0"},       {"Down", "Android-0/Button1"},
+    {"Left", "Android-0/Button2"},     {"Right", "Android-0/Button3"},
+    {"Button1", "Android-0/Button4"},  {"Button2", "Android-0/Button5"},
+    {"Button3", "Android-0/Button6"},  {"Button4", "Android-0/Button7"},
+    {"Button5", "Android-0/Button8"},  {"Button6", "Android-0/Button9"},
+    {"Start", "Android-0/Button10"},   {"Coin", "Android-0/Button11"},
+    {"TrackballX", "Android-0/+Axis0"}, {"TrackballY", "Android-0/+Axis1"},
+    {"Steering", "Android-0/+Axis0"},  {"Accelerator", "Android-0/+Axis4"},
+    {"Brake", "Android-0/+Axis5"},
+  };
+  for (const auto& [key, binding] : default_arcade_bindings)
+    si.SetStringList("ArcadeControllerPort1", key, {binding});
 
   EmuFolders::LoadConfig(si);
   EmuFolders::EnsureFoldersExist();

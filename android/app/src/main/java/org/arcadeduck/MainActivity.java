@@ -16,6 +16,9 @@ import android.os.HandlerThread;
 import android.provider.OpenableColumns;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -53,11 +56,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static volatile boolean sBooted;
 
     private SurfaceView mSurfaceView;
+    private TouchControlsView mTouchControls;
     private LinearLayout mOverlay;
     private TextView mStatusView;
     private Button mLoadButton;
 
     private final Runnable mHideOverlay = this::hideOverlay;
+    private int mHatX;
+    private int mHatY;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -81,10 +87,126 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     @Override
+    protected void onPause() {
+        // Do not leave buttons held while the app is in the background.
+        if (mTouchControls != null)
+            mTouchControls.releaseAll();
+        ArcadeDuckNative.releaseAllInputs();
+        super.onPause();
+    }
+
+    @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus)
             hideSystemUi();
+    }
+
+    // --- Gamepad input ---
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        // Only capture gamepad keys while a game is running, so the rest of the
+        // UI keeps normal focus navigation.
+        final int button = sBooted ? gamepadButtonForKeyCode(event.getKeyCode()) : -1;
+        if (button >= 0) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                if (event.getRepeatCount() == 0)
+                    ArcadeDuckNative.setButton(button, true);
+            } else if (event.getAction() == KeyEvent.ACTION_UP) {
+                ArcadeDuckNative.setButton(button, false);
+            }
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public boolean onGenericMotionEvent(MotionEvent event) {
+        if ((event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK &&
+            event.getAction() == MotionEvent.ACTION_MOVE) {
+            handleJoystickAxes(event);
+            return true;
+        }
+        return super.onGenericMotionEvent(event);
+    }
+
+    private static int gamepadButtonForKeyCode(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_DPAD_UP:
+                return VirtualPad.UP;
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                return VirtualPad.DOWN;
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+                return VirtualPad.LEFT;
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                return VirtualPad.RIGHT;
+            case KeyEvent.KEYCODE_BUTTON_A:
+                return VirtualPad.BUTTON_1;
+            case KeyEvent.KEYCODE_BUTTON_B:
+                return VirtualPad.BUTTON_2;
+            case KeyEvent.KEYCODE_BUTTON_X:
+                return VirtualPad.BUTTON_3;
+            case KeyEvent.KEYCODE_BUTTON_Y:
+                return VirtualPad.BUTTON_4;
+            case KeyEvent.KEYCODE_BUTTON_L1:
+                return VirtualPad.BUTTON_5;
+            case KeyEvent.KEYCODE_BUTTON_R1:
+                return VirtualPad.BUTTON_6;
+            case KeyEvent.KEYCODE_BUTTON_START:
+                return VirtualPad.START;
+            case KeyEvent.KEYCODE_BUTTON_SELECT:
+                return VirtualPad.COIN;
+            case KeyEvent.KEYCODE_BUTTON_L2:
+                return VirtualPad.L2;
+            case KeyEvent.KEYCODE_BUTTON_R2:
+                return VirtualPad.R2;
+            case KeyEvent.KEYCODE_BUTTON_THUMBL:
+                return VirtualPad.L3;
+            case KeyEvent.KEYCODE_BUTTON_THUMBR:
+                return VirtualPad.R3;
+            default:
+                return -1;
+        }
+    }
+
+    private void handleJoystickAxes(MotionEvent event) {
+        final float deadzone = 0.08f;
+        ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_X, applyDeadzone(event.getAxisValue(MotionEvent.AXIS_X), deadzone));
+        ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_Y, applyDeadzone(event.getAxisValue(MotionEvent.AXIS_Y), deadzone));
+        ArcadeDuckNative.setAxis(VirtualPad.AXIS_RIGHT_X, applyDeadzone(event.getAxisValue(MotionEvent.AXIS_Z), deadzone));
+        ArcadeDuckNative.setAxis(VirtualPad.AXIS_RIGHT_Y, applyDeadzone(event.getAxisValue(MotionEvent.AXIS_RZ), deadzone));
+        ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_TRIGGER,
+                                 Math.max(0.0f, event.getAxisValue(MotionEvent.AXIS_LTRIGGER)));
+        ArcadeDuckNative.setAxis(VirtualPad.AXIS_RIGHT_TRIGGER,
+                                 Math.max(0.0f, event.getAxisValue(MotionEvent.AXIS_RTRIGGER)));
+
+        // Some pads report the D-pad as a hat axis instead of key events.
+        updateHat(Math.round(event.getAxisValue(MotionEvent.AXIS_HAT_X)),
+                  Math.round(event.getAxisValue(MotionEvent.AXIS_HAT_Y)));
+    }
+
+    private void updateHat(int hatX, int hatY) {
+        if (hatX == mHatX && hatY == mHatY)
+            return;
+
+        if (mHatX != 0)
+            ArcadeDuckNative.setButton(mHatX < 0 ? VirtualPad.LEFT : VirtualPad.RIGHT, false);
+        if (mHatY != 0)
+            ArcadeDuckNative.setButton(mHatY < 0 ? VirtualPad.UP : VirtualPad.DOWN, false);
+        if (hatX != 0)
+            ArcadeDuckNative.setButton(hatX < 0 ? VirtualPad.LEFT : VirtualPad.RIGHT, true);
+        if (hatY != 0)
+            ArcadeDuckNative.setButton(hatY < 0 ? VirtualPad.UP : VirtualPad.DOWN, true);
+
+        mHatX = hatX;
+        mHatY = hatY;
+    }
+
+    private static float applyDeadzone(float value, float deadzone) {
+        if (Math.abs(value) < deadzone)
+            return 0.0f;
+        return value;
     }
 
     // --- Surface lifecycle ---
@@ -157,9 +279,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         runOnUiThread(() -> {
             mLoadButton.setEnabled(true);
             if (booted) {
+                mTouchControls.setVisibility(View.VISIBLE);
                 mStatusView.setText(getString(R.string.status_running, romFile.getName()));
                 mOverlay.postDelayed(mHideOverlay, OVERLAY_HIDE_DELAY_MS);
             } else {
+                mTouchControls.setVisibility(View.GONE);
                 showOverlay();
                 mStatusView.setText(getString(R.string.status_boot_failed, ArcadeDuckNative.getLastError()));
             }
@@ -272,8 +396,16 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mSurfaceView = new SurfaceView(this);
         mSurfaceView.getHolder().addCallback(this);
         mSurfaceView.setOnClickListener(v -> toggleOverlay());
+        mSurfaceView.setFocusable(false);
         root.addView(mSurfaceView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                                                                FrameLayout.LayoutParams.MATCH_PARENT));
+
+        // Touch controls sit above the emulator output but below the status overlay. They are
+        // only shown while a game is running; empty areas still reach the SurfaceView.
+        mTouchControls = new TouchControlsView(this);
+        mTouchControls.setVisibility(sBooted ? View.VISIBLE : View.GONE);
+        root.addView(mTouchControls, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                                                                  FrameLayout.LayoutParams.MATCH_PARENT));
 
         mOverlay = new LinearLayout(this);
         mOverlay.setOrientation(LinearLayout.VERTICAL);
