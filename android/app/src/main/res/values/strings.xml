@@ -22,7 +22,6 @@
     <string name="rom_folder_permission">Storage permission is required to scan ROM folders</string>
 
     <!-- In-game menu -->
-    <string name="menu">Menu</string>
     <string name="menu_title">Paused</string>
     <string name="menu_resume">Resume</string>
     <string name="menu_save_state">Save State</string>

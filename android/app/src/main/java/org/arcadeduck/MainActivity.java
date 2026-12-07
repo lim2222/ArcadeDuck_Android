@@ -67,8 +67,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private SurfaceView mSurfaceView;
     private TouchControlsView mTouchControls;
-    private TextView mMenuButton;
     private FrameLayout mMenuOverlay;
+    private View mEdgeSwipeZone;
+    private LinearLayout mMenuPanel;
+    private View mMenuScrim;
     private TextView mMenuStatusView;
     private TextView mVolumeView;
     private TextView mMuteButton;
@@ -214,16 +216,15 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         editBarParams.gravity = Gravity.BOTTOM;
         root.addView(mEditBar, editBarParams);
 
-        mMenuButton = makePill(getString(R.string.menu), false);
-        mMenuButton.setVisibility(View.GONE);
-        mMenuButton.setOnClickListener(v -> openMenu());
-        final FrameLayout.LayoutParams menuButtonParams =
-            new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
-                                         FrameLayout.LayoutParams.WRAP_CONTENT);
-        menuButtonParams.gravity = Gravity.TOP | Gravity.END;
-        menuButtonParams.topMargin = dp(8);
-        menuButtonParams.rightMargin = dp(8);
-        root.addView(mMenuButton, menuButtonParams);
+        // Swiping in from the left edge opens the in-game menu.
+        mEdgeSwipeZone = new View(this);
+        mEdgeSwipeZone.setVisibility(View.GONE);
+        mEdgeSwipeZone.setClickable(true);
+        mEdgeSwipeZone.setOnTouchListener(createEdgeSwipeListener());
+        final FrameLayout.LayoutParams edgeParams =
+            new FrameLayout.LayoutParams(dp(20), FrameLayout.LayoutParams.MATCH_PARENT);
+        edgeParams.gravity = Gravity.START;
+        root.addView(mEdgeSwipeZone, edgeParams);
 
         mLibraryView = new LibraryView(this, new LibraryView.Listener() {
             @Override
@@ -280,7 +281,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mLibraryView.setVisibility(View.VISIBLE);
         mSettingsView.setVisibility(View.GONE);
         mTouchControls.setVisibility(View.GONE);
-        mMenuButton.setVisibility(View.GONE);
+        mEdgeSwipeZone.setVisibility(View.GONE);
         mMenuOverlay.setVisibility(View.GONE);
         if (mEditBar != null)
             mEditBar.setVisibility(View.GONE);
@@ -298,7 +299,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mLibraryView.setVisibility(View.GONE);
         mSettingsView.setVisibility(View.GONE);
         mTouchControls.setVisibility(View.VISIBLE);
-        mMenuButton.setVisibility(View.VISIBLE);
+        mEdgeSwipeZone.setVisibility(View.VISIBLE);
         mMenuOverlay.setVisibility(View.GONE);
         applyTouchSettings();
     }
@@ -412,23 +413,37 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private FrameLayout buildMenuOverlay() {
         final FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.argb(230, 14, 16, 20));
-        root.setClickable(true);
         root.setVisibility(View.GONE);
+
+        // Dimmed background; tapping it closes the menu.
+        mMenuScrim = new View(this);
+        mMenuScrim.setBackgroundColor(0xB3000000);
+        mMenuScrim.setClickable(true);
+        mMenuScrim.setOnClickListener(v -> closeMenu());
+        root.addView(mMenuScrim, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                                                              FrameLayout.LayoutParams.MATCH_PARENT));
+
+        // Left drawer.
+        mMenuPanel = new LinearLayout(this);
+        mMenuPanel.setOrientation(LinearLayout.VERTICAL);
+        mMenuPanel.setBackgroundColor(0xFF171A21);
+        mMenuPanel.setPadding(dp(20), dp(24), dp(20), dp(24));
+        final FrameLayout.LayoutParams panelParams =
+            new FrameLayout.LayoutParams(dp(320), FrameLayout.LayoutParams.MATCH_PARENT);
+        panelParams.gravity = Gravity.START;
+        root.addView(mMenuPanel, panelParams);
 
         final ScrollView scroll = new ScrollView(this);
         final LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setGravity(Gravity.CENTER_HORIZONTAL);
-        content.setPadding(dp(32), dp(24), dp(32), dp(24));
+        content.setGravity(Gravity.START);
         scroll.addView(content);
+        mMenuPanel.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
         final TextView title = Ui.text(this, getString(R.string.menu_title), 26.0f, Ui.TEXT, true);
-        title.setGravity(Gravity.CENTER);
         content.addView(title);
 
         mMenuStatusView = Ui.text(this, "", 14.0f, Ui.PRIMARY, false);
-        mMenuStatusView.setGravity(Gravity.CENTER);
         mMenuStatusView.setPadding(0, dp(8), 0, dp(8));
         content.addView(mMenuStatusView);
 
@@ -439,7 +454,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         final LinearLayout volumeRow = new LinearLayout(this);
         volumeRow.setOrientation(LinearLayout.HORIZONTAL);
-        volumeRow.setGravity(Gravity.CENTER);
+        volumeRow.setGravity(Gravity.CENTER_VERTICAL);
         volumeRow.setPadding(0, dp(8), 0, 0);
         final TextView volumeDown = makePill("-", false);
         volumeDown.setPadding(dp(20), dp(10), dp(20), dp(10));
@@ -447,7 +462,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         volumeRow.addView(volumeDown);
         mVolumeView = Ui.text(this, "", 16.0f, Ui.TEXT, true);
         mVolumeView.setGravity(Gravity.CENTER);
-        mVolumeView.setMinWidth(dp(140));
+        mVolumeView.setMinWidth(dp(120));
         volumeRow.addView(mVolumeView);
         final TextView volumeUp = makePill("+", false);
         volumeUp.setPadding(dp(20), dp(10), dp(20), dp(10));
@@ -468,8 +483,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         addMenuAction(content, R.string.menu_exit_app, false, v -> exitApp());
 
         updateVolumeViews();
-        root.addView(scroll, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
-                                                         FrameLayout.LayoutParams.MATCH_PARENT));
         return root;
     }
 
@@ -495,8 +508,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mMuted = Prefs.getMuted(this);
         mMenuStatusView.setText("");
         updateVolumeViews();
-        mMenuOverlay.setVisibility(View.VISIBLE);
-        mMenuButton.setVisibility(View.GONE);
+        mEdgeSwipeZone.setVisibility(View.GONE);
+        showMenuDrawer(true);
         nativeHandler().post(() -> ArcadeDuckNative.setPaused(true));
     }
 
@@ -504,10 +517,66 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (mMenuOverlay.getVisibility() != View.VISIBLE)
             return;
 
-        mMenuOverlay.setVisibility(View.GONE);
+        showMenuDrawer(false);
         if (sBooted)
-            mMenuButton.setVisibility(View.VISIBLE);
+            mEdgeSwipeZone.setVisibility(View.VISIBLE);
         nativeHandler().post(() -> ArcadeDuckNative.setPaused(false));
+    }
+
+    /** Slides the menu drawer in from the left, or out again. */
+    private void showMenuDrawer(boolean show) {
+        final int panelWidth = mMenuPanel.getWidth() > 0 ? mMenuPanel.getWidth() : dp(320);
+        if (show) {
+            mMenuOverlay.setVisibility(View.VISIBLE);
+            mMenuPanel.setTranslationX(-panelWidth);
+            mMenuScrim.setAlpha(0.0f);
+            mMenuPanel.animate().translationX(0.0f).setDuration(200).start();
+            mMenuScrim.animate().alpha(1.0f).setDuration(200).start();
+        } else {
+            mMenuPanel.animate()
+                .translationX(-panelWidth)
+                .setDuration(180)
+                .withEndAction(() -> mMenuOverlay.setVisibility(View.GONE))
+                .start();
+            mMenuScrim.animate().alpha(0.0f).setDuration(180).start();
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private View.OnTouchListener createEdgeSwipeListener() {
+        return new View.OnTouchListener() {
+            private float mStartX;
+            private float mStartY;
+            private boolean mTriggered;
+
+            @Override
+            public boolean onTouch(View view, MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        mStartX = event.getRawX();
+                        mStartY = event.getRawY();
+                        mTriggered = false;
+                        return true;
+
+                    case MotionEvent.ACTION_MOVE:
+                    {
+                        if (mTriggered)
+                            return true;
+
+                        final float dx = event.getRawX() - mStartX;
+                        final float dy = event.getRawY() - mStartY;
+                        if (dx > dp(32) && dx > Math.abs(dy) * 1.5f) {
+                            mTriggered = true;
+                            openMenu();
+                        }
+                        return true;
+                    }
+
+                    default:
+                        return true;
+                }
+            }
+        };
     }
 
     private void saveState() {
@@ -662,8 +731,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mEditBar.setVisibility(View.GONE);
 
         // Return to the still-paused in-game menu.
-        mMenuOverlay.setVisibility(View.VISIBLE);
-        mMenuButton.setVisibility(View.GONE);
+        openMenu();
     }
 
     private void resetEditingControls() {
