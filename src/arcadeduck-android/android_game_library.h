@@ -18,4 +18,7 @@ bool IsKnownArchive(std::string_view file_name);
 /// Returns true if the database has a game with this id (e.g. "taiko2").
 bool IsKnownGame(std::string_view game_id);
 
+/// Returns the database id for a ROM path, or an empty string if it is not recognized.
+std::string GetGameId(std::string_view path);
+
 } // namespace AndroidGameLibrary

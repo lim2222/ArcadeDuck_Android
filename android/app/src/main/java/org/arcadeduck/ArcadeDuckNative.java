@@ -110,6 +110,9 @@ public final class ArcadeDuckNative {
     /** Returns true if the database has a game with this id (e.g. "taiko2"). */
     public static native boolean isKnownGame(String gameId);
 
+    /** Returns the database id for a ROM path, or an empty string if it is not recognized. */
+    public static native String getGameId(String path);
+
     /** Returns the message for the most recent native failure, or an empty string. */
     public static native String getLastError();
 }

@@ -91,12 +91,26 @@ public final class Prefs {
         return get(context).getString("rom_tree", null);
     }
 
-    /** Serialized touch control layout for an orientation, or null to use the built-in layout. */
-    public static String getTouchLayout(Context context, boolean landscape) {
-        return get(context).getString(landscape ? "touch_layout_landscape" : "touch_layout", null);
+    private static String layoutKey(String gameId, boolean landscape) {
+        final String sanitized = (gameId == null) ? "default" : gameId.replaceAll("[^A-Za-z0-9._-]", "_");
+        return "touch_layout_" + sanitized + (landscape ? "_landscape" : "_portrait");
     }
 
-    public static void setTouchLayout(Context context, boolean landscape, String value) {
-        get(context).edit().putString(landscape ? "touch_layout_landscape" : "touch_layout", value).apply();
+    /**
+     * Serialized touch layout for a game and orientation. Games without their own layout fall
+     * back to the global layout saved by older builds.
+     */
+    public static String getTouchLayout(Context context, String gameId, boolean landscape) {
+        final SharedPreferences prefs = get(context);
+        if (gameId != null && !gameId.isEmpty()) {
+            final String value = prefs.getString(layoutKey(gameId, landscape), null);
+            if (value != null)
+                return value;
+        }
+        return prefs.getString(landscape ? "touch_layout_landscape" : "touch_layout", null);
+    }
+
+    public static void setTouchLayout(Context context, String gameId, boolean landscape, String value) {
+        get(context).edit().putString(layoutKey(gameId, landscape), value).apply();
     }
 }

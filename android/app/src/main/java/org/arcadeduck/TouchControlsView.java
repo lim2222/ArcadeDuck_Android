@@ -48,6 +48,7 @@ public final class TouchControlsView extends View {
     private static final int IDLE_STROKE_COLOR = 0x99FFFFFF;
     private static final float MIN_ITEM_SCALE = 0.4f;
     private static final float MAX_ITEM_SCALE = 2.5f;
+    private static final float MIN_ITEM_ALPHA = 0.15f;
 
     private static final class Control {
         final int button;
@@ -77,6 +78,8 @@ public final class TouchControlsView extends View {
     private final float[] mNormX = new float[NUM_CONTROLS];
     private final float[] mNormY = new float[NUM_CONTROLS];
     private final float[] mItemScale = new float[NUM_CONTROLS];
+    private final boolean[] mItemVisible = new boolean[NUM_CONTROLS];
+    private final float[] mItemAlpha = new float[NUM_CONTROLS];
     private boolean mHasCustomLayout;
 
     // Edit mode state.
@@ -107,6 +110,8 @@ public final class TouchControlsView extends View {
         for (int i = 0; i < NUM_CONTROLS; i++) {
             mControls[i] = new Control(i, labelForButton(i));
             mItemScale[i] = 1.0f;
+            mItemVisible[i] = true;
+            mItemAlpha[i] = 1.0f;
         }
 
         mStrokePaint.setStyle(Paint.Style.STROKE);
@@ -257,11 +262,41 @@ public final class TouchControlsView extends View {
 
     public void resetLayout() {
         mHasCustomLayout = false;
-        for (int i = 0; i < NUM_CONTROLS; i++)
+        for (int i = 0; i < NUM_CONTROLS; i++) {
             mItemScale[i] = 1.0f;
+            mItemVisible[i] = true;
+            mItemAlpha[i] = 1.0f;
+        }
         layoutControls(getWidth(), getHeight());
         mHasCustomLayout = true;
         invalidate();
+    }
+
+    public boolean isControlVisible(int button) {
+        return mItemVisible[editGroupOf(button)];
+    }
+
+    public void setControlVisible(int button, boolean visible) {
+        final int group = editGroupOf(button);
+        if (mItemVisible[group] == visible)
+            return;
+
+        if (!visible)
+            releaseAll();
+
+        mItemVisible[group] = visible;
+        invalidate();
+    }
+
+    public float getControlAlpha(int button) {
+        return mItemAlpha[editGroupOf(button)];
+    }
+
+    public float adjustControlAlpha(int button, float delta) {
+        final int group = editGroupOf(button);
+        mItemAlpha[group] = Math.max(MIN_ITEM_ALPHA, Math.min(1.0f, mItemAlpha[group] + delta));
+        invalidate();
+        return mItemAlpha[group];
     }
 
     /** Serializes the layout for persistence. */
@@ -272,8 +307,8 @@ public final class TouchControlsView extends View {
                 sb.append(';');
             // D-pad arms share the group layout stored at the UP index.
             final int source = editGroupOf(i);
-            sb.append(String.format(Locale.ROOT, "%d,%.5f,%.5f,%.3f", i, mNormX[source], mNormY[source],
-                                    mItemScale[source]));
+            sb.append(String.format(Locale.ROOT, "%d,%.5f,%.5f,%.3f,%d,%.2f", i, mNormX[source], mNormY[source],
+                                    mItemScale[source], mItemVisible[source] ? 1 : 0, mItemAlpha[source]));
         }
         return sb.toString();
     }
@@ -282,8 +317,11 @@ public final class TouchControlsView extends View {
     public void setLayout(String value) {
         if (value == null || value.isEmpty()) {
             mHasCustomLayout = false;
-            for (int i = 0; i < NUM_CONTROLS; i++)
+            for (int i = 0; i < NUM_CONTROLS; i++) {
                 mItemScale[i] = 1.0f;
+                mItemVisible[i] = true;
+                mItemAlpha[i] = 1.0f;
+            }
             layoutControls(getWidth(), getHeight());
             invalidate();
         } else {
@@ -314,6 +352,9 @@ public final class TouchControlsView extends View {
                 mNormX[index] = Float.parseFloat(fields[1]);
                 mNormY[index] = Float.parseFloat(fields[2]);
                 mItemScale[index] = Math.max(MIN_ITEM_SCALE, Math.min(MAX_ITEM_SCALE, Float.parseFloat(fields[3])));
+                mItemVisible[index] = (fields.length < 5) || !"0".equals(fields[4]);
+                mItemAlpha[index] =
+                    (fields.length < 6) ? 1.0f : Math.max(MIN_ITEM_ALPHA, Math.min(1.0f, Float.parseFloat(fields[5])));
                 any = true;
             } catch (NumberFormatException ignored) {
             }
@@ -470,8 +511,21 @@ public final class TouchControlsView extends View {
                                     Math.round(tatacon.bounds.right), Math.round(tatacon.bounds.bottom)));
     }
 
-    private int withControlAlpha(int color) {
-        return (color & 0x00FFFFFF) | (Math.round(Color.alpha(color) * mControlAlpha) << 24);
+    private int withItemAlpha(int color, int index) {
+        return (color & 0x00FFFFFF) |
+               (Math.round(Color.alpha(color) * mControlAlpha * getDrawnAlpha(index)) << 24);
+    }
+
+    /** Opacity of a control, with hidden controls ghosted while editing. */
+    private float getDrawnAlpha(int index) {
+        final int group = editGroupOf(index);
+        final float alpha = mItemAlpha[group];
+        return (mEditMode && !mItemVisible[group]) ? Math.min(alpha, 0.3f) : alpha;
+    }
+
+    /** Hidden controls are ghosted while editing so they can be selected and shown again. */
+    private boolean isDrawn(int index) {
+        return mEditMode || mItemVisible[editGroupOf(index)];
     }
 
     private void setBounds(int button, float left, float top, float right, float bottom) {
@@ -483,13 +537,20 @@ public final class TouchControlsView extends View {
         super.onDraw(canvas);
 
         // The drum sits behind the other controls.
-        if (mTaikoDrum.isEnabled())
+        if (mTaikoDrum.isEnabled() && isDrawn(TATACON)) {
+            mTaikoDrum.setAlpha(mControlAlpha * getDrawnAlpha(TATACON));
             mTaikoDrum.draw(canvas);
+        }
 
-        drawDPad(canvas);
-        drawStick(canvas);
+        if (isDrawn(VirtualPad.UP))
+            drawDPad(canvas);
+        if (isDrawn(STICK))
+            drawStick(canvas);
 
         for (int i = VirtualPad.BUTTON_1; i <= VirtualPad.COIN; i++) {
+            if (!isDrawn(i))
+                continue;
+
             final Control control = mControls[i];
             final boolean selected = mEditMode && control.button == mSelectedButton;
             final int fillColor = selected ? 0x66FFC94A : (control.pressed ? PRESSED_FILL_COLOR : IDLE_FILL_COLOR);
@@ -497,8 +558,8 @@ public final class TouchControlsView extends View {
                 selected ? 0xFFFFC94A :
                            (mEditMode ? 0xCCFFFFFF : (control.pressed ? PRESSED_STROKE_COLOR : IDLE_STROKE_COLOR));
 
-            mFillPaint.setColor(withControlAlpha(fillColor));
-            mStrokePaint.setColor(withControlAlpha(strokeColor));
+            mFillPaint.setColor(withItemAlpha(fillColor, i));
+            mStrokePaint.setColor(withItemAlpha(strokeColor, i));
             mStrokePaint.setStrokeWidth(dp(selected ? 3 : 2));
 
             if (control.circle) {
@@ -524,17 +585,17 @@ public final class TouchControlsView extends View {
         buildDPadPath(mPath, cx, cy, cell);
 
         final boolean selected = mEditMode && editGroupOf(mSelectedButton) == VirtualPad.UP;
-        mFillPaint.setColor(withControlAlpha(IDLE_FILL_COLOR));
+        mFillPaint.setColor(withItemAlpha(IDLE_FILL_COLOR, VirtualPad.UP));
         canvas.drawPath(mPath, mFillPaint);
 
-        mFillPaint.setColor(withControlAlpha(PRESSED_FILL_COLOR));
+        mFillPaint.setColor(withItemAlpha(PRESSED_FILL_COLOR, VirtualPad.UP));
         for (int i = VirtualPad.UP; i <= VirtualPad.RIGHT; i++) {
             if (mControls[i].pressed)
                 canvas.drawRect(mControls[i].bounds, mFillPaint);
         }
 
-        mStrokePaint.setColor(
-            withControlAlpha(selected ? 0xFFFFC94A : (mEditMode ? 0xCCFFFFFF : IDLE_STROKE_COLOR)));
+        mStrokePaint.setColor(withItemAlpha(
+            selected ? 0xFFFFC94A : (mEditMode ? 0xCCFFFFFF : IDLE_STROKE_COLOR), VirtualPad.UP));
         mStrokePaint.setStrokeWidth(dp(selected ? 3 : 2));
         canvas.drawPath(mPath, mStrokePaint);
 
@@ -543,7 +604,7 @@ public final class TouchControlsView extends View {
     }
 
     private void drawControlLabel(Canvas canvas, Control control, int color) {
-        mTextPaint.setColor(withControlAlpha(color));
+        mTextPaint.setColor(withItemAlpha(color, control.button));
         mTextPaint.setTextSize(control.textSize);
         final Paint.FontMetrics metrics = mTextPaint.getFontMetrics();
         canvas.drawText(control.label, control.bounds.centerX(),
@@ -558,17 +619,17 @@ public final class TouchControlsView extends View {
         final float knobRadius = radius * 0.42f;
         final boolean selected = mEditMode && mSelectedButton == STICK;
 
-        mFillPaint.setColor(withControlAlpha(0x40000000));
+        mFillPaint.setColor(withItemAlpha(0x40000000, STICK));
         canvas.drawCircle(cx, cy, radius, mFillPaint);
-        mStrokePaint.setColor(withControlAlpha(selected ? 0xFFFFC94A : IDLE_STROKE_COLOR));
+        mStrokePaint.setColor(withItemAlpha(selected ? 0xFFFFC94A : IDLE_STROKE_COLOR, STICK));
         mStrokePaint.setStrokeWidth(dp(selected ? 3 : 2));
         canvas.drawCircle(cx, cy, radius, mStrokePaint);
 
         final float knobX = cx + mStickKnobX * (radius - knobRadius);
         final float knobY = cy + mStickKnobY * (radius - knobRadius);
-        mFillPaint.setColor(withControlAlpha((mStickPointerId >= 0) ? 0xCCFFD24A : 0x99FFFFFF));
+        mFillPaint.setColor(withItemAlpha((mStickPointerId >= 0) ? 0xCCFFD24A : 0x99FFFFFF, STICK));
         canvas.drawCircle(knobX, knobY, knobRadius, mFillPaint);
-        mStrokePaint.setColor(withControlAlpha(0xFFFFFFFF));
+        mStrokePaint.setColor(withItemAlpha(0xFFFFFFFF, STICK));
         canvas.drawCircle(knobX, knobY, knobRadius, mStrokePaint);
     }
 
@@ -797,6 +858,9 @@ public final class TouchControlsView extends View {
     }
 
     private boolean isInsideStick(float x, float y) {
+        if (!mItemVisible[STICK])
+            return false;
+
         final Control stick = mControls[STICK];
         final float radius = stick.bounds.width() / 2.0f;
         final float dx = x - stick.bounds.centerX();
@@ -896,6 +960,9 @@ public final class TouchControlsView extends View {
     }
 
     private boolean isInsideDPad(float x, float y) {
+        if (!mItemVisible[VirtualPad.UP])
+            return false;
+
         final float cx = mControls[VirtualPad.UP].bounds.centerX();
         final float cy = mControls[VirtualPad.LEFT].bounds.centerY();
         final float half = mControls[VirtualPad.UP].bounds.width() * 1.5f;
@@ -915,6 +982,8 @@ public final class TouchControlsView extends View {
 
     private int hitTestButtons(float x, float y) {
         for (int i = VirtualPad.COIN; i >= VirtualPad.BUTTON_1; i--) {
+            if (!mItemVisible[i])
+                continue;
             final Control control = mControls[i];
             if (control.circle) {
                 final float radius = control.bounds.width() / 2.0f;

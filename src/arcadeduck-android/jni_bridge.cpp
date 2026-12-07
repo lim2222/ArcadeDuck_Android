@@ -8,7 +8,6 @@
 #include "android_host.h"
 #include "android_game_library.h"
 #include "android_input_source.h"
-
 #include <android/native_window_jni.h>
 #include <jni.h>
 
@@ -176,6 +175,12 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_isKno
                                                                                       jstring game_id)
 {
   return AndroidGameLibrary::IsKnownGame(JStringToStdString(env, game_id)) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_org_arcadeduck_ArcadeDuckNative_getGameId(JNIEnv* env, jclass clazz,
+                                                                                  jstring path)
+{
+  return StdStringToJString(env, AndroidGameLibrary::GetGameId(JStringToStdString(env, path)));
 }
 
 extern "C" JNIEXPORT jstring JNICALL Java_org_arcadeduck_ArcadeDuckNative_getLastError(JNIEnv* env, jclass clazz)

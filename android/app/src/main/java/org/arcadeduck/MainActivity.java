@@ -20,6 +20,7 @@ import android.os.HandlerThread;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
 import android.text.format.Formatter;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -75,6 +76,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private SettingsView mSettingsView;
     private LinearLayout mEditBar;
     private TextView mEditSizeLabel;
+    private TextView mEditVisibilityButton;
+    private String mCurrentGameId;
 
     private int mVolume;
     private boolean mMuted;
@@ -164,11 +167,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         // Each orientation has its own layout. Ignore the change while editing, since the
         // edit session belongs to the orientation it started in.
-        if (mEditBar.getVisibility() != View.VISIBLE) {
-            mTouchControls.setLayout(
-                Prefs.getTouchLayout(this, newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE));
-        }
+        if (mEditBar.getVisibility() != View.VISIBLE)
+            applyTouchLayout();
         applyTouchSettings();
+    }
+
+    private void applyTouchLayout() {
+        mTouchControls.setLayout(Prefs.getTouchLayout(this, mCurrentGameId, isLandscape()));
     }
 
     private boolean isLandscape() {
@@ -189,7 +194,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mTouchControls = new TouchControlsView(this);
         mTouchControls.setVisibility(View.GONE);
         mTouchControls.setEditListener(button -> updateEditSizeLabel());
-        mTouchControls.setLayout(Prefs.getTouchLayout(this, isLandscape()));
+        mTouchControls.setLayout(Prefs.getTouchLayout(this, null, isLandscape()));
         root.addView(mTouchControls, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                                                                   FrameLayout.LayoutParams.MATCH_PARENT));
 
@@ -324,6 +329,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         Toast.makeText(this, getString(R.string.status_booting, romFile.getName()), Toast.LENGTH_SHORT).show();
 
         nativeHandler().post(() -> {
+            // Each game has its own touch layout, per orientation.
+            final String gameId = ArcadeDuckNative.getGameId(romFile.getAbsolutePath());
+            runOnUiThread(() -> {
+                mCurrentGameId = gameId;
+                applyTouchLayout();
+            });
+
             applyNativePreferences();
             if (sBooted) {
                 ArcadeDuckNative.stop();
@@ -334,6 +346,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             sBooted = booted;
             if (!booted) {
                 final String error = ArcadeDuckNative.getLastError();
+                Log.w(TAG, "Boot failed: " + error);
                 runOnUiThread(() -> {
                     Toast.makeText(this, getString(R.string.status_boot_failed, error), Toast.LENGTH_LONG).show();
                     showLibrary();
@@ -535,27 +548,49 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @SuppressLint("ClickableViewAccessibility")
     private LinearLayout buildEditBar() {
         final LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setOrientation(LinearLayout.VERTICAL);
         bar.setBackgroundColor(0xE6171A21);
-        bar.setPadding(dp(12), dp(8), dp(12), dp(8));
+        bar.setPadding(dp(12), dp(6), dp(12), dp(6));
 
         // The bar can be dragged out of the way so it never blocks a control.
         final View.OnTouchListener dragListener = createEditBarDragListener();
         final TextView handle = Ui.text(this, "\u2261", 16.0f, Ui.TEXT_SECONDARY, true);
         handle.setPadding(dp(8), dp(4), dp(8), dp(4));
         handle.setOnTouchListener(dragListener);
-        bar.addView(handle);
         bar.setOnTouchListener(dragListener);
 
-        mEditSizeLabel = Ui.text(this, "", 13.0f, Ui.TEXT, true);
-        bar.addView(mEditSizeLabel, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f));
+        // Row 1: handle, selected control, hide/show, done.
+        final LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        row1.setGravity(Gravity.CENTER_VERTICAL);
+        row1.addView(handle);
 
-        bar.addView(editBarButton("-", false, v -> adjustEditingScale(-0.1f)), editBarParams());
-        bar.addView(editBarButton("+", false, v -> adjustEditingScale(0.1f)), editBarParams());
-        bar.addView(editBarButton(getString(R.string.edit_reset), false, v -> resetEditingControls()),
-                    editBarParams());
-        bar.addView(editBarButton(getString(R.string.done), true, v -> finishEditingControls()), editBarParams());
+        mEditSizeLabel = Ui.text(this, "", 13.0f, Ui.TEXT, true);
+        mEditSizeLabel.setSingleLine(true);
+        mEditSizeLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        row1.addView(mEditSizeLabel, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f));
+
+        mEditVisibilityButton = editBarButton(getString(R.string.edit_hide), false, v -> toggleEditingVisibility());
+        row1.addView(mEditVisibilityButton, editBarParams());
+        row1.addView(editBarButton(getString(R.string.done), true, v -> finishEditingControls()), editBarParams());
+        bar.addView(row1, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                                                       LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        // Row 2: size and opacity.
+        final LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        row2.setGravity(Gravity.CENTER_VERTICAL);
+        row2.addView(Ui.text(this, getString(R.string.edit_size), 12.0f, Ui.TEXT_SECONDARY, true), editBarParams());
+        row2.addView(editBarButton("-", false, v -> adjustEditingScale(-0.1f)), editBarParams());
+        row2.addView(editBarButton("+", false, v -> adjustEditingScale(0.1f)), editBarParams());
+        row2.addView(Ui.text(this, getString(R.string.edit_opacity), 12.0f, Ui.TEXT_SECONDARY, true),
+                     editBarParams());
+        row2.addView(editBarButton("-", false, v -> adjustEditingAlpha(-0.1f)), editBarParams());
+        row2.addView(editBarButton("+", false, v -> adjustEditingAlpha(0.1f)), editBarParams());
+        row2.addView(editBarButton(getString(R.string.edit_reset), false, v -> resetEditingControls()),
+                     editBarParams());
+        bar.addView(row2, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                                                       LinearLayout.LayoutParams.WRAP_CONTENT));
         return bar;
     }
 
@@ -614,7 +649,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void finishEditingControls() {
-        Prefs.setTouchLayout(this, isLandscape(), mTouchControls.serializeLayout());
+        Prefs.setTouchLayout(this, mCurrentGameId, isLandscape(), mTouchControls.serializeLayout());
         mTouchControls.setEditMode(false);
         mEditBar.setVisibility(View.GONE);
 
@@ -633,12 +668,36 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         updateEditSizeLabel();
     }
 
+    private void adjustEditingAlpha(float delta) {
+        final int button = mTouchControls.getSelectedButton();
+        if (button < 0)
+            return;
+        mTouchControls.adjustControlAlpha(button, delta);
+        updateEditSizeLabel();
+    }
+
+    private void toggleEditingVisibility() {
+        final int button = mTouchControls.getSelectedButton();
+        if (button < 0)
+            return;
+        mTouchControls.setControlVisible(button, !mTouchControls.isControlVisible(button));
+        updateEditSizeLabel();
+    }
+
     private void updateEditSizeLabel() {
         final int button = mTouchControls.getSelectedButton();
-        mEditSizeLabel.setText(button < 0 ?
-                                 getString(R.string.edit_select_hint) :
-                                 getString(R.string.edit_size_label, TouchControlsView.controlName(button),
-                                           Math.round(mTouchControls.getSelectedScale() * 100.0f)));
+        if (button < 0) {
+            mEditSizeLabel.setText(R.string.edit_select_hint);
+            mEditVisibilityButton.setEnabled(false);
+            return;
+        }
+
+        mEditSizeLabel.setText(getString(R.string.edit_size_label, TouchControlsView.controlName(button),
+                                        Math.round(mTouchControls.getSelectedScale() * 100.0f),
+                                        Math.round(mTouchControls.getControlAlpha(button) * 100.0f)));
+        mEditVisibilityButton.setEnabled(true);
+        mEditVisibilityButton.setText(mTouchControls.isControlVisible(button) ? R.string.edit_hide :
+                                                                                R.string.edit_show);
     }
 
     // --- Surface lifecycle ---

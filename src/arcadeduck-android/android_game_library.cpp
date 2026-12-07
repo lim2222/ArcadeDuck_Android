@@ -145,3 +145,9 @@ bool AndroidGameLibrary::IsKnownGame(std::string_view game_id)
 {
   return Arcade::Database::GetGame(game_id) != nullptr;
 }
+
+std::string AndroidGameLibrary::GetGameId(std::string_view path)
+{
+  const Arcade::Database::GameDefinition* const game = Arcade::Database::IdentifyGamePath(path);
+  return game ? game->id : std::string();
+}
