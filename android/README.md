@@ -74,6 +74,9 @@ Then push a ROM (for example `adb push game.zip /sdcard/Download/`), open Arcade
 - Input comes from the touch overlay and from physical gamepads (key, hat and axis events).
   Both feed the `Android` input source through JNI; the Android host installs default
   `ArcadeControllerPort1` bindings for them.
+- While a game is running, the MENU button opens an in-game menu that pauses emulation and
+  offers save/load state, volume and mute controls, resume, and exiting back to the ROM picker.
+  Backgrounding the app pauses emulation until it returns.
 
 ## Developer hooks
 
@@ -88,7 +91,7 @@ adb shell am start -n org.arcadeduck/.MainActivity \
 ## Limitations
 
 - Only `arm64-v8a` is supported.
-- There is no in-app volume, mute or audio-device UI yet.
+- There is no audio-device selection UI yet.
 - A Surface change that happens while a ROM is still booting can block the UI thread until boot
   finishes. Normal play and rotation are handled per frame.
 - ROMs are user-supplied and are not bundled with the app.

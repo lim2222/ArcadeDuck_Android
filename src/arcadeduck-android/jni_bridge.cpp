@@ -103,6 +103,36 @@ extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_releaseAl
   AndroidInput::ReleaseAllEvents();
 }
 
+extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setPaused(JNIEnv* env, jclass clazz,
+                                                                               jboolean paused)
+{
+  AndroidHost::SetPaused(paused == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setVolume(JNIEnv* env, jclass clazz,
+                                                                               jint volume)
+{
+  AndroidHost::SetVolume(volume);
+}
+
+extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setMuted(JNIEnv* env, jclass clazz,
+                                                                              jboolean muted)
+{
+  AndroidHost::SetMuted(muted == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_saveState(JNIEnv* env, jclass clazz,
+                                                                                   jint slot)
+{
+  return AndroidHost::SaveState(slot) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_loadState(JNIEnv* env, jclass clazz,
+                                                                                   jint slot)
+{
+  return AndroidHost::LoadState(slot) ? JNI_TRUE : JNI_FALSE;
+}
+
 extern "C" JNIEXPORT jstring JNICALL Java_org_arcadeduck_ArcadeDuckNative_getLastError(JNIEnv* env, jclass clazz)
 {
   return StdStringToJString(env, AndroidHost::GetLastError());

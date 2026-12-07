@@ -3,6 +3,7 @@
 
 package org.arcadeduck;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ContentResolver;
 import android.content.Intent;
@@ -27,9 +28,11 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.window.OnBackInvokedDispatcher;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.File;
@@ -46,6 +49,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static final String TAG = "ArcadeDuck";
     private static final int REQUEST_OPEN_ROM = 1;
     private static final long OVERLAY_HIDE_DELAY_MS = 2500;
+    private static final int QUICK_STATE_SLOT = 1;
     /** Developer/automation hook: boot this path (in app storage) at startup. */
     private static final String EXTRA_ROM_PATH = "rom_path";
 
@@ -62,6 +66,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private LinearLayout mOverlay;
     private TextView mStatusView;
     private Button mLoadButton;
+    private Button mMenuButton;
+    private FrameLayout mMenuOverlay;
+    private TextView mMenuStatusView;
+    private TextView mVolumeView;
+    private Button mMuteButton;
+    private int mVolume = 100;
+    private boolean mMuted;
+    private boolean mPausedForBackground;
 
     private final Runnable mHideOverlay = this::hideOverlay;
     private int mHatX;
@@ -74,6 +86,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         buildLayout();
         hideSystemUi();
+        registerBackHandling();
 
         nativeHandler().post(this::initializeNative);
         handleLaunchIntent(getIntent());
@@ -108,12 +121,53 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     @Override
+    @SuppressLint("GestureBackNavigation")
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        handleBackPressed();
+    }
+
+    private void registerBackHandling() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBackPressed);
+        }
+    }
+
+    private void handleBackPressed() {
+        if (mMenuOverlay.getVisibility() == View.VISIBLE) {
+            closeMenu();
+        } else if (sBooted) {
+            openMenu();
+        } else {
+            finish();
+        }
+    }
+
+    @Override
     protected void onPause() {
         // Do not leave buttons held while the app is in the background.
         if (mTouchControls != null)
             mTouchControls.releaseAll();
         ArcadeDuckNative.releaseAllInputs();
+
+        // Don't burn battery while the app is not visible. The menu already pauses
+        // the machine, so only pause here when it is closed.
+        if (sBooted && mMenuOverlay != null && mMenuOverlay.getVisibility() != View.VISIBLE) {
+            mPausedForBackground = true;
+            nativeHandler().post(() -> ArcadeDuckNative.setPaused(true));
+        }
+
         super.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (mPausedForBackground) {
+            mPausedForBackground = false;
+            nativeHandler().post(() -> ArcadeDuckNative.setPaused(false));
+        }
     }
 
     @Override
@@ -306,10 +360,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             mLoadButton.setEnabled(true);
             if (booted) {
                 mTouchControls.setVisibility(View.VISIBLE);
+                mMenuButton.setVisibility(View.VISIBLE);
                 mStatusView.setText(getString(R.string.status_running, romFile.getName()));
                 mOverlay.postDelayed(mHideOverlay, OVERLAY_HIDE_DELAY_MS);
             } else {
                 mTouchControls.setVisibility(View.GONE);
+                mMenuButton.setVisibility(View.GONE);
                 showOverlay();
                 mStatusView.setText(getString(R.string.status_boot_failed, ArcadeDuckNative.getLastError()));
             }
@@ -461,7 +517,175 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         overlayParams.gravity = Gravity.BOTTOM;
         root.addView(mOverlay, overlayParams);
 
+        mMenuButton = new Button(this);
+        mMenuButton.setText(R.string.menu);
+        mMenuButton.setVisibility(View.GONE);
+        mMenuButton.setOnClickListener(v -> openMenu());
+        final FrameLayout.LayoutParams menuButtonParams =
+            new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
+                                         FrameLayout.LayoutParams.WRAP_CONTENT);
+        menuButtonParams.gravity = Gravity.TOP | Gravity.END;
+        menuButtonParams.topMargin = dp(8);
+        menuButtonParams.rightMargin = dp(8);
+        root.addView(mMenuButton, menuButtonParams);
+
+        mMenuOverlay = buildMenuOverlay();
+        root.addView(mMenuOverlay, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                                                                FrameLayout.LayoutParams.MATCH_PARENT));
+
         setContentView(root);
+    }
+
+    private FrameLayout buildMenuOverlay() {
+        final FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.argb(225, 16, 19, 24));
+        root.setClickable(true);
+        root.setVisibility(View.GONE);
+
+        final ScrollView scroll = new ScrollView(this);
+        final LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setGravity(Gravity.CENTER_HORIZONTAL);
+        content.setPadding(dp(32), dp(24), dp(32), dp(24));
+        scroll.addView(content);
+
+        final TextView title = new TextView(this);
+        title.setText(R.string.menu_title);
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(24.0f);
+        title.setGravity(Gravity.CENTER);
+        content.addView(title);
+
+        mMenuStatusView = new TextView(this);
+        mMenuStatusView.setTextColor(Color.LTGRAY);
+        mMenuStatusView.setTextSize(14.0f);
+        mMenuStatusView.setGravity(Gravity.CENTER);
+        mMenuStatusView.setPadding(0, dp(8), 0, dp(8));
+        content.addView(mMenuStatusView);
+
+        addMenuButton(content, R.string.menu_resume, v -> closeMenu());
+        addMenuButton(content, R.string.menu_save_state, v -> saveState());
+        addMenuButton(content, R.string.menu_load_state, v -> loadState());
+
+        final LinearLayout volumeRow = new LinearLayout(this);
+        volumeRow.setOrientation(LinearLayout.HORIZONTAL);
+        volumeRow.setGravity(Gravity.CENTER);
+        volumeRow.setPadding(0, dp(8), 0, 0);
+        final Button volumeDown = new Button(this);
+        volumeDown.setText(R.string.menu_volume_down);
+        volumeDown.setOnClickListener(v -> adjustVolume(-10));
+        volumeRow.addView(volumeDown);
+        mVolumeView = new TextView(this);
+        mVolumeView.setTextColor(Color.WHITE);
+        mVolumeView.setTextSize(16.0f);
+        mVolumeView.setGravity(Gravity.CENTER);
+        mVolumeView.setMinWidth(dp(140));
+        volumeRow.addView(mVolumeView);
+        final Button volumeUp = new Button(this);
+        volumeUp.setText(R.string.menu_volume_up);
+        volumeUp.setOnClickListener(v -> adjustVolume(10));
+        volumeRow.addView(volumeUp);
+        content.addView(volumeRow);
+
+        mMuteButton = new Button(this);
+        mMuteButton.setOnClickListener(v -> toggleMute());
+        content.addView(mMuteButton);
+
+        addMenuButton(content, R.string.menu_exit_game, v -> exitGame());
+
+        updateVolumeViews();
+
+        root.addView(scroll, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                                                          FrameLayout.LayoutParams.MATCH_PARENT));
+        return root;
+    }
+
+    private void addMenuButton(LinearLayout parent, int textRes, View.OnClickListener listener) {
+        final Button button = new Button(this);
+        button.setText(textRes);
+        button.setMinWidth(dp(220));
+        button.setOnClickListener(listener);
+        final LinearLayout.LayoutParams params =
+            new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                                          LinearLayout.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(8);
+        parent.addView(button, params);
+    }
+
+    private void openMenu() {
+        if (mMenuOverlay.getVisibility() == View.VISIBLE)
+            return;
+
+        mTouchControls.releaseAll();
+        ArcadeDuckNative.releaseAllInputs();
+        mMenuStatusView.setText("");
+        mMenuOverlay.setVisibility(View.VISIBLE);
+        mMenuButton.setVisibility(View.GONE);
+        nativeHandler().post(() -> ArcadeDuckNative.setPaused(true));
+    }
+
+    private void closeMenu() {
+        if (mMenuOverlay.getVisibility() != View.VISIBLE)
+            return;
+
+        mMenuOverlay.setVisibility(View.GONE);
+        if (sBooted)
+            mMenuButton.setVisibility(View.VISIBLE);
+        nativeHandler().post(() -> ArcadeDuckNative.setPaused(false));
+    }
+
+    private void saveState() {
+        nativeHandler().post(() -> {
+            final boolean ok = ArcadeDuckNative.saveState(QUICK_STATE_SLOT);
+            final String error = ok ? null : ArcadeDuckNative.getLastError();
+            runOnUiThread(() -> mMenuStatusView.setText(
+                            ok ? getString(R.string.state_saved) : getString(R.string.state_save_failed, error)));
+        });
+    }
+
+    private void loadState() {
+        nativeHandler().post(() -> {
+            final boolean ok = ArcadeDuckNative.loadState(QUICK_STATE_SLOT);
+            final String error = ok ? null : ArcadeDuckNative.getLastError();
+            runOnUiThread(() -> mMenuStatusView.setText(
+                            ok ? getString(R.string.state_loaded) : getString(R.string.state_load_failed, error)));
+        });
+    }
+
+    private void adjustVolume(int delta) {
+        mVolume = Math.max(0, Math.min(200, mVolume + delta));
+        mMuted = false;
+        final int volume = mVolume;
+        nativeHandler().post(() -> ArcadeDuckNative.setVolume(volume));
+        updateVolumeViews();
+    }
+
+    private void toggleMute() {
+        mMuted = !mMuted;
+        final boolean muted = mMuted;
+        nativeHandler().post(() -> ArcadeDuckNative.setMuted(muted));
+        updateVolumeViews();
+    }
+
+    private void updateVolumeViews() {
+        mVolumeView.setText(getString(R.string.menu_volume, mVolume));
+        mMuteButton.setText(mMuted ? R.string.menu_unmute : R.string.menu_mute);
+    }
+
+    private void exitGame() {
+        mMenuOverlay.setVisibility(View.GONE);
+        nativeHandler().post(() -> {
+            ArcadeDuckNative.stop();
+            runOnUiThread(this::onGameStopped);
+        });
+    }
+
+    private void onGameStopped() {
+        sBooted = false;
+        mTouchControls.setVisibility(View.GONE);
+        mMenuButton.setVisibility(View.GONE);
+        showOverlay();
+        mStatusView.setText(R.string.status_ready);
     }
 
     private void toggleOverlay() {

@@ -42,6 +42,21 @@ bool BootArcade(const std::string& rom_path);
 /// Stops the running machine and destroys it. Blocking.
 void Stop();
 
+/// Pauses or resumes the running machine. Blocking.
+void SetPaused(bool paused);
+
+/// Sets the audio output volume (0-200) and unmutes. Blocking.
+void SetVolume(s32 volume);
+
+/// Mutes or unmutes audio output. Blocking.
+void SetMuted(bool muted);
+
+/// Saves the running machine's state to the given slot. Blocking.
+bool SaveState(s32 slot);
+
+/// Loads the given slot's state into the running machine. Blocking.
+bool LoadState(s32 slot);
+
 /// Starts the emulation thread and performs process-wide startup.
 bool Initialize();
 

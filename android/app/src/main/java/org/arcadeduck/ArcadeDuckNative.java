@@ -75,6 +75,21 @@ public final class ArcadeDuckNative {
     /** Releases all held buttons and re-centers all axes, e.g. when the app loses focus. */
     public static native void releaseAllInputs();
 
+    /** Pauses or resumes emulation. Blocks until the change has been applied. */
+    public static native void setPaused(boolean paused);
+
+    /** Sets the audio output volume (0-200) and unmutes. */
+    public static native void setVolume(int volume);
+
+    /** Mutes or unmutes audio output. */
+    public static native void setMuted(boolean muted);
+
+    /** Saves the running game's state to the given slot. */
+    public static native boolean saveState(int slot);
+
+    /** Loads the given slot's state into the running game. */
+    public static native boolean loadState(int slot);
+
     /** Returns the message for the most recent native failure, or an empty string. */
     public static native String getLastError();
 }

@@ -41,6 +41,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <condition_variable>
@@ -496,6 +497,106 @@ void Stop()
         System::ShutdownSystem(false);
     },
     true);
+}
+
+void SetPaused(bool paused)
+{
+  if (!s_thread_started.load() || s_thread_exit.load())
+    return;
+
+  RunTask(
+    [paused]() {
+      if (System::IsValid())
+        System::PauseSystem(paused);
+    },
+    true);
+}
+
+void SetVolume(s32 volume)
+{
+  if (!s_thread_started.load() || s_thread_exit.load())
+    return;
+
+  volume = std::clamp<s32>(volume, 0, 200);
+  RunTask(
+    [volume]() {
+      g_settings.audio_output_muted = false;
+      g_settings.audio_output_volume = static_cast<u32>(volume);
+      g_settings.audio_fast_forward_volume = static_cast<u32>(volume);
+      if (System::IsValid())
+        System::UpdateVolume();
+    },
+    true);
+}
+
+void SetMuted(bool muted)
+{
+  if (!s_thread_started.load() || s_thread_exit.load())
+    return;
+
+  RunTask(
+    [muted]() {
+      g_settings.audio_output_muted = muted;
+      if (System::IsValid())
+        System::UpdateVolume();
+    },
+    true);
+}
+
+bool SaveState(s32 slot)
+{
+  if (!s_thread_started.load() || s_thread_exit.load())
+    return false;
+
+  bool result = false;
+  Error error;
+  RunTask(
+    [slot, &result, &error]() {
+      if (!System::IsValid())
+      {
+        error.SetStringView("No game is running.");
+        return;
+      }
+
+      const std::string path = System::GetGameSaveStateFileName(System::GetGameSerial(), slot);
+      result = System::SaveStateWhenReady(path.c_str(), &error, true);
+    },
+    true);
+
+  if (!result)
+    SetError(error.GetDescription());
+  return result;
+}
+
+bool LoadState(s32 slot)
+{
+  if (!s_thread_started.load() || s_thread_exit.load())
+    return false;
+
+  bool result = false;
+  Error error;
+  RunTask(
+    [slot, &result, &error]() {
+      if (!System::IsValid())
+      {
+        error.SetStringView("No game is running.");
+        return;
+      }
+
+      const std::string path = System::GetGameSaveStateFileName(System::GetGameSerial(), slot);
+      if (!FileSystem::FileExists(path.c_str()))
+      {
+        error.SetStringView("No save state in this slot.");
+        return;
+      }
+
+      result = System::LoadState(path.c_str(), &error, true);
+    },
+    true);
+
+  if (!result)
+    SetError(error.GetDescription());
+  return result;
 }
 
 void Shutdown()
