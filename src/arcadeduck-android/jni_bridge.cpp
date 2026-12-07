@@ -146,6 +146,13 @@ extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setResolu
   AndroidHost::SetResolutionScale(scale);
 }
 
+extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setDisplayAlignment(JNIEnv* env,
+                                                                                          jclass clazz,
+                                                                                          jboolean top)
+{
+  AndroidHost::SetDisplayAlignment(top == JNI_TRUE);
+}
+
 extern "C" JNIEXPORT jobjectArray JNICALL Java_org_arcadeduck_ArcadeDuckNative_getGameLibrary(
   JNIEnv* env, jclass clazz, jstring roms_directory)
 {

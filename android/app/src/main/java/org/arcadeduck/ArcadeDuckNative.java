@@ -98,6 +98,9 @@ public final class ArcadeDuckNative {
     /** Sets the GPU resolution scale used by the next boot (1-16). */
     public static native void setResolutionScale(int scale);
 
+    /** Aligns the game picture to the top of the window (true) or centers it (false). */
+    public static native void setDisplayAlignment(boolean top);
+
     /**
      * Scans a directory for recognized ROM archives. Each record is tab-separated:
      * path, id, title, system, manufacturer, year, genre, status.

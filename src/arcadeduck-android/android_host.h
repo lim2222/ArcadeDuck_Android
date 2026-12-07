@@ -63,6 +63,9 @@ bool LoadState(s32 slot);
 /// Selects the GPU renderer used by the next boot (true = software renderer).
 void SetRendererPreference(bool software);
 
+/// Aligns the game picture to the top of the window (true) or centers it (false).
+void SetDisplayAlignment(bool top);
+
 /// Sets the GPU resolution scale used by the next boot (1-16).
 void SetResolutionScale(s32 scale);
 

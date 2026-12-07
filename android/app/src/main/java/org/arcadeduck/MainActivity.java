@@ -97,6 +97,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         registerBackHandling();
 
         nativeHandler().post(this::initializeNative);
+        applyDisplayAlignment();
         handleLaunchIntent(getIntent());
         migrateLegacyRomTree();
         refreshLibrary();
@@ -170,6 +171,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (mEditBar.getVisibility() != View.VISIBLE)
             applyTouchLayout();
         applyTouchSettings();
+        applyDisplayAlignment();
+    }
+
+    /** The picture sits at the top in portrait and is centered in landscape. */
+    private void applyDisplayAlignment() {
+        final boolean portrait = !isLandscape();
+        nativeHandler().post(() -> ArcadeDuckNative.setDisplayAlignment(portrait));
     }
 
     private void applyTouchLayout() {

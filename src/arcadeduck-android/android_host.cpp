@@ -637,6 +637,22 @@ void SetResolutionScale(s32 scale)
   RunTask([scale]() { s_base_settings_interface->SetIntValue("GPU", "ResolutionScale", scale); }, true);
 }
 
+void SetDisplayAlignment(bool top)
+{
+  if (!s_thread_started.load() || s_thread_exit.load())
+    return;
+
+  RunTask(
+    [top]() {
+      const DisplayAlignment alignment = top ? DisplayAlignment::LeftOrTop : DisplayAlignment::Center;
+      g_settings.display_alignment = alignment;
+      // Keep it across boots too: LoadSettings() re-reads the base layer.
+      s_base_settings_interface->SetStringValue("Display", "Alignment",
+                                                Settings::GetDisplayAlignmentName(alignment));
+    },
+    true);
+}
+
 void Shutdown()
 {
   if (!s_thread_started.load())
