@@ -72,6 +72,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView mMuteButton;
     private LibraryView mLibraryView;
     private SettingsView mSettingsView;
+    private LinearLayout mEditBar;
+    private TextView mEditSizeLabel;
 
     private int mVolume;
     private boolean mMuted;
@@ -158,8 +160,18 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         mTouchControls = new TouchControlsView(this);
         mTouchControls.setVisibility(View.GONE);
+        mTouchControls.setEditListener(button -> updateEditSizeLabel());
+        mTouchControls.deserializeLayout(Prefs.getTouchLayout(this));
         root.addView(mTouchControls, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                                                                   FrameLayout.LayoutParams.MATCH_PARENT));
+
+        mEditBar = buildEditBar();
+        mEditBar.setVisibility(View.GONE);
+        final FrameLayout.LayoutParams editBarParams =
+            new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                                         FrameLayout.LayoutParams.WRAP_CONTENT);
+        editBarParams.gravity = Gravity.BOTTOM;
+        root.addView(mEditBar, editBarParams);
 
         mMenuButton = makePill(getString(R.string.menu), false);
         mMenuButton.setVisibility(View.GONE);
@@ -214,6 +226,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mTouchControls.setVisibility(View.GONE);
         mMenuButton.setVisibility(View.GONE);
         mMenuOverlay.setVisibility(View.GONE);
+        if (mEditBar != null)
+            mEditBar.setVisibility(View.GONE);
+        mTouchControls.setEditMode(false);
         applyTouchSettings();
         refreshLibrary();
     }
@@ -346,6 +361,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         addMenuAction(content, R.string.menu_resume, true, v -> closeMenu());
         addMenuAction(content, R.string.menu_save_state, false, v -> saveState());
         addMenuAction(content, R.string.menu_load_state, false, v -> loadState());
+        addMenuAction(content, R.string.menu_edit_controls, false, v -> startEditingControls());
 
         final LinearLayout volumeRow = new LinearLayout(this);
         volumeRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -458,6 +474,78 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void updateVolumeViews() {
         mVolumeView.setText(getString(R.string.menu_volume, mVolume));
         mMuteButton.setText(mMuted ? R.string.menu_unmute : R.string.menu_mute);
+    }
+
+    // --- Touch control layout editor ---
+
+    private LinearLayout buildEditBar() {
+        final LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(0xE6171A21);
+        bar.setPadding(dp(12), dp(8), dp(12), dp(8));
+
+        mEditSizeLabel = Ui.text(this, "", 13.0f, Ui.TEXT, true);
+        bar.addView(mEditSizeLabel, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f));
+
+        bar.addView(editBarButton("-", false, v -> adjustEditingScale(-0.1f)), editBarParams());
+        bar.addView(editBarButton("+", false, v -> adjustEditingScale(0.1f)), editBarParams());
+        bar.addView(editBarButton(getString(R.string.edit_reset), false, v -> resetEditingControls()),
+                    editBarParams());
+        bar.addView(editBarButton(getString(R.string.done), true, v -> finishEditingControls()), editBarParams());
+        return bar;
+    }
+
+    private TextView editBarButton(String text, boolean primary, View.OnClickListener listener) {
+        final TextView button = makePill(text, primary);
+        button.setTextSize(13.0f);
+        button.setPadding(dp(14), dp(6), dp(14), dp(6));
+        button.setOnClickListener(listener);
+        return button;
+    }
+
+    private LinearLayout.LayoutParams editBarParams() {
+        final LinearLayout.LayoutParams params =
+            new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                                          LinearLayout.LayoutParams.WRAP_CONTENT);
+        params.leftMargin = dp(6);
+        return params;
+    }
+
+    private void startEditingControls() {
+        mMenuOverlay.setVisibility(View.GONE);
+        mTouchControls.setVisibility(View.VISIBLE);
+        mTouchControls.setEditMode(true);
+        mEditBar.setVisibility(View.VISIBLE);
+        updateEditSizeLabel();
+    }
+
+    private void finishEditingControls() {
+        Prefs.setTouchLayout(this, mTouchControls.serializeLayout());
+        mTouchControls.setEditMode(false);
+        mEditBar.setVisibility(View.GONE);
+
+        // Return to the still-paused in-game menu.
+        mMenuOverlay.setVisibility(View.VISIBLE);
+        mMenuButton.setVisibility(View.GONE);
+    }
+
+    private void resetEditingControls() {
+        mTouchControls.resetLayout();
+        updateEditSizeLabel();
+    }
+
+    private void adjustEditingScale(float delta) {
+        mTouchControls.adjustSelectedScale(delta);
+        updateEditSizeLabel();
+    }
+
+    private void updateEditSizeLabel() {
+        final int button = mTouchControls.getSelectedButton();
+        mEditSizeLabel.setText(button < 0 ?
+                                 getString(R.string.edit_select_hint) :
+                                 getString(R.string.edit_size_label, TouchControlsView.controlName(button),
+                                           Math.round(mTouchControls.getSelectedScale() * 100.0f)));
     }
 
     // --- Surface lifecycle ---
@@ -817,7 +905,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void handleBackPressed() {
-        if (mMenuOverlay.getVisibility() == View.VISIBLE) {
+        if (mEditBar.getVisibility() == View.VISIBLE) {
+            finishEditingControls();
+        } else if (mMenuOverlay.getVisibility() == View.VISIBLE) {
             closeMenu();
         } else if (mSettingsView.getVisibility() == View.VISIBLE) {
             showLibrary();

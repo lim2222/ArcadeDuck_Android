@@ -5,7 +5,8 @@ package org.arcadeduck;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
-import android.graphics.Canvas;import android.graphics.Color;
+import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
@@ -13,6 +14,7 @@ import android.view.MotionEvent;
 import android.view.View;
 
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -21,13 +23,22 @@ import java.util.Map;
  * <p>Multi-touch is tracked per pointer; sliding a finger from one control to another releases
  * the old one and presses the new one. Events are forwarded to the virtual pad in the native
  * layer, so they use the same bindings as a physical gamepad.
+ *
+ * <p>Controls can be edited: positions are stored normalized to the view and every control has
+ * its own scale, so a layout can be dragged together and persisted across launches.
  */
 public final class TouchControlsView extends View {
+    public interface EditListener {
+        void onControlSelected(int button);
+    }
+
     private static final int NUM_CONTROLS = 12;
     private static final int PRESSED_FILL_COLOR = 0xCCFFD24A;
     private static final int IDLE_FILL_COLOR = 0x59000000;
     private static final int PRESSED_STROKE_COLOR = 0xFFFFFFFF;
     private static final int IDLE_STROKE_COLOR = 0x99FFFFFF;
+    private static final float MIN_ITEM_SCALE = 0.4f;
+    private static final float MAX_ITEM_SCALE = 2.5f;
 
     private static final class Control {
         final int button;
@@ -50,6 +61,20 @@ public final class TouchControlsView extends View {
     private final Paint mTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Control[] mControls = new Control[NUM_CONTROLS];
     private final Map<Integer, Integer> mPointerButtons = new HashMap<>();
+
+    // Customizable layout: normalized center position and per-control scale.
+    private final float[] mNormX = new float[NUM_CONTROLS];
+    private final float[] mNormY = new float[NUM_CONTROLS];
+    private final float[] mItemScale = new float[NUM_CONTROLS];
+    private boolean mHasCustomLayout;
+
+    // Edit mode state.
+    private boolean mEditMode;
+    private int mSelectedButton = -1;
+    private EditListener mEditListener;
+    private final Map<Integer, Integer> mEditPointerButtons = new HashMap<>();
+    private final Map<Integer, float[]> mEditPointerOffsets = new HashMap<>();
+
     private float mControlScale = 1.0f;
     private float mControlAlpha = 1.0f;
 
@@ -59,8 +84,10 @@ public final class TouchControlsView extends View {
         setFocusable(false);
         setClickable(false);
 
-        for (int i = 0; i < NUM_CONTROLS; i++)
+        for (int i = 0; i < NUM_CONTROLS; i++) {
             mControls[i] = new Control(i, labelForButton(i));
+            mItemScale[i] = 1.0f;
+        }
 
         mStrokePaint.setStyle(Paint.Style.STROKE);
         mTextPaint.setTextAlign(Paint.Align.CENTER);
@@ -83,6 +110,26 @@ public final class TouchControlsView extends View {
                 return "COIN";
             default:
                 return Integer.toString(button - VirtualPad.BUTTON_1 + 1);
+        }
+    }
+
+    /** Human-readable name of a control, used by the layout editor. */
+    public static String controlName(int button) {
+        switch (button) {
+            case VirtualPad.UP:
+                return "D-pad Up";
+            case VirtualPad.DOWN:
+                return "D-pad Down";
+            case VirtualPad.LEFT:
+                return "D-pad Left";
+            case VirtualPad.RIGHT:
+                return "D-pad Right";
+            case VirtualPad.START:
+                return "Start";
+            case VirtualPad.COIN:
+                return "Coin";
+            default:
+                return "Button " + (button - VirtualPad.BUTTON_1 + 1);
         }
     }
 
@@ -118,6 +165,110 @@ public final class TouchControlsView extends View {
         invalidate();
     }
 
+    public void setEditListener(EditListener listener) {
+        mEditListener = listener;
+    }
+
+    public boolean isEditMode() {
+        return mEditMode;
+    }
+
+    public void setEditMode(boolean enabled) {
+        if (mEditMode == enabled)
+            return;
+
+        mEditMode = enabled;
+        mEditPointerButtons.clear();
+        mEditPointerOffsets.clear();
+        if (enabled) {
+            // Freeze the current layout into the editable model.
+            mHasCustomLayout = true;
+        } else {
+            selectControl(-1);
+        }
+        invalidate();
+    }
+
+    public int getSelectedButton() {
+        return mSelectedButton;
+    }
+
+    public float getSelectedScale() {
+        return (mSelectedButton >= 0) ? mItemScale[mSelectedButton] : 1.0f;
+    }
+
+    /** Grows or shrinks the selected control. Returns the new scale. */
+    public float adjustSelectedScale(float delta) {
+        if (mSelectedButton < 0)
+            return 1.0f;
+
+        mItemScale[mSelectedButton] =
+            Math.max(MIN_ITEM_SCALE, Math.min(MAX_ITEM_SCALE, mItemScale[mSelectedButton] + delta));
+        layoutControls(getWidth(), getHeight());
+        invalidate();
+        return mItemScale[mSelectedButton];
+    }
+
+    public void resetLayout() {
+        mHasCustomLayout = false;
+        for (int i = 0; i < NUM_CONTROLS; i++)
+            mItemScale[i] = 1.0f;
+        layoutControls(getWidth(), getHeight());
+        mHasCustomLayout = true;
+        invalidate();
+    }
+
+    /** Serializes the layout for persistence. */
+    public String serializeLayout() {
+        final StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < NUM_CONTROLS; i++) {
+            if (i > 0)
+                sb.append(';');
+            sb.append(String.format(Locale.ROOT, "%d,%.5f,%.5f,%.3f", i, mNormX[i], mNormY[i], mItemScale[i]));
+        }
+        return sb.toString();
+    }
+
+    /** Restores a layout produced by {@link #serializeLayout()}. */
+    public void deserializeLayout(String value) {
+        if (value == null || value.isEmpty())
+            return;
+
+        boolean any = false;
+        for (String entry : value.split(";")) {
+            final String[] fields = entry.split(",");
+            if (fields.length < 4)
+                continue;
+
+            try {
+                final int index = Integer.parseInt(fields[0]);
+                if (index < 0 || index >= NUM_CONTROLS)
+                    continue;
+                mNormX[index] = Float.parseFloat(fields[1]);
+                mNormY[index] = Float.parseFloat(fields[2]);
+                mItemScale[index] = Math.max(MIN_ITEM_SCALE, Math.min(MAX_ITEM_SCALE, Float.parseFloat(fields[3])));
+                any = true;
+            } catch (NumberFormatException ignored) {
+            }
+        }
+
+        if (any) {
+            mHasCustomLayout = true;
+            layoutControls(getWidth(), getHeight());
+            invalidate();
+        }
+    }
+
+    private void selectControl(int button) {
+        if (mSelectedButton == button)
+            return;
+
+        mSelectedButton = button;
+        if (mEditListener != null)
+            mEditListener.onControlSelected(button);
+        invalidate();
+    }
+
     @Override
     protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
         super.onSizeChanged(width, height, oldWidth, oldHeight);
@@ -130,51 +281,77 @@ public final class TouchControlsView extends View {
 
         final float scale = Math.min(1.0f, width / (float) dp(900)) * mControlScale;
         final float margin = dp(20) * scale;
-
-        // D-pad in the bottom-left corner: a 3x3 grid with only the arms active.
         final float cell = dp(58) * scale;
-        final float dpadLeft = margin;
-        final float dpadTop = height - margin - cell * 3.0f;
-        setBounds(VirtualPad.UP, dpadLeft + cell, dpadTop, dpadLeft + cell * 2.0f, dpadTop + cell);
-        setBounds(VirtualPad.DOWN, dpadLeft + cell, dpadTop + cell * 2.0f, dpadLeft + cell * 2.0f,
-                  dpadTop + cell * 3.0f);
-        setBounds(VirtualPad.LEFT, dpadLeft, dpadTop + cell, dpadLeft + cell, dpadTop + cell * 2.0f);
-        setBounds(VirtualPad.RIGHT, dpadLeft + cell * 2.0f, dpadTop + cell, dpadLeft + cell * 3.0f,
-                  dpadTop + cell * 2.0f);
-
-        // Action buttons in the bottom-right corner, two rows of three.
         final float radius = dp(30) * scale;
         final float gap = dp(18) * scale;
+        final float pillWidth = dp(92) * scale;
+        final float pillHeight = dp(40) * scale;
+        final float pillGap = dp(16) * scale;
+
+        final float[] centerX = new float[NUM_CONTROLS];
+        final float[] centerY = new float[NUM_CONTROLS];
+        final float[] halfWidth = new float[NUM_CONTROLS];
+        final float[] halfHeight = new float[NUM_CONTROLS];
+
+        // D-pad in the bottom-left corner: a 3x3 grid with only the arms active.
+        final float dpadLeft = margin;
+        final float dpadTop = height - margin - cell * 3.0f;
+        centerX[VirtualPad.UP] = dpadLeft + cell * 1.5f;
+        centerY[VirtualPad.UP] = dpadTop + cell * 0.5f;
+        centerX[VirtualPad.DOWN] = dpadLeft + cell * 1.5f;
+        centerY[VirtualPad.DOWN] = dpadTop + cell * 2.5f;
+        centerX[VirtualPad.LEFT] = dpadLeft + cell * 0.5f;
+        centerY[VirtualPad.LEFT] = dpadTop + cell * 1.5f;
+        centerX[VirtualPad.RIGHT] = dpadLeft + cell * 2.5f;
+        centerY[VirtualPad.RIGHT] = dpadTop + cell * 1.5f;
+        for (int i = 0; i < 4; i++) {
+            halfWidth[i] = cell * 0.5f;
+            halfHeight[i] = cell * 0.5f;
+        }
+
+        // Action buttons in the bottom-right corner, two rows of three.
         final float right = width - margin;
         final float bottom = height - margin;
         for (int row = 0; row < 2; row++) {
             for (int col = 0; col < 3; col++) {
                 final int button = VirtualPad.BUTTON_1 + row * 3 + col;
-                final float cx = right - radius - (2 - col) * (radius * 2.0f + gap);
-                final float cy = bottom - radius - row * (radius * 2.0f + gap);
-                final Control control = mControls[button];
-                control.circle = true;
-                control.bounds.set(cx - radius, cy - radius, cx + radius, cy + radius);
+                centerX[button] = right - radius - (2 - col) * (radius * 2.0f + gap);
+                centerY[button] = bottom - radius - row * (radius * 2.0f + gap);
+                halfWidth[button] = radius;
+                halfHeight[button] = radius;
             }
         }
 
         // Start and Coin pills along the top edge.
-        final float pillWidth = dp(92) * scale;
-        final float pillHeight = dp(40) * scale;
-        final float pillGap = dp(16) * scale;
         final float pillLeft = (width - pillWidth * 2.0f - pillGap) / 2.0f;
-        setBounds(VirtualPad.START, pillLeft, margin, pillLeft + pillWidth, margin + pillHeight);
-        setBounds(VirtualPad.COIN, pillLeft + pillWidth + pillGap, margin, pillLeft + pillWidth * 2.0f + pillGap,
-                  margin + pillHeight);
+        centerX[VirtualPad.START] = pillLeft + pillWidth * 0.5f;
+        centerY[VirtualPad.START] = margin + pillHeight * 0.5f;
+        centerX[VirtualPad.COIN] = pillLeft + pillWidth * 1.5f + pillGap;
+        centerY[VirtualPad.COIN] = centerY[VirtualPad.START];
+        halfWidth[VirtualPad.START] = halfWidth[VirtualPad.COIN] = pillWidth * 0.5f;
+        halfHeight[VirtualPad.START] = halfHeight[VirtualPad.COIN] = pillHeight * 0.5f;
 
-        for (Control control : mControls) {
-            control.cornerRadius = control.circle ? 0.0f : Math.min(control.bounds.height() / 2.0f, dp(10) * scale);
-            control.textSize = (control.button >= VirtualPad.START) ? dp(14) * scale : dp(18) * scale;
+        for (int i = 0; i < NUM_CONTROLS; i++) {
+            if (!mHasCustomLayout) {
+                mNormX[i] = centerX[i] / width;
+                mNormY[i] = centerY[i] / height;
+                mItemScale[i] = 1.0f;
+            }
+
+            final Control control = mControls[i];
+            control.circle = (i >= VirtualPad.BUTTON_1 && i <= VirtualPad.BUTTON_6);
+
+            final float itemScale = mItemScale[i];
+            final float cx = mNormX[i] * width;
+            final float cy = mNormY[i] * height;
+            final float halfW = halfWidth[i] * itemScale;
+            final float halfH = halfHeight[i] * itemScale;
+            control.bounds.set(cx - halfW, cy - halfH, cx + halfW, cy + halfH);
+            control.cornerRadius =
+                control.circle ? 0.0f : Math.min(control.bounds.height() / 2.0f, dp(10) * scale * itemScale);
+            control.textSize =
+                ((i >= VirtualPad.START) ? dp(14) : dp(18)) * scale * Math.max(itemScale, 0.5f);
         }
-    }
-
-    private void setBounds(int button, float left, float top, float right, float bottom) {
-        mControls[button].bounds.set(left, top, right, bottom);
     }
 
     private int withControlAlpha(int color) {
@@ -186,9 +363,15 @@ public final class TouchControlsView extends View {
         super.onDraw(canvas);
 
         for (Control control : mControls) {
-            mFillPaint.setColor(withControlAlpha(control.pressed ? PRESSED_FILL_COLOR : IDLE_FILL_COLOR));
-            mStrokePaint.setColor(withControlAlpha(control.pressed ? PRESSED_STROKE_COLOR : IDLE_STROKE_COLOR));
-            mStrokePaint.setStrokeWidth(dp(2));
+            final boolean selected = mEditMode && control.button == mSelectedButton;
+            final int fillColor = selected ? 0x66FFC94A : (control.pressed ? PRESSED_FILL_COLOR : IDLE_FILL_COLOR);
+            final int strokeColor =
+                selected ? 0xFFFFC94A :
+                           (mEditMode ? 0xCCFFFFFF : (control.pressed ? PRESSED_STROKE_COLOR : IDLE_STROKE_COLOR));
+
+            mFillPaint.setColor(withControlAlpha(fillColor));
+            mStrokePaint.setColor(withControlAlpha(strokeColor));
+            mStrokePaint.setStrokeWidth(dp(selected ? 3 : 2));
 
             if (control.circle) {
                 final float radius = control.bounds.width() / 2.0f;
@@ -212,6 +395,9 @@ public final class TouchControlsView extends View {
     @SuppressLint("ClickableViewAccessibility")
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (mEditMode)
+            return handleEditTouch(event);
+
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN:
@@ -253,6 +439,65 @@ public final class TouchControlsView extends View {
             default:
                 return true;
         }
+    }
+
+    private boolean handleEditTouch(MotionEvent event) {
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_POINTER_DOWN:
+            {
+                final int index = event.getActionIndex();
+                final int hit = hitTest(event.getX(index), event.getY(index));
+                if (hit < 0)
+                    return event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN ||
+                           !mEditPointerButtons.isEmpty();
+
+                selectControl(hit);
+                mEditPointerButtons.put(event.getPointerId(index), hit);
+                mEditPointerOffsets.put(event.getPointerId(index),
+                                        new float[]{event.getX(index) - mControls[hit].bounds.centerX(),
+                                                    event.getY(index) - mControls[hit].bounds.centerY()});
+                return true;
+            }
+
+            case MotionEvent.ACTION_MOVE:
+            {
+                for (int i = 0; i < event.getPointerCount(); i++) {
+                    final int pointerId = event.getPointerId(i);
+                    final Integer button = mEditPointerButtons.get(pointerId);
+                    if (button == null)
+                        continue;
+
+                    final float[] offset = mEditPointerOffsets.get(pointerId);
+                    mNormX[button] = clamp((event.getX(i) - offset[0]) / getWidth(), 0.02f, 0.98f);
+                    mNormY[button] = clamp((event.getY(i) - offset[1]) / getHeight(), 0.02f, 0.98f);
+                }
+                layoutControls(getWidth(), getHeight());
+                invalidate();
+                return true;
+            }
+
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_POINTER_UP:
+            {
+                final int pointerId = event.getPointerId(event.getActionIndex());
+                mEditPointerButtons.remove(pointerId);
+                mEditPointerOffsets.remove(pointerId);
+                return true;
+            }
+
+            case MotionEvent.ACTION_CANCEL:
+                mEditPointerButtons.clear();
+                mEditPointerOffsets.clear();
+                return true;
+
+            default:
+                return true;
+        }
+    }
+
+    private static float clamp(float value, float min, float max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     private void assignPointer(int pointerId, int button) {

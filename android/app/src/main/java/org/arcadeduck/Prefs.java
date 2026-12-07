@@ -85,4 +85,13 @@ public final class Prefs {
     public static void setRomTree(Context context, String value) {
         get(context).edit().putString("rom_tree", value).apply();
     }
+
+    /** Serialized touch control layout, or null to use the built-in layout. */
+    public static String getTouchLayout(Context context) {
+        return get(context).getString("touch_layout", null);
+    }
+
+    public static void setTouchLayout(Context context, String value) {
+        get(context).edit().putString("touch_layout", value).apply();
+    }
 }
