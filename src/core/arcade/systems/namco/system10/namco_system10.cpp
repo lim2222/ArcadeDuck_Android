@@ -40,6 +40,7 @@
 #include "common/log.h"
 #include "common/path.h"
 #include "common/sha1_digest.h"
+#include "common/timer.h"
 #include "util/cd_image.h"
 #include "common/string_util.h"
 #include "util/state_wrapper.h"
@@ -280,6 +281,10 @@ struct RuntimeState
   u32 watchdog_frames_remaining = 0;
 
   const CabinetInputs* cabinet_inputs = nullptr;
+  // Taiko drum piezo pulse state, per EXIO analog channel: the press edge time is
+  // recorded so a held key reads as a short spike instead of a constant level.
+  std::array<bool, 8> drum_held = {};
+  std::array<Common::Timer::Value, 8> drum_hit_time = {};
   std::unique_ptr<EXIOBoard> exio;
   std::unique_ptr<Arcade::ATAPICDROM> cdrom;
   std::unique_ptr<MemP3Board> memp3;
@@ -951,7 +956,28 @@ u16 ReadEXIOAnalog(void*, u32 index)
     {
       // Per player: right rim, right surface, left surface, left rim.
       static constexpr std::array<std::string_view, 4> PADS = {"Button1", "Button2", "Button3", "Button4"};
-      return ArcadeInput::IsDigitalPressed(player, PADS[index % 4]) ? 0x3ff : 0x000;
+      if (index >= s_runtime->drum_held.size())
+        return 0;
+
+      // The drums are piezo sensors, which give a spike when hit, but the inputs are
+      // keys, which are a level. A held key kept its sensor at full scale, so a second
+      // sensor hit at the same time tied with it and the game took only one of the two
+      // (hold the right rim, hit the left rim -> the left hit never registered).
+      // Record each press edge and read the sensor as a short pulse instead, held or not.
+      const bool pressed = ArcadeInput::IsDigitalPressed(player, PADS[index % 4]);
+      const Common::Timer::Value now = Common::Timer::GetCurrentValue();
+      if (pressed && !s_runtime->drum_held[index])
+        s_runtime->drum_hit_time[index] = now;
+      s_runtime->drum_held[index] = pressed;
+
+      constexpr double HOLD_SECONDS = 0.025;  // at full scale
+      constexpr double DECAY_SECONDS = 0.025; // then a linear fall to zero
+      const double age = Common::Timer::ConvertValueToSeconds(now - s_runtime->drum_hit_time[index]);
+      if (age < HOLD_SECONDS)
+        return 0x3ff;
+      if (age < HOLD_SECONDS + DECAY_SECONDS)
+        return static_cast<u16>(0x3ff * (1.0 - (age - HOLD_SECONDS) / DECAY_SECONDS));
+      return 0;
     }
 
     default:
