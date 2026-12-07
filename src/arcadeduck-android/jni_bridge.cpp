@@ -6,6 +6,7 @@
 // methods matching the names below.
 
 #include "android_host.h"
+#include "android_game_library.h"
 #include "android_input_source.h"
 
 #include <android/native_window_jni.h>
@@ -131,6 +132,36 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_loadS
                                                                                    jint slot)
 {
   return AndroidHost::LoadState(slot) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setRendererPreference(
+  JNIEnv* env, jclass clazz, jboolean software)
+{
+  AndroidHost::SetRendererPreference(software == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setResolutionScale(JNIEnv* env, jclass clazz,
+                                                                                        jint scale)
+{
+  AndroidHost::SetResolutionScale(scale);
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL Java_org_arcadeduck_ArcadeDuckNative_getGameLibrary(
+  JNIEnv* env, jclass clazz, jstring roms_directory)
+{
+  const std::vector<std::string> records =
+    AndroidGameLibrary::Scan(JStringToStdString(env, roms_directory));
+
+  jclass string_class = env->FindClass("java/lang/String");
+  jobjectArray result = env->NewObjectArray(static_cast<jsize>(records.size()), string_class, nullptr);
+  for (jsize i = 0; i < static_cast<jsize>(records.size()); i++)
+  {
+    jstring record = env->NewStringUTF(records[static_cast<size_t>(i)].c_str());
+    env->SetObjectArrayElement(result, i, record);
+    env->DeleteLocalRef(record);
+  }
+  env->DeleteLocalRef(string_class);
+  return result;
 }
 
 extern "C" JNIEXPORT jstring JNICALL Java_org_arcadeduck_ArcadeDuckNative_getLastError(JNIEnv* env, jclass clazz)

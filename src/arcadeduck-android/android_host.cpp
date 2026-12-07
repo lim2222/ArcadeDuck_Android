@@ -599,6 +599,29 @@ bool LoadState(s32 slot)
   return result;
 }
 
+void SetRendererPreference(bool software)
+{
+  if (!s_thread_started.load() || s_thread_exit.load())
+    return;
+
+  RunTask(
+    [software]() {
+      s_base_settings_interface->SetStringValue(
+        "GPU", "Renderer",
+        Settings::GetRendererName(software ? GPURenderer::Software : GPURenderer::HardwareOpenGL));
+    },
+    true);
+}
+
+void SetResolutionScale(s32 scale)
+{
+  if (!s_thread_started.load() || s_thread_exit.load())
+    return;
+
+  scale = std::clamp<s32>(scale, 1, 16);
+  RunTask([scale]() { s_base_settings_interface->SetIntValue("GPU", "ResolutionScale", scale); }, true);
+}
+
 void Shutdown()
 {
   if (!s_thread_started.load())

@@ -29,26 +29,26 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.window.OnBackInvokedDispatcher;
-import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
- * Minimal Android frontend: a SurfaceView for the emulator output, a ROM picker backed by the
- * Storage Access Framework, and the lifecycle glue that keeps the native EGL surface in sync
- * with the Android Surface.
+ * Android frontend: a game library backed by the native arcade database, a settings screen,
+ * and the SurfaceView lifecycle used by the emulator renderer.
  */
 public final class MainActivity extends Activity implements SurfaceHolder.Callback {
     private static final String TAG = "ArcadeDuck";
     private static final int REQUEST_OPEN_ROM = 1;
-    private static final long OVERLAY_HIDE_DELAY_MS = 2500;
     private static final int QUICK_STATE_SLOT = 1;
     /** Developer/automation hook: boot this path (in app storage) at startup. */
     private static final String EXTRA_ROM_PATH = "rom_path";
@@ -63,19 +63,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private SurfaceView mSurfaceView;
     private TouchControlsView mTouchControls;
-    private LinearLayout mOverlay;
-    private TextView mStatusView;
-    private Button mLoadButton;
-    private Button mMenuButton;
+    private TextView mMenuButton;
     private FrameLayout mMenuOverlay;
     private TextView mMenuStatusView;
     private TextView mVolumeView;
-    private Button mMuteButton;
-    private int mVolume = 100;
+    private TextView mMuteButton;
+    private LibraryView mLibraryView;
+    private SettingsView mSettingsView;
+
+    private int mVolume;
     private boolean mMuted;
     private boolean mPausedForBackground;
-
-    private final Runnable mHideOverlay = this::hideOverlay;
     private int mHatX;
     private int mHatY;
 
@@ -90,6 +88,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         nativeHandler().post(this::initializeNative);
         handleLaunchIntent(getIntent());
+        refreshLibrary();
     }
 
     @Override
@@ -97,17 +96,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         super.onNewIntent(intent);
         setIntent(intent);
         handleLaunchIntent(intent);
-    }
-
-    private void handleLaunchIntent(Intent intent) {
-        if (intent == null)
-            return;
-
-        final String romPath = intent.getStringExtra(EXTRA_ROM_PATH);
-        if (romPath == null || romPath.isEmpty())
-            return;
-
-        nativeHandler().post(() -> bootRomFile(new File(romPath)));
     }
 
     @Override
@@ -121,30 +109,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     @Override
-    @SuppressLint("GestureBackNavigation")
-    @SuppressWarnings("deprecation")
-    public void onBackPressed() {
-        handleBackPressed();
-    }
-
-    private void registerBackHandling() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBackPressed);
-        }
-    }
-
-    private void handleBackPressed() {
-        if (mMenuOverlay.getVisibility() == View.VISIBLE) {
-            closeMenu();
-        } else if (sBooted) {
-            openMenu();
-        } else {
-            finish();
-        }
-    }
-
-    @Override
     protected void onPause() {
         // Do not leave buttons held while the app is in the background.
         if (mTouchControls != null)
@@ -153,7 +117,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         // Don't burn battery while the app is not visible. The menu already pauses
         // the machine, so only pause here when it is closed.
-        if (sBooted && mMenuOverlay != null && mMenuOverlay.getVisibility() != View.VISIBLE) {
+        if (sBooted && Prefs.getPauseOnBackground(this) && mMenuOverlay != null &&
+            mMenuOverlay.getVisibility() != View.VISIBLE) {
             mPausedForBackground = true;
             nativeHandler().post(() -> ArcadeDuckNative.setPaused(true));
         }
@@ -164,6 +129,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @Override
     protected void onResume() {
         super.onResume();
+        applyTouchSettings();
         if (mPausedForBackground) {
             mPausedForBackground = false;
             nativeHandler().post(() -> ArcadeDuckNative.setPaused(false));
@@ -175,6 +141,453 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus)
             hideSystemUi();
+    }
+
+    // --- Screens ---
+
+    private void buildLayout() {
+        final FrameLayout root = new FrameLayout(this);
+
+        mSurfaceView = new SurfaceView(this);
+        mSurfaceView.getHolder().addCallback(this);
+        mSurfaceView.setFocusable(false);
+        root.addView(mSurfaceView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                                                               FrameLayout.LayoutParams.MATCH_PARENT));
+
+        mTouchControls = new TouchControlsView(this);
+        mTouchControls.setVisibility(View.GONE);
+        root.addView(mTouchControls, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                                                                  FrameLayout.LayoutParams.MATCH_PARENT));
+
+        mMenuButton = makePill(getString(R.string.menu), false);
+        mMenuButton.setVisibility(View.GONE);
+        mMenuButton.setOnClickListener(v -> openMenu());
+        final FrameLayout.LayoutParams menuButtonParams =
+            new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
+                                         FrameLayout.LayoutParams.WRAP_CONTENT);
+        menuButtonParams.gravity = Gravity.TOP | Gravity.END;
+        menuButtonParams.topMargin = dp(8);
+        menuButtonParams.rightMargin = dp(8);
+        root.addView(mMenuButton, menuButtonParams);
+
+        mLibraryView = new LibraryView(this, new LibraryView.Listener() {
+            @Override
+            public void onGameSelected(GameInfo game) {
+                bootRomFile(new File(game.path));
+            }
+
+            @Override
+            public void onAddRom() {
+                openRomPicker();
+            }
+
+            @Override
+            public void onOpenSettings() {
+                showSettings();
+            }
+        });
+        root.addView(mLibraryView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                                                               FrameLayout.LayoutParams.MATCH_PARENT));
+
+        mSettingsView = new SettingsView(this, this::showLibrary);
+        mSettingsView.setVisibility(View.GONE);
+        root.addView(mSettingsView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                                                                FrameLayout.LayoutParams.MATCH_PARENT));
+
+        mMenuOverlay = buildMenuOverlay();
+        root.addView(mMenuOverlay, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                                                               FrameLayout.LayoutParams.MATCH_PARENT));
+
+        setContentView(root);
+    }
+
+    private void showLibrary() {
+        mLibraryView.setVisibility(View.VISIBLE);
+        mSettingsView.setVisibility(View.GONE);
+        mTouchControls.setVisibility(View.GONE);
+        mMenuButton.setVisibility(View.GONE);
+        mMenuOverlay.setVisibility(View.GONE);
+        applyTouchSettings();
+        refreshLibrary();
+    }
+
+    private void showSettings() {
+        mLibraryView.setVisibility(View.GONE);
+        mSettingsView.setVisibility(View.VISIBLE);
+    }
+
+    private void enterGame() {
+        mLibraryView.setVisibility(View.GONE);
+        mSettingsView.setVisibility(View.GONE);
+        mTouchControls.setVisibility(View.VISIBLE);
+        mMenuButton.setVisibility(View.VISIBLE);
+        mMenuOverlay.setVisibility(View.GONE);
+        applyTouchSettings();
+    }
+
+    private void applyTouchSettings() {
+        mTouchControls.setControlScale(Prefs.getTouchScale(this) / 100.0f);
+        mTouchControls.setControlAlpha(Prefs.getTouchAlpha(this) / 100.0f);
+    }
+
+    private void refreshLibrary() {
+        final String romsDirectory = new File(getFilesDir(), "roms").getAbsolutePath();
+        nativeHandler().post(() -> {
+            final String[] records = ArcadeDuckNative.getGameLibrary(romsDirectory);
+            final List<GameInfo> games = new ArrayList<>();
+            if (records != null) {
+                for (String record : records) {
+                    final GameInfo game = GameInfo.parse(record);
+                    if (game != null)
+                        games.add(game);
+                }
+            }
+            runOnUiThread(() -> mLibraryView.setGames(games));
+        });
+    }
+
+    // --- Game lifecycle ---
+
+    private void bootRomFile(File romFile) {
+        // Runs on the UI thread: update the screen first, then boot on the native thread.
+        enterGame();
+        Toast.makeText(this, getString(R.string.status_booting, romFile.getName()), Toast.LENGTH_SHORT).show();
+
+        nativeHandler().post(() -> {
+            applyNativePreferences();
+            if (sBooted) {
+                ArcadeDuckNative.stop();
+                sBooted = false;
+            }
+
+            final boolean booted = ArcadeDuckNative.bootArcade(romFile.getAbsolutePath());
+            sBooted = booted;
+            if (!booted) {
+                final String error = ArcadeDuckNative.getLastError();
+                runOnUiThread(() -> {
+                    Toast.makeText(this, getString(R.string.status_boot_failed, error), Toast.LENGTH_LONG).show();
+                    showLibrary();
+                });
+            }
+        });
+    }
+
+    private void exitGame() {
+        mMenuOverlay.setVisibility(View.GONE);
+        nativeHandler().post(() -> {
+            ArcadeDuckNative.stop();
+            sBooted = false;
+            runOnUiThread(this::showLibrary);
+        });
+    }
+
+    private void initializeNative() {
+        final boolean ok = ArcadeDuckNative.initWithAssets(getFilesDir().getAbsolutePath(),
+                                                          new File(getFilesDir(), "resources").getAbsolutePath(),
+                                                          getAssets());
+        sInitialized = ok;
+        if (ok) {
+            applyNativePreferences();
+        } else {
+            final String error = ArcadeDuckNative.getLastError();
+            runOnUiThread(() -> Toast.makeText(this, getString(R.string.status_init_failed, error),
+                                              Toast.LENGTH_LONG).show());
+        }
+    }
+
+    /** Applies the persisted settings to the native layer. Must run on the native thread. */
+    private void applyNativePreferences() {
+        ArcadeDuckNative.setRendererPreference(Prefs.getSoftwareRenderer(this));
+        ArcadeDuckNative.setResolutionScale(Prefs.getResolutionScale(this));
+        ArcadeDuckNative.setVolume(Prefs.getVolume(this));
+        ArcadeDuckNative.setMuted(Prefs.getMuted(this));
+    }
+
+    private static synchronized Handler nativeHandler() {
+        if (sNativeHandler == null) {
+            sNativeThread = new HandlerThread("ArcadeDuckNative");
+            sNativeThread.start();
+            sNativeHandler = new Handler(sNativeThread.getLooper());
+        }
+        return sNativeHandler;
+    }
+
+    // --- In-game menu ---
+
+    private FrameLayout buildMenuOverlay() {
+        final FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.argb(230, 14, 16, 20));
+        root.setClickable(true);
+        root.setVisibility(View.GONE);
+
+        final ScrollView scroll = new ScrollView(this);
+        final LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setGravity(Gravity.CENTER_HORIZONTAL);
+        content.setPadding(dp(32), dp(24), dp(32), dp(24));
+        scroll.addView(content);
+
+        final TextView title = Ui.text(this, getString(R.string.menu_title), 26.0f, Ui.TEXT, true);
+        title.setGravity(Gravity.CENTER);
+        content.addView(title);
+
+        mMenuStatusView = Ui.text(this, "", 14.0f, Ui.PRIMARY, false);
+        mMenuStatusView.setGravity(Gravity.CENTER);
+        mMenuStatusView.setPadding(0, dp(8), 0, dp(8));
+        content.addView(mMenuStatusView);
+
+        addMenuAction(content, R.string.menu_resume, true, v -> closeMenu());
+        addMenuAction(content, R.string.menu_save_state, false, v -> saveState());
+        addMenuAction(content, R.string.menu_load_state, false, v -> loadState());
+
+        final LinearLayout volumeRow = new LinearLayout(this);
+        volumeRow.setOrientation(LinearLayout.HORIZONTAL);
+        volumeRow.setGravity(Gravity.CENTER);
+        volumeRow.setPadding(0, dp(8), 0, 0);
+        final TextView volumeDown = makePill("-", false);
+        volumeDown.setPadding(dp(20), dp(10), dp(20), dp(10));
+        volumeDown.setOnClickListener(v -> adjustVolume(-10));
+        volumeRow.addView(volumeDown);
+        mVolumeView = Ui.text(this, "", 16.0f, Ui.TEXT, true);
+        mVolumeView.setGravity(Gravity.CENTER);
+        mVolumeView.setMinWidth(dp(140));
+        volumeRow.addView(mVolumeView);
+        final TextView volumeUp = makePill("+", false);
+        volumeUp.setPadding(dp(20), dp(10), dp(20), dp(10));
+        volumeUp.setOnClickListener(v -> adjustVolume(10));
+        volumeRow.addView(volumeUp);
+        content.addView(volumeRow);
+
+        mMuteButton = makePill("", false);
+        mMuteButton.setMinWidth(dp(240));
+        mMuteButton.setOnClickListener(v -> toggleMute());
+        final LinearLayout.LayoutParams muteParams =
+            new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                                          LinearLayout.LayoutParams.WRAP_CONTENT);
+        muteParams.topMargin = dp(8);
+        content.addView(mMuteButton, muteParams);
+
+        addMenuAction(content, R.string.menu_exit_game, false, v -> exitGame());
+
+        updateVolumeViews();
+        root.addView(scroll, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                                                         FrameLayout.LayoutParams.MATCH_PARENT));
+        return root;
+    }
+
+    private void addMenuAction(LinearLayout parent, int textRes, boolean primary,
+                               View.OnClickListener listener) {
+        final TextView button = makePill(getString(textRes), primary);
+        button.setMinWidth(dp(240));
+        button.setOnClickListener(listener);
+        final LinearLayout.LayoutParams params =
+            new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                                          LinearLayout.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(8);
+        parent.addView(button, params);
+    }
+
+    private void openMenu() {
+        if (mMenuOverlay.getVisibility() == View.VISIBLE)
+            return;
+
+        mTouchControls.releaseAll();
+        ArcadeDuckNative.releaseAllInputs();
+        mVolume = Prefs.getVolume(this);
+        mMuted = Prefs.getMuted(this);
+        mMenuStatusView.setText("");
+        updateVolumeViews();
+        mMenuOverlay.setVisibility(View.VISIBLE);
+        mMenuButton.setVisibility(View.GONE);
+        nativeHandler().post(() -> ArcadeDuckNative.setPaused(true));
+    }
+
+    private void closeMenu() {
+        if (mMenuOverlay.getVisibility() != View.VISIBLE)
+            return;
+
+        mMenuOverlay.setVisibility(View.GONE);
+        if (sBooted)
+            mMenuButton.setVisibility(View.VISIBLE);
+        nativeHandler().post(() -> ArcadeDuckNative.setPaused(false));
+    }
+
+    private void saveState() {
+        nativeHandler().post(() -> {
+            final boolean ok = ArcadeDuckNative.saveState(QUICK_STATE_SLOT);
+            final String error = ok ? null : ArcadeDuckNative.getLastError();
+            runOnUiThread(() -> mMenuStatusView.setText(
+                            ok ? getString(R.string.state_saved) : getString(R.string.state_save_failed, error)));
+        });
+    }
+
+    private void loadState() {
+        nativeHandler().post(() -> {
+            final boolean ok = ArcadeDuckNative.loadState(QUICK_STATE_SLOT);
+            final String error = ok ? null : ArcadeDuckNative.getLastError();
+            runOnUiThread(() -> mMenuStatusView.setText(
+                            ok ? getString(R.string.state_loaded) : getString(R.string.state_load_failed, error)));
+        });
+    }
+
+    private void adjustVolume(int delta) {
+        mVolume = Math.max(0, Math.min(200, mVolume + delta));
+        mMuted = false;
+        final int volume = mVolume;
+        Prefs.setVolume(this, volume);
+        Prefs.setMuted(this, false);
+        nativeHandler().post(() -> ArcadeDuckNative.setVolume(volume));
+        updateVolumeViews();
+    }
+
+    private void toggleMute() {
+        mMuted = !mMuted;
+        final boolean muted = mMuted;
+        Prefs.setMuted(this, muted);
+        nativeHandler().post(() -> ArcadeDuckNative.setMuted(muted));
+        updateVolumeViews();
+    }
+
+    private void updateVolumeViews() {
+        mVolumeView.setText(getString(R.string.menu_volume, mVolume));
+        mMuteButton.setText(mMuted ? R.string.menu_unmute : R.string.menu_mute);
+    }
+
+    // --- Surface lifecycle ---
+
+    @Override
+    public void surfaceCreated(SurfaceHolder holder) {
+        // surfaceChanged() always follows with the dimensions, so attach there.
+    }
+
+    @Override
+    public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        final Surface surface = holder.getSurface();
+        if (surface == null || !surface.isValid())
+            return;
+
+        // Blocks until the render thread has switched to this Surface. Running it on the UI
+        // thread keeps the Surface alive for the whole call.
+        ArcadeDuckNative.setSurface(surface, width, height);
+    }
+
+    @Override
+    public void surfaceDestroyed(SurfaceHolder holder) {
+        // Android requires that we do not return while the renderer can still use the Surface;
+        // clearSurface() blocks until the EGL surface has been released.
+        ArcadeDuckNative.clearSurface();
+    }
+
+    // --- ROM import ---
+
+    private void openRomPicker() {
+        final Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        startActivityForResult(intent, REQUEST_OPEN_ROM);
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+
+        if (requestCode != REQUEST_OPEN_ROM || resultCode != RESULT_OK || data == null)
+            return;
+
+        final Uri uri = data.getData();
+        if (uri == null)
+            return;
+
+        if ((data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0) {
+            try {
+                getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (SecurityException e) {
+                // Not every provider offers persistable grants; the transient grant is
+                // enough for the copy that follows.
+                Log.w(TAG, "Could not persist read permission for " + uri, e);
+            }
+        }
+
+        nativeHandler().post(() -> importRom(uri));
+    }
+
+    private void importRom(Uri uri) {
+        final File romFile = copyRomToFilesDir(uri);
+        if (romFile == null) {
+            runOnUiThread(() -> Toast.makeText(this, R.string.status_rom_copy_failed, Toast.LENGTH_LONG).show());
+            return;
+        }
+
+        runOnUiThread(() -> {
+            Toast.makeText(this, getString(R.string.added_rom, romFile.getName()), Toast.LENGTH_SHORT).show();
+            refreshLibrary();
+        });
+    }
+
+    private File copyRomToFilesDir(Uri uri) {
+        final File romsDir = new File(getFilesDir(), "roms");
+        if (!romsDir.isDirectory() && !romsDir.mkdirs()) {
+            Log.e(TAG, "Could not create ROM directory " + romsDir);
+            return null;
+        }
+
+        String displayName = queryDisplayName(uri);
+        if (displayName == null || displayName.isEmpty())
+            displayName = "rom";
+        displayName = new File(displayName).getName();
+        if (displayName.isEmpty() || displayName.equals(".") || displayName.equals(".."))
+            displayName = "rom";
+
+        final File outFile = new File(romsDir, displayName);
+        final ContentResolver resolver = getContentResolver();
+        try (InputStream in = resolver.openInputStream(uri)) {
+            if (in == null) {
+                Log.e(TAG, "No input stream for " + uri);
+                return null;
+            }
+
+            try (FileOutputStream out = new FileOutputStream(outFile)) {
+                final byte[] buffer = new byte[64 * 1024];
+                int read;
+                while ((read = in.read(buffer)) != -1)
+                    out.write(buffer, 0, read);
+            }
+        } catch (IOException e) {
+            Log.e(TAG, "Failed to copy ROM " + uri, e);
+            //noinspection ResultOfMethodCallIgnored
+            outFile.delete();
+            return null;
+        }
+
+        return outFile;
+    }
+
+    private String queryDisplayName(Uri uri) {
+        try (Cursor cursor = getContentResolver().query(uri,
+                                                      new String[]{OpenableColumns.DISPLAY_NAME},
+                                                      null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                final int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (index >= 0)
+                    return cursor.getString(index);
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Could not query the display name for " + uri, e);
+        }
+        return null;
+    }
+
+    private void handleLaunchIntent(Intent intent) {
+        if (intent == null)
+            return;
+
+        final String romPath = intent.getStringExtra(EXTRA_ROM_PATH);
+        if (romPath == null || romPath.isEmpty())
+            return;
+
+        // Intent handling may run on any thread; the boot sequence updates the UI.
+        runOnUiThread(() -> bootRomFile(new File(romPath)));
     }
 
     // --- Gamepad input ---
@@ -284,429 +697,35 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         return value;
     }
 
-    // --- Surface lifecycle ---
+    // --- Back handling ---
 
     @Override
-    public void surfaceCreated(SurfaceHolder holder) {
-        // surfaceChanged() always follows with the dimensions, so attach there.
-    }
-
-    @Override
-    public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-        final Surface surface = holder.getSurface();
-        if (surface == null || !surface.isValid())
-            return;
-
-        // Blocks until the render thread has switched to this Surface. Running it on the UI
-        // thread keeps the Surface alive for the whole call.
-        ArcadeDuckNative.setSurface(surface, width, height);
-    }
-
-    @Override
-    public void surfaceDestroyed(SurfaceHolder holder) {
-        // Android requires that we do not return while the renderer can still use the Surface;
-        // clearSurface() blocks until the EGL surface has been released.
-        ArcadeDuckNative.clearSurface();
-    }
-
-    // --- Native calls ---
-
-    private void initializeNative() {
-        final boolean ok = ArcadeDuckNative.initWithAssets(getFilesDir().getAbsolutePath(),
-                                                          new File(getFilesDir(), "resources").getAbsolutePath(),
-                                                          getAssets());
-        sInitialized = ok;
-
-        runOnUiThread(() -> {
-            if (ok) {
-                mStatusView.setText(R.string.status_ready);
-                mLoadButton.setEnabled(true);
-            } else {
-                mStatusView.setText(getString(R.string.status_init_failed, ArcadeDuckNative.getLastError()));
-            }
-        });
-    }
-
-    private void importAndBoot(Uri uri) {
-        final File romFile = copyRomToFilesDir(uri);
-        if (romFile == null) {
-            runOnUiThread(() -> {
-                showOverlay();
-                mStatusView.setText(R.string.status_rom_copy_failed);
-                mLoadButton.setEnabled(true);
-            });
-            return;
-        }
-
-        bootRomFile(romFile);
-    }
-
-    /** Boots a ROM that is already on the app's filesystem. Runs on the native thread. */
-    private void bootRomFile(File romFile) {
-        runOnUiThread(() -> {
-            showOverlay();
-            mStatusView.setText(getString(R.string.status_booting, romFile.getName()));
-        });
-
-        if (sBooted) {
-            ArcadeDuckNative.stop();
-            sBooted = false;
-        }
-
-        final boolean booted = ArcadeDuckNative.bootArcade(romFile.getAbsolutePath());
-        sBooted = booted;
-
-        runOnUiThread(() -> {
-            mLoadButton.setEnabled(true);
-            if (booted) {
-                mTouchControls.setVisibility(View.VISIBLE);
-                mMenuButton.setVisibility(View.VISIBLE);
-                mStatusView.setText(getString(R.string.status_running, romFile.getName()));
-                mOverlay.postDelayed(mHideOverlay, OVERLAY_HIDE_DELAY_MS);
-            } else {
-                mTouchControls.setVisibility(View.GONE);
-                mMenuButton.setVisibility(View.GONE);
-                showOverlay();
-                mStatusView.setText(getString(R.string.status_boot_failed, ArcadeDuckNative.getLastError()));
-            }
-        });
-    }
-
-    private static synchronized Handler nativeHandler() {
-        if (sNativeHandler == null) {
-            sNativeThread = new HandlerThread("ArcadeDuckNative");
-            sNativeThread.start();
-            sNativeHandler = new Handler(sNativeThread.getLooper());
-        }
-        return sNativeHandler;
-    }
-
-    // --- ROM picker ---
-
-    private void openRomPicker() {
-        final Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("*/*");
-        startActivityForResult(intent, REQUEST_OPEN_ROM);
-    }
-
-    @Override
+    @SuppressLint("GestureBackNavigation")
     @SuppressWarnings("deprecation")
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
+    public void onBackPressed() {
+        handleBackPressed();
+    }
 
-        if (requestCode != REQUEST_OPEN_ROM || resultCode != RESULT_OK || data == null)
-            return;
-
-        final Uri uri = data.getData();
-        if (uri == null)
-            return;
-
-        if ((data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0) {
-            try {
-                getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            } catch (SecurityException e) {
-                // Not every provider offers persistable grants; the transient grant is
-                // enough for the copy that follows.
-                Log.w(TAG, "Could not persist read permission for " + uri, e);
-            }
+    private void registerBackHandling() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBackPressed);
         }
-
-        mLoadButton.setEnabled(false);
-        mStatusView.setText(R.string.status_copying_rom);
-        nativeHandler().post(() -> importAndBoot(uri));
     }
 
-    private File copyRomToFilesDir(Uri uri) {
-        final File romsDir = new File(getFilesDir(), "roms");
-        if (!romsDir.isDirectory() && !romsDir.mkdirs()) {
-            Log.e(TAG, "Could not create ROM directory " + romsDir);
-            return null;
+    private void handleBackPressed() {
+        if (mMenuOverlay.getVisibility() == View.VISIBLE) {
+            closeMenu();
+        } else if (mSettingsView.getVisibility() == View.VISIBLE) {
+            showLibrary();
+        } else if (sBooted) {
+            openMenu();
+        } else {
+            finish();
         }
-
-        String displayName = queryDisplayName(uri);
-        if (displayName == null || displayName.isEmpty())
-            displayName = "rom";
-        displayName = new File(displayName).getName();
-        if (displayName.isEmpty() || displayName.equals(".") || displayName.equals(".."))
-            displayName = "rom";
-
-        final File outFile = new File(romsDir, displayName);
-        final ContentResolver resolver = getContentResolver();
-        try (InputStream in = resolver.openInputStream(uri)) {
-            if (in == null) {
-                Log.e(TAG, "No input stream for " + uri);
-                return null;
-            }
-
-            try (FileOutputStream out = new FileOutputStream(outFile)) {
-                final byte[] buffer = new byte[64 * 1024];
-                int read;
-                while ((read = in.read(buffer)) != -1)
-                    out.write(buffer, 0, read);
-            }
-        } catch (IOException e) {
-            Log.e(TAG, "Failed to copy ROM " + uri, e);
-            //noinspection ResultOfMethodCallIgnored
-            outFile.delete();
-            return null;
-        }
-
-        return outFile;
     }
 
-    private String queryDisplayName(Uri uri) {
-        try (Cursor cursor = getContentResolver().query(uri,
-                                                      new String[]{OpenableColumns.DISPLAY_NAME},
-                                                      null, null, null)) {
-            if (cursor != null && cursor.moveToFirst()) {
-                final int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                if (index >= 0)
-                    return cursor.getString(index);
-            }
-        } catch (RuntimeException e) {
-            Log.w(TAG, "Could not query the display name for " + uri, e);
-        }
-        return null;
-    }
-
-    // --- UI ---
-
-    private void buildLayout() {
-        final FrameLayout root = new FrameLayout(this);
-
-        mSurfaceView = new SurfaceView(this);
-        mSurfaceView.getHolder().addCallback(this);
-        mSurfaceView.setOnClickListener(v -> toggleOverlay());
-        mSurfaceView.setFocusable(false);
-        root.addView(mSurfaceView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
-                                                               FrameLayout.LayoutParams.MATCH_PARENT));
-
-        // Touch controls sit above the emulator output but below the status overlay. They are
-        // only shown while a game is running; empty areas still reach the SurfaceView.
-        mTouchControls = new TouchControlsView(this);
-        mTouchControls.setVisibility(sBooted ? View.VISIBLE : View.GONE);
-        root.addView(mTouchControls, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
-                                                                  FrameLayout.LayoutParams.MATCH_PARENT));
-
-        mOverlay = new LinearLayout(this);
-        mOverlay.setOrientation(LinearLayout.VERTICAL);
-        mOverlay.setGravity(Gravity.CENTER_HORIZONTAL);
-        mOverlay.setPadding(dp(24), dp(16), dp(24), dp(16));
-        mOverlay.setBackgroundColor(Color.argb(200, 16, 19, 24));
-
-        mStatusView = new TextView(this);
-        mStatusView.setTextColor(Color.WHITE);
-        mStatusView.setTextSize(16.0f);
-        mStatusView.setText(sInitialized ? R.string.status_ready : R.string.status_starting);
-        mOverlay.addView(mStatusView);
-
-        mLoadButton = new Button(this);
-        mLoadButton.setText(R.string.load_rom);
-        mLoadButton.setEnabled(sInitialized);
-        mLoadButton.setOnClickListener(v -> openRomPicker());
-        final LinearLayout.LayoutParams buttonParams =
-            new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
-                                          LinearLayout.LayoutParams.WRAP_CONTENT);
-        buttonParams.topMargin = dp(12);
-        mOverlay.addView(mLoadButton, buttonParams);
-
-        final FrameLayout.LayoutParams overlayParams =
-            new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
-                                         FrameLayout.LayoutParams.WRAP_CONTENT);
-        overlayParams.gravity = Gravity.BOTTOM;
-        root.addView(mOverlay, overlayParams);
-
-        mMenuButton = new Button(this);
-        mMenuButton.setText(R.string.menu);
-        mMenuButton.setVisibility(View.GONE);
-        mMenuButton.setOnClickListener(v -> openMenu());
-        final FrameLayout.LayoutParams menuButtonParams =
-            new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
-                                         FrameLayout.LayoutParams.WRAP_CONTENT);
-        menuButtonParams.gravity = Gravity.TOP | Gravity.END;
-        menuButtonParams.topMargin = dp(8);
-        menuButtonParams.rightMargin = dp(8);
-        root.addView(mMenuButton, menuButtonParams);
-
-        mMenuOverlay = buildMenuOverlay();
-        root.addView(mMenuOverlay, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
-                                                                FrameLayout.LayoutParams.MATCH_PARENT));
-
-        setContentView(root);
-    }
-
-    private FrameLayout buildMenuOverlay() {
-        final FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.argb(225, 16, 19, 24));
-        root.setClickable(true);
-        root.setVisibility(View.GONE);
-
-        final ScrollView scroll = new ScrollView(this);
-        final LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setGravity(Gravity.CENTER_HORIZONTAL);
-        content.setPadding(dp(32), dp(24), dp(32), dp(24));
-        scroll.addView(content);
-
-        final TextView title = new TextView(this);
-        title.setText(R.string.menu_title);
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(24.0f);
-        title.setGravity(Gravity.CENTER);
-        content.addView(title);
-
-        mMenuStatusView = new TextView(this);
-        mMenuStatusView.setTextColor(Color.LTGRAY);
-        mMenuStatusView.setTextSize(14.0f);
-        mMenuStatusView.setGravity(Gravity.CENTER);
-        mMenuStatusView.setPadding(0, dp(8), 0, dp(8));
-        content.addView(mMenuStatusView);
-
-        addMenuButton(content, R.string.menu_resume, v -> closeMenu());
-        addMenuButton(content, R.string.menu_save_state, v -> saveState());
-        addMenuButton(content, R.string.menu_load_state, v -> loadState());
-
-        final LinearLayout volumeRow = new LinearLayout(this);
-        volumeRow.setOrientation(LinearLayout.HORIZONTAL);
-        volumeRow.setGravity(Gravity.CENTER);
-        volumeRow.setPadding(0, dp(8), 0, 0);
-        final Button volumeDown = new Button(this);
-        volumeDown.setText(R.string.menu_volume_down);
-        volumeDown.setOnClickListener(v -> adjustVolume(-10));
-        volumeRow.addView(volumeDown);
-        mVolumeView = new TextView(this);
-        mVolumeView.setTextColor(Color.WHITE);
-        mVolumeView.setTextSize(16.0f);
-        mVolumeView.setGravity(Gravity.CENTER);
-        mVolumeView.setMinWidth(dp(140));
-        volumeRow.addView(mVolumeView);
-        final Button volumeUp = new Button(this);
-        volumeUp.setText(R.string.menu_volume_up);
-        volumeUp.setOnClickListener(v -> adjustVolume(10));
-        volumeRow.addView(volumeUp);
-        content.addView(volumeRow);
-
-        mMuteButton = new Button(this);
-        mMuteButton.setOnClickListener(v -> toggleMute());
-        content.addView(mMuteButton);
-
-        addMenuButton(content, R.string.menu_exit_game, v -> exitGame());
-
-        updateVolumeViews();
-
-        root.addView(scroll, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
-                                                          FrameLayout.LayoutParams.MATCH_PARENT));
-        return root;
-    }
-
-    private void addMenuButton(LinearLayout parent, int textRes, View.OnClickListener listener) {
-        final Button button = new Button(this);
-        button.setText(textRes);
-        button.setMinWidth(dp(220));
-        button.setOnClickListener(listener);
-        final LinearLayout.LayoutParams params =
-            new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
-                                          LinearLayout.LayoutParams.WRAP_CONTENT);
-        params.topMargin = dp(8);
-        parent.addView(button, params);
-    }
-
-    private void openMenu() {
-        if (mMenuOverlay.getVisibility() == View.VISIBLE)
-            return;
-
-        mTouchControls.releaseAll();
-        ArcadeDuckNative.releaseAllInputs();
-        mMenuStatusView.setText("");
-        mMenuOverlay.setVisibility(View.VISIBLE);
-        mMenuButton.setVisibility(View.GONE);
-        nativeHandler().post(() -> ArcadeDuckNative.setPaused(true));
-    }
-
-    private void closeMenu() {
-        if (mMenuOverlay.getVisibility() != View.VISIBLE)
-            return;
-
-        mMenuOverlay.setVisibility(View.GONE);
-        if (sBooted)
-            mMenuButton.setVisibility(View.VISIBLE);
-        nativeHandler().post(() -> ArcadeDuckNative.setPaused(false));
-    }
-
-    private void saveState() {
-        nativeHandler().post(() -> {
-            final boolean ok = ArcadeDuckNative.saveState(QUICK_STATE_SLOT);
-            final String error = ok ? null : ArcadeDuckNative.getLastError();
-            runOnUiThread(() -> mMenuStatusView.setText(
-                            ok ? getString(R.string.state_saved) : getString(R.string.state_save_failed, error)));
-        });
-    }
-
-    private void loadState() {
-        nativeHandler().post(() -> {
-            final boolean ok = ArcadeDuckNative.loadState(QUICK_STATE_SLOT);
-            final String error = ok ? null : ArcadeDuckNative.getLastError();
-            runOnUiThread(() -> mMenuStatusView.setText(
-                            ok ? getString(R.string.state_loaded) : getString(R.string.state_load_failed, error)));
-        });
-    }
-
-    private void adjustVolume(int delta) {
-        mVolume = Math.max(0, Math.min(200, mVolume + delta));
-        mMuted = false;
-        final int volume = mVolume;
-        nativeHandler().post(() -> ArcadeDuckNative.setVolume(volume));
-        updateVolumeViews();
-    }
-
-    private void toggleMute() {
-        mMuted = !mMuted;
-        final boolean muted = mMuted;
-        nativeHandler().post(() -> ArcadeDuckNative.setMuted(muted));
-        updateVolumeViews();
-    }
-
-    private void updateVolumeViews() {
-        mVolumeView.setText(getString(R.string.menu_volume, mVolume));
-        mMuteButton.setText(mMuted ? R.string.menu_unmute : R.string.menu_mute);
-    }
-
-    private void exitGame() {
-        mMenuOverlay.setVisibility(View.GONE);
-        nativeHandler().post(() -> {
-            ArcadeDuckNative.stop();
-            runOnUiThread(this::onGameStopped);
-        });
-    }
-
-    private void onGameStopped() {
-        sBooted = false;
-        mTouchControls.setVisibility(View.GONE);
-        mMenuButton.setVisibility(View.GONE);
-        showOverlay();
-        mStatusView.setText(R.string.status_ready);
-    }
-
-    private void toggleOverlay() {
-        if (mOverlay.getVisibility() == View.VISIBLE)
-            hideOverlay();
-        else
-            showOverlay();
-    }
-
-    private void showOverlay() {
-        mOverlay.removeCallbacks(mHideOverlay);
-        mOverlay.setVisibility(View.VISIBLE);
-    }
-
-    private void hideOverlay() {
-        mOverlay.setVisibility(View.GONE);
-    }
-
-    private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
-    }
+    // --- Window ---
 
     @SuppressWarnings("deprecation")
     private void hideSystemUi() {
@@ -729,5 +748,23 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                                                         View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
                                                         View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         }
+    }
+
+    // --- Helpers ---
+
+    private TextView makePill(CharSequence text, boolean primary) {
+        final TextView view = Ui.text(this, text, 15.0f, primary ? Ui.ON_PRIMARY : Ui.TEXT, true);
+        view.setGravity(Gravity.CENTER);
+        view.setPadding(dp(24), dp(10), dp(24), dp(10));
+        view.setBackground(Ui.ripple(primary ? 0x44000000 : Ui.RIPPLE,
+                                    primary ? Ui.rounded(this, Ui.PRIMARY, 24.0f) :
+                                              Ui.roundedStroke(this, Ui.SURFACE_RAISED, Ui.DIVIDER, 24.0f, 1.0f)));
+        view.setClickable(true);
+        view.setFocusable(true);
+        return view;
+    }
+
+    private int dp(int value) {
+        return Ui.dp(this, value);
     }
 }

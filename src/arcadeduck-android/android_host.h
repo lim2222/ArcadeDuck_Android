@@ -57,6 +57,12 @@ bool SaveState(s32 slot);
 /// Loads the given slot's state into the running machine. Blocking.
 bool LoadState(s32 slot);
 
+/// Selects the GPU renderer used by the next boot (true = software renderer).
+void SetRendererPreference(bool software);
+
+/// Sets the GPU resolution scale used by the next boot (1-16).
+void SetResolutionScale(s32 scale);
+
 /// Starts the emulation thread and performs process-wide startup.
 bool Initialize();
 

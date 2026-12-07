@@ -1,0 +1,79 @@
+// SPDX-FileCopyrightText: 2026 lim2222
+// SPDX-License-Identifier: GPL-3.0
+
+package org.arcadeduck;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+/** Persisted Android frontend settings. */
+public final class Prefs {
+    private static final String NAME = "arcadeduck";
+
+    public static final int DEFAULT_VOLUME = 100;
+    public static final int DEFAULT_RESOLUTION_SCALE = 1;
+    public static final int DEFAULT_TOUCH_SCALE = 100;
+    public static final int DEFAULT_TOUCH_ALPHA = 100;
+
+    private Prefs() {}
+
+    private static SharedPreferences get(Context context) {
+        return context.getSharedPreferences(NAME, Context.MODE_PRIVATE);
+    }
+
+    public static int getVolume(Context context) {
+        return get(context).getInt("volume", DEFAULT_VOLUME);
+    }
+
+    public static void setVolume(Context context, int value) {
+        get(context).edit().putInt("volume", value).apply();
+    }
+
+    public static boolean getMuted(Context context) {
+        return get(context).getBoolean("muted", false);
+    }
+
+    public static void setMuted(Context context, boolean value) {
+        get(context).edit().putBoolean("muted", value).apply();
+    }
+
+    public static boolean getSoftwareRenderer(Context context) {
+        return get(context).getBoolean("software_renderer", false);
+    }
+
+    public static void setSoftwareRenderer(Context context, boolean value) {
+        get(context).edit().putBoolean("software_renderer", value).apply();
+    }
+
+    public static int getResolutionScale(Context context) {
+        return get(context).getInt("resolution_scale", DEFAULT_RESOLUTION_SCALE);
+    }
+
+    public static void setResolutionScale(Context context, int value) {
+        get(context).edit().putInt("resolution_scale", value).apply();
+    }
+
+    public static int getTouchScale(Context context) {
+        return get(context).getInt("touch_scale", DEFAULT_TOUCH_SCALE);
+    }
+
+    public static void setTouchScale(Context context, int value) {
+        get(context).edit().putInt("touch_scale", value).apply();
+    }
+
+    public static int getTouchAlpha(Context context) {
+        return get(context).getInt("touch_alpha", DEFAULT_TOUCH_ALPHA);
+    }
+
+    public static void setTouchAlpha(Context context, int value) {
+        get(context).edit().putInt("touch_alpha", value).apply();
+    }
+
+    public static boolean getPauseOnBackground(Context context) {
+        return get(context).getBoolean("pause_on_background", true);
+    }
+
+    public static void setPauseOnBackground(Context context, boolean value) {
+        get(context).edit().putBoolean("pause_on_background", value).apply();
+    }
+}

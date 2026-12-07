@@ -50,6 +50,8 @@ public final class TouchControlsView extends View {
     private final Paint mTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Control[] mControls = new Control[NUM_CONTROLS];
     private final Map<Integer, Integer> mPointerButtons = new HashMap<>();
+    private float mControlScale = 1.0f;
+    private float mControlAlpha = 1.0f;
 
     public TouchControlsView(Context context) {
         super(context);
@@ -97,6 +99,25 @@ public final class TouchControlsView extends View {
         invalidate();
     }
 
+    /** Scales the controls relative to their default size. */
+    public void setControlScale(float scale) {
+        scale = Math.max(0.5f, Math.min(2.0f, scale));
+        if (mControlScale == scale)
+            return;
+        mControlScale = scale;
+        layoutControls(getWidth(), getHeight());
+        invalidate();
+    }
+
+    /** Sets the opacity of the controls, from fully transparent to fully opaque. */
+    public void setControlAlpha(float alpha) {
+        alpha = Math.max(0.1f, Math.min(1.0f, alpha));
+        if (mControlAlpha == alpha)
+            return;
+        mControlAlpha = alpha;
+        invalidate();
+    }
+
     @Override
     protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
         super.onSizeChanged(width, height, oldWidth, oldHeight);
@@ -104,7 +125,10 @@ public final class TouchControlsView extends View {
     }
 
     private void layoutControls(int width, int height) {
-        final float scale = Math.min(1.0f, width / (float) dp(900));
+        if (width == 0 || height == 0)
+            return;
+
+        final float scale = Math.min(1.0f, width / (float) dp(900)) * mControlScale;
         final float margin = dp(20) * scale;
 
         // D-pad in the bottom-left corner: a 3x3 grid with only the arms active.
@@ -153,13 +177,17 @@ public final class TouchControlsView extends View {
         mControls[button].bounds.set(left, top, right, bottom);
     }
 
+    private int withControlAlpha(int color) {
+        return (color & 0x00FFFFFF) | (Math.round(Color.alpha(color) * mControlAlpha) << 24);
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
 
         for (Control control : mControls) {
-            mFillPaint.setColor(control.pressed ? PRESSED_FILL_COLOR : IDLE_FILL_COLOR);
-            mStrokePaint.setColor(control.pressed ? PRESSED_STROKE_COLOR : IDLE_STROKE_COLOR);
+            mFillPaint.setColor(withControlAlpha(control.pressed ? PRESSED_FILL_COLOR : IDLE_FILL_COLOR));
+            mStrokePaint.setColor(withControlAlpha(control.pressed ? PRESSED_STROKE_COLOR : IDLE_STROKE_COLOR));
             mStrokePaint.setStrokeWidth(dp(2));
 
             if (control.circle) {
@@ -171,7 +199,7 @@ public final class TouchControlsView extends View {
                 canvas.drawRoundRect(control.bounds, control.cornerRadius, control.cornerRadius, mStrokePaint);
             }
 
-            mTextPaint.setColor(control.pressed ? Color.BLACK : Color.WHITE);
+            mTextPaint.setColor(withControlAlpha(control.pressed ? Color.BLACK : Color.WHITE));
             mTextPaint.setTextSize(control.textSize);
             final Paint.FontMetrics metrics = mTextPaint.getFontMetrics();
             canvas.drawText(control.label, control.bounds.centerX(),

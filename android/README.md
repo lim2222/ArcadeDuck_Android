@@ -1,8 +1,8 @@
 # ArcadeDuck Android frontend
 
 This is the Android app shell for the native layer in `src/arcadeduck-android`. It hosts a
-`SurfaceView`, drives the JNI entry points in `libarcadeduck.so`, and lets the user pick a ROM
-with the Storage Access Framework.
+`SurfaceView`, drives the JNI entry points in `libarcadeduck.so`, and provides a game library,
+settings and in-game menu backed by the native arcade database.
 
 ## Requirements
 
@@ -42,15 +42,22 @@ with the Storage Access Framework.
    adb install -r android/app/build/outputs/apk/debug/app-debug.apk
    ```
 
-Then push a ROM (for example `adb push game.zip /sdcard/Download/`), open ArcadeDuck, and tap
-**Load ROM**.
+Then push a ROM (for example `adb push game.zip /sdcard/Download/`), open ArcadeDuck, tap **+**
+and pick the ROM. It appears in the library; tap its card to boot it.
 
 ## Layout
 
 - `app/src/main/java/org/arcadeduck/ArcadeDuckNative.java` – JNI declarations matching
   `src/arcadeduck-android/jni_bridge.cpp`.
-- `app/src/main/java/org/arcadeduck/MainActivity.java` – Surface lifecycle, ROM picker, gamepad
-  events, UI.
+- `app/src/main/java/org/arcadeduck/MainActivity.java` – Surface lifecycle, ROM import, gamepad
+  events, in-game menu, screen switching.
+- `app/src/main/java/org/arcadeduck/LibraryView.java` – game grid with add-ROM and settings
+  actions.
+- `app/src/main/java/org/arcadeduck/GameCoverView.java` – generated gradient covers, or a user
+  image from `filesDir/covers/<game id>.png` (`.jpg`/`.webp` also work).
+- `app/src/main/java/org/arcadeduck/SettingsView.java` – audio, display and emulation settings.
+- `app/src/main/java/org/arcadeduck/GameInfo.java` / `Prefs.java` / `Ui.java` – library model,
+  persisted settings and the shared design tokens.
 - `app/src/main/java/org/arcadeduck/TouchControlsView.java` – on-screen D-pad, action buttons,
   Start and Coin.
 - `app/src/main/java/org/arcadeduck/VirtualPad.java` – button/axis indices shared with
@@ -64,7 +71,8 @@ Then push a ROM (for example `adb push game.zip /sdcard/Download/`), open Arcade
   block until the render thread has processed the change, as the Android Surface lifecycle
   requires.
 - On first launch the native layer extracts the APK assets into `filesDir/resources`.
-- The ROM picker copies the selected document into `filesDir/roms` and calls `bootArcade()`.
+- The ROM picker copies the selected document into `filesDir/roms`. The library scans that
+  directory through the native arcade database and shows each game's title, system and year.
 - All native calls are serialized on one `ArcadeDuckNative` worker thread, so a stop from an old
   activity always completes before a boot from a new one.
 - Output is rendered with OpenGL ES 3.1 through EGL into the Surface. The software renderer

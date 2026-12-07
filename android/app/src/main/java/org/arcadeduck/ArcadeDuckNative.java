@@ -90,6 +90,18 @@ public final class ArcadeDuckNative {
     /** Loads the given slot's state into the running game. */
     public static native boolean loadState(int slot);
 
+    /** Selects the GPU renderer used by the next boot (true = software renderer). */
+    public static native void setRendererPreference(boolean software);
+
+    /** Sets the GPU resolution scale used by the next boot (1-16). */
+    public static native void setResolutionScale(int scale);
+
+    /**
+     * Scans a directory for recognized ROM archives. Each record is tab-separated:
+     * path, id, title, system, manufacturer, year, genre, status.
+     */
+    public static native String[] getGameLibrary(String romsDirectory);
+
     /** Returns the message for the most recent native failure, or an empty string. */
     public static native String getLastError();
 }

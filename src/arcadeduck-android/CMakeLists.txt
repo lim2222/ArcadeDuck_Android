@@ -5,6 +5,8 @@ add_library(arcadeduck SHARED
   android_host.cpp
   android_host.h
   android_audio_stream.cpp
+  android_game_library.cpp
+  android_game_library.h
   android_input_source.cpp
   android_input_source.h
   asset_extractor.cpp
