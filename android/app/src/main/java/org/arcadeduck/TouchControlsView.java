@@ -275,6 +275,11 @@ public final class TouchControlsView extends View {
         if (value == null || value.isEmpty())
             return;
 
+        // Start from the procedural layout so controls missing from an older saved layout
+        // (e.g. ones added later) keep their defaults.
+        mHasCustomLayout = false;
+        layoutControls(getWidth(), getHeight());
+
         boolean any = false;
         for (String entry : value.split(";")) {
             final String[] fields = entry.split(",");
@@ -362,8 +367,8 @@ public final class TouchControlsView extends View {
             mItemScale[VirtualPad.COIN] = 1.0f;
 
             // Analog stick above the D-pad by default.
-            mNormX[STICK] = (margin + cell * 1.5f) / width;
-            mNormY[STICK] = (height - margin - cell * 5.0f) / height;
+            mNormX[STICK] = mNormX[VirtualPad.UP];
+            mNormY[STICK] = mNormY[VirtualPad.UP] - (cell * 3.0f) / height;
             mItemScale[STICK] = 1.0f;
         }
 
@@ -819,7 +824,7 @@ public final class TouchControlsView extends View {
     }
 
     private int hitTestButtons(float x, float y) {
-        for (int i = mControls.length - 1; i >= VirtualPad.BUTTON_1; i--) {
+        for (int i = VirtualPad.COIN; i >= VirtualPad.BUTTON_1; i--) {
             final Control control = mControls[i];
             if (control.circle) {
                 final float radius = control.bounds.width() / 2.0f;
