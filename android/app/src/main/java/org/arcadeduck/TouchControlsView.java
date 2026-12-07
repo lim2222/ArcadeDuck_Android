@@ -63,6 +63,7 @@ public final class TouchControlsView extends View {
     private final Path mPath = new Path();
     private final Control[] mControls = new Control[NUM_CONTROLS];
     private final Map<Integer, Integer> mPointerButtons = new HashMap<>();
+    private final Map<Integer, Integer> mPointerDPadMasks = new HashMap<>();
 
     // Customizable layout: normalized center position and per-control scale.
     private final float[] mNormX = new float[NUM_CONTROLS];
@@ -145,6 +146,7 @@ public final class TouchControlsView extends View {
             ArcadeDuckNative.setButton(control.button, false);
         }
         mPointerButtons.clear();
+        mPointerDPadMasks.clear();
         invalidate();
     }
 
@@ -232,6 +234,19 @@ public final class TouchControlsView extends View {
                                     mItemScale[source]));
         }
         return sb.toString();
+    }
+
+    /** Restores a layout produced by {@link #serializeLayout()}, or the default layout for null. */
+    public void setLayout(String value) {
+        if (value == null || value.isEmpty()) {
+            mHasCustomLayout = false;
+            for (int i = 0; i < NUM_CONTROLS; i++)
+                mItemScale[i] = 1.0f;
+            layoutControls(getWidth(), getHeight());
+            invalidate();
+        } else {
+            deserializeLayout(value);
+        }
     }
 
     /** Restores a layout produced by {@link #serializeLayout()}. */
@@ -481,34 +496,27 @@ public final class TouchControlsView extends View {
             case MotionEvent.ACTION_POINTER_DOWN:
             {
                 final int index = event.getActionIndex();
-                final int hit = hitTest(event.getX(index), event.getY(index));
-                if (hit < 0)
-                    return event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN || !mPointerButtons.isEmpty();
-
-                assignPointer(event.getPointerId(index), hit);
-                return true;
+                final boolean handled =
+                    handlePointer(event.getPointerId(index), event.getX(index), event.getY(index));
+                return handled || event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN ||
+                       !mPointerButtons.isEmpty() || !mPointerDPadMasks.isEmpty();
             }
 
             case MotionEvent.ACTION_MOVE:
             {
-                for (int i = 0; i < event.getPointerCount(); i++) {
-                    final int pointerId = event.getPointerId(i);
-                    final Integer current = mPointerButtons.get(pointerId);
-                    final int hit = hitTest(event.getX(i), event.getY(i));
-                    if (current != null && current == hit)
-                        continue;
-                    if (current != null)
-                        releasePointer(pointerId);
-                    if (hit >= 0)
-                        assignPointer(pointerId, hit);
-                }
+                for (int i = 0; i < event.getPointerCount(); i++)
+                    handlePointer(event.getPointerId(i), event.getX(i), event.getY(i));
                 return true;
             }
 
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_POINTER_UP:
-                releasePointer(event.getPointerId(event.getActionIndex()));
+            {
+                final int pointerId = event.getPointerId(event.getActionIndex());
+                releasePointer(pointerId);
+                releaseDPad(pointerId);
                 return true;
+            }
 
             case MotionEvent.ACTION_CANCEL:
                 releaseAll();
@@ -517,6 +525,31 @@ public final class TouchControlsView extends View {
             default:
                 return true;
         }
+    }
+
+    /** Routes one pointer to either a button or the D-pad area, updating its state. */
+    private boolean handlePointer(int pointerId, float x, float y) {
+        // Buttons take priority if they overlap the D-pad area.
+        final int button = hitTestButtons(x, y);
+        if (button >= 0) {
+            releaseDPad(pointerId);
+            if (!Integer.valueOf(button).equals(mPointerButtons.get(pointerId))) {
+                releasePointer(pointerId);
+                assignPointer(pointerId, button);
+            }
+            return true;
+        }
+
+        if (isInsideDPad(x, y)) {
+            releasePointer(pointerId);
+            final int mask = computeDPadMask(x, y);
+            setDPadMask(pointerId, mask);
+            return true;
+        }
+
+        releasePointer(pointerId);
+        releaseDPad(pointerId);
+        return false;
     }
 
     private boolean handleEditTouch(MotionEvent event) {
@@ -585,25 +618,99 @@ public final class TouchControlsView extends View {
 
     private void assignPointer(int pointerId, int button) {
         mPointerButtons.put(pointerId, button);
-        final Control control = mControls[button];
-        if (control.pointers++ == 0)
-            setPressed(control, true);
+        pressControl(button);
     }
 
     private void releasePointer(int pointerId) {
         final Integer button = mPointerButtons.remove(pointerId);
-        if (button == null)
-            return;
+        if (button != null)
+            releaseControl(button);
+    }
 
-        final Control control = mControls[button];
+    private void pressControl(int index) {
+        final Control control = mControls[index];
+        if (control.pointers++ == 0)
+            setPressed(control, true);
+    }
+
+    private void releaseControl(int index) {
+        final Control control = mControls[index];
         if (control.pointers > 0 && --control.pointers == 0)
             setPressed(control, false);
+    }
+
+    /**
+     * Updates the D-pad directions held by a pointer. The D-pad is directional rather than
+     * four separate hit boxes, so diagonals (e.g. up-left) press two directions at once.
+     */
+    private void setDPadMask(int pointerId, int mask) {
+        final Integer previous = mPointerDPadMasks.put(pointerId, mask);
+        final int oldMask = (previous != null) ? previous : 0;
+        final int changed = oldMask ^ mask;
+        for (int i = VirtualPad.UP; i <= VirtualPad.RIGHT; i++) {
+            final int bit = 1 << i;
+            if ((changed & bit) == 0)
+                continue;
+            if ((mask & bit) != 0)
+                pressControl(i);
+            else
+                releaseControl(i);
+        }
+        if (mask == 0)
+            mPointerDPadMasks.remove(pointerId);
+    }
+
+    private void releaseDPad(int pointerId) {
+        if (mPointerDPadMasks.containsKey(pointerId))
+            setDPadMask(pointerId, 0);
+    }
+
+    private int computeDPadMask(float x, float y) {
+        final float cx = mControls[VirtualPad.UP].bounds.centerX();
+        final float cy = mControls[VirtualPad.LEFT].bounds.centerY();
+        final float threshold = mControls[VirtualPad.UP].bounds.width() * 0.35f;
+        final float dx = x - cx;
+        final float dy = y - cy;
+
+        int mask = 0;
+        if (dy < -threshold)
+            mask |= 1 << VirtualPad.UP;
+        if (dy > threshold)
+            mask |= 1 << VirtualPad.DOWN;
+        if (dx < -threshold)
+            mask |= 1 << VirtualPad.LEFT;
+        if (dx > threshold)
+            mask |= 1 << VirtualPad.RIGHT;
+        return mask;
+    }
+
+    private boolean isInsideDPad(float x, float y) {
+        final float cx = mControls[VirtualPad.UP].bounds.centerX();
+        final float cy = mControls[VirtualPad.LEFT].bounds.centerY();
+        final float half = mControls[VirtualPad.UP].bounds.width() * 1.5f;
+        return x >= (cx - half) && x <= (cx + half) && y >= (cy - half) && y <= (cy + half);
     }
 
     private void setPressed(Control control, boolean pressed) {
         control.pressed = pressed;
         ArcadeDuckNative.setButton(control.button, pressed);
         invalidate();
+    }
+
+    private int hitTestButtons(float x, float y) {
+        for (int i = mControls.length - 1; i >= VirtualPad.BUTTON_1; i--) {
+            final Control control = mControls[i];
+            if (control.circle) {
+                final float radius = control.bounds.width() / 2.0f;
+                final float dx = x - control.bounds.centerX();
+                final float dy = y - control.bounds.centerY();
+                if (dx * dx + dy * dy <= radius * radius)
+                    return i;
+            } else if (control.bounds.contains(x, y)) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     private int hitTest(float x, float y) {

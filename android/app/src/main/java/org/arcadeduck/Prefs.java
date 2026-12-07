@@ -86,12 +86,12 @@ public final class Prefs {
         get(context).edit().putString("rom_tree", value).apply();
     }
 
-    /** Serialized touch control layout, or null to use the built-in layout. */
-    public static String getTouchLayout(Context context) {
-        return get(context).getString("touch_layout", null);
+    /** Serialized touch control layout for an orientation, or null to use the built-in layout. */
+    public static String getTouchLayout(Context context, boolean landscape) {
+        return get(context).getString(landscape ? "touch_layout_landscape" : "touch_layout", null);
     }
 
-    public static void setTouchLayout(Context context, String value) {
-        get(context).edit().putString("touch_layout", value).apply();
+    public static void setTouchLayout(Context context, boolean landscape, String value) {
+        get(context).edit().putString(landscape ? "touch_layout_landscape" : "touch_layout", value).apply();
     }
 }

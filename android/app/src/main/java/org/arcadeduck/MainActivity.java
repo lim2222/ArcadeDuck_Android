@@ -6,6 +6,7 @@ package org.arcadeduck;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
@@ -147,6 +148,23 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             hideSystemUi();
     }
 
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+
+        // Each orientation has its own layout. Ignore the change while editing, since the
+        // edit session belongs to the orientation it started in.
+        if (mEditBar.getVisibility() != View.VISIBLE) {
+            mTouchControls.setLayout(
+                Prefs.getTouchLayout(this, newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE));
+        }
+        applyTouchSettings();
+    }
+
+    private boolean isLandscape() {
+        return getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+    }
+
     // --- Screens ---
 
     private void buildLayout() {
@@ -161,7 +179,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mTouchControls = new TouchControlsView(this);
         mTouchControls.setVisibility(View.GONE);
         mTouchControls.setEditListener(button -> updateEditSizeLabel());
-        mTouchControls.deserializeLayout(Prefs.getTouchLayout(this));
+        mTouchControls.setLayout(Prefs.getTouchLayout(this, isLandscape()));
         root.addView(mTouchControls, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                                                                   FrameLayout.LayoutParams.MATCH_PARENT));
 
@@ -478,12 +496,21 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     // --- Touch control layout editor ---
 
+    @SuppressLint("ClickableViewAccessibility")
     private LinearLayout buildEditBar() {
         final LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackgroundColor(0xE6171A21);
         bar.setPadding(dp(12), dp(8), dp(12), dp(8));
+
+        // The bar can be dragged out of the way so it never blocks a control.
+        final View.OnTouchListener dragListener = createEditBarDragListener();
+        final TextView handle = Ui.text(this, "\u2261", 16.0f, Ui.TEXT_SECONDARY, true);
+        handle.setPadding(dp(8), dp(4), dp(8), dp(4));
+        handle.setOnTouchListener(dragListener);
+        bar.addView(handle);
+        bar.setOnTouchListener(dragListener);
 
         mEditSizeLabel = Ui.text(this, "", 13.0f, Ui.TEXT, true);
         bar.addView(mEditSizeLabel, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f));
@@ -494,6 +521,36 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                     editBarParams());
         bar.addView(editBarButton(getString(R.string.done), true, v -> finishEditingControls()), editBarParams());
         return bar;
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private View.OnTouchListener createEditBarDragListener() {
+        return new View.OnTouchListener() {
+            private float mStartY;
+            private float mStartTranslationY;
+
+            @Override
+            public boolean onTouch(View view, MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        mStartY = event.getRawY();
+                        mStartTranslationY = mEditBar.getTranslationY();
+                        return true;
+
+                    case MotionEvent.ACTION_MOVE:
+                    {
+                        // Only vertical movement matters: the bar spans the screen width.
+                        final float minY = -Math.max(0, mEditBar.getTop());
+                        final float y = mStartTranslationY + (event.getRawY() - mStartY);
+                        mEditBar.setTranslationY(Math.max(minY, Math.min(0.0f, y)));
+                        return true;
+                    }
+
+                    default:
+                        return false;
+                }
+            }
+        };
     }
 
     private TextView editBarButton(String text, boolean primary, View.OnClickListener listener) {
@@ -521,7 +578,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void finishEditingControls() {
-        Prefs.setTouchLayout(this, mTouchControls.serializeLayout());
+        Prefs.setTouchLayout(this, isLandscape(), mTouchControls.serializeLayout());
         mTouchControls.setEditMode(false);
         mEditBar.setVisibility(View.GONE);
 
