@@ -42,8 +42,9 @@ settings and in-game menu backed by the native arcade database.
    adb install -r android/app/build/outputs/apk/debug/app-debug.apk
    ```
 
-Then push a ROM (for example `adb push game.zip /sdcard/Download/`), open ArcadeDuck, tap **+**
-and pick the ROM. It appears in the library; tap its card to boot it.
+Then push a ROM folder (for example `adb push roms /sdcard/Download/`), open ArcadeDuck, tap **+**
+and pick the folder. Recognized ROM archives (and the CHD media of known sets) are imported into
+app storage and appear in the library; tap a card to boot it.
 
 ## Layout
 
@@ -71,8 +72,9 @@ and pick the ROM. It appears in the library; tap its card to boot it.
   block until the render thread has processed the change, as the Android Surface lifecycle
   requires.
 - On first launch the native layer extracts the APK assets into `filesDir/resources`.
-- The ROM picker copies the selected document into `filesDir/roms`. The library scans that
-  directory through the native arcade database and shows each game's title, system and year.
+- The ROM folder picker recursively imports recognized archives into `filesDir/roms` (keeping
+  relative paths so CHD companions stay next to their set). The library scans that directory
+  through the native arcade database and shows each game's title, system and year.
 - All native calls are serialized on one `ArcadeDuckNative` worker thread, so a stop from an old
   activity always completes before a boot from a new one.
 - Output is rendered with OpenGL ES 3.1 through EGL into the Surface. The software renderer

@@ -14,8 +14,12 @@
     <string name="status_booting">Booting %1$s…</string>
     <string name="status_boot_failed">Failed to boot: %1$s</string>
     <string name="status_init_failed">Initialization failed: %1$s</string>
-    <string name="status_rom_copy_failed">Could not copy the selected ROM</string>
-    <string name="added_rom">Added %1$s</string>
+    <string name="importing_roms">Importing ROMs…</string>
+    <plurals name="imported_roms">
+        <item quantity="one">Imported %1$d game (%2$d companion media files)</item>
+        <item quantity="other">Imported %1$d games (%2$d companion media files)</item>
+    </plurals>
+    <string name="no_roms_found">No supported ROMs found in that folder</string>
 
     <!-- In-game menu -->
     <string name="menu">Menu</string>

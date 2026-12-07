@@ -69,3 +69,13 @@ std::vector<std::string> AndroidGameLibrary::Scan(const std::string& roms_direct
 
   return records;
 }
+
+bool AndroidGameLibrary::IsKnownArchive(std::string_view file_name)
+{
+  return Arcade::Database::IdentifyArchive(file_name) != nullptr;
+}
+
+bool AndroidGameLibrary::IsKnownGame(std::string_view game_id)
+{
+  return Arcade::Database::GetGame(game_id) != nullptr;
+}

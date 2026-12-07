@@ -5,7 +5,6 @@ package org.arcadeduck;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.content.ContentResolver;
 import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Color;
@@ -14,7 +13,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
-import android.provider.OpenableColumns;
+import android.provider.DocumentsContract;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.InputDevice;
@@ -40,7 +39,10 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * Android frontend: a game library backed by the native arcade database, a settings screen,
@@ -48,7 +50,7 @@ import java.util.List;
  */
 public final class MainActivity extends Activity implements SurfaceHolder.Callback {
     private static final String TAG = "ArcadeDuck";
-    private static final int REQUEST_OPEN_ROM = 1;
+    private static final int REQUEST_OPEN_ROM_FOLDER = 1;
     private static final int QUICK_STATE_SLOT = 1;
     /** Developer/automation hook: boot this path (in app storage) at startup. */
     private static final String EXTRA_ROM_PATH = "rom_path";
@@ -178,7 +180,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
             @Override
             public void onAddRom() {
-                openRomPicker();
+                openRomFolderPicker();
             }
 
             @Override
@@ -480,11 +482,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     // --- ROM import ---
 
-    private void openRomPicker() {
-        final Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("*/*");
-        startActivityForResult(intent, REQUEST_OPEN_ROM);
+    private void openRomFolderPicker() {
+        final Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(intent, REQUEST_OPEN_ROM_FOLDER);
     }
 
     @Override
@@ -492,90 +493,158 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
 
-        if (requestCode != REQUEST_OPEN_ROM || resultCode != RESULT_OK || data == null)
+        if (requestCode != REQUEST_OPEN_ROM_FOLDER || resultCode != RESULT_OK || data == null)
             return;
 
-        final Uri uri = data.getData();
-        if (uri == null)
+        final Uri treeUri = data.getData();
+        if (treeUri == null)
             return;
 
         if ((data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0) {
             try {
-                getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                getContentResolver().takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
             } catch (SecurityException e) {
                 // Not every provider offers persistable grants; the transient grant is
                 // enough for the copy that follows.
-                Log.w(TAG, "Could not persist read permission for " + uri, e);
+                Log.w(TAG, "Could not persist read permission for " + treeUri, e);
             }
         }
 
-        nativeHandler().post(() -> importRom(uri));
+        Toast.makeText(this, R.string.importing_roms, Toast.LENGTH_SHORT).show();
+        nativeHandler().post(() -> importRomTree(treeUri));
     }
 
-    private void importRom(Uri uri) {
-        final File romFile = copyRomToFilesDir(uri);
-        if (romFile == null) {
-            runOnUiThread(() -> Toast.makeText(this, R.string.status_rom_copy_failed, Toast.LENGTH_LONG).show());
-            return;
-        }
+    /**
+     * Recursively copies supported ROM archives (and the CHD media of known sets) from a
+     * Storage Access Framework tree into filesDir/roms, preserving relative paths so
+     * companion media stays next to its set.
+     */
+    private void importRomTree(Uri treeUri) {
+        final File destination = new File(getFilesDir(), "roms");
+        final int[] counts = new int[2]; // archives, media files
+        walkRomTree(treeUri, DocumentsContract.getTreeDocumentId(treeUri), "", destination, counts,
+                    new HashSet<>(), 0);
 
         runOnUiThread(() -> {
-            Toast.makeText(this, getString(R.string.added_rom, romFile.getName()), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this,
+                           (counts[0] == 0) ? getString(R.string.no_roms_found) :
+                                             getResources().getQuantityString(R.plurals.imported_roms, counts[0],
+                                                                              counts[0], counts[1]),
+                           Toast.LENGTH_LONG)
+                .show();
             refreshLibrary();
         });
     }
 
-    private File copyRomToFilesDir(Uri uri) {
-        final File romsDir = new File(getFilesDir(), "roms");
-        if (!romsDir.isDirectory() && !romsDir.mkdirs()) {
-            Log.e(TAG, "Could not create ROM directory " + romsDir);
-            return null;
+    private static final int MAX_ROM_TREE_DEPTH = 16;
+
+    private void walkRomTree(Uri treeUri, String documentId, String relativeDirectory, File destination,
+                             int[] counts, Set<String> visited, int depth) {
+        if (depth > MAX_ROM_TREE_DEPTH) {
+            Log.w(TAG, "ROM folder nesting too deep at " + relativeDirectory);
+            return;
+        }
+        if (!visited.add(documentId)) {
+            Log.w(TAG, "Skipping already visited ROM folder " + relativeDirectory);
+            return;
         }
 
-        String displayName = queryDisplayName(uri);
-        if (displayName == null || displayName.isEmpty())
-            displayName = "rom";
-        displayName = new File(displayName).getName();
-        if (displayName.isEmpty() || displayName.equals(".") || displayName.equals(".."))
-            displayName = "rom";
+        final String[] columns = {
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+        };
 
-        final File outFile = new File(romsDir, displayName);
-        final ContentResolver resolver = getContentResolver();
-        try (InputStream in = resolver.openInputStream(uri)) {
-            if (in == null) {
-                Log.e(TAG, "No input stream for " + uri);
-                return null;
+        // A document URI describes a single document; listing a directory requires the
+        // dedicated children URI.
+        final Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, documentId);
+        try (Cursor cursor = getContentResolver().query(childrenUri, columns, null, null, null)) {
+            if (cursor == null)
+                return;
+
+            Log.d(TAG, "ROM tree depth=" + depth + " dir='" + relativeDirectory + "' children=" + cursor.getCount());
+            while (cursor.moveToNext()) {
+                final String childDocumentId = cursor.getString(0);
+                final String name = cursor.getString(1);
+                final String mimeType = cursor.getString(2);
+                if (childDocumentId == null || name == null)
+                    continue;
+
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mimeType)) {
+                    walkRomTree(treeUri, childDocumentId, relativeDirectory + name + "/", destination, counts,
+                                 visited, depth + 1);
+                } else {
+                    final Uri childUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childDocumentId);
+                    importDocument(childUri, name, relativeDirectory, destination, counts);
+                }
             }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Could not list " + childrenUri, e);
+        }
+    }
 
-            try (FileOutputStream out = new FileOutputStream(outFile)) {
+    private void importDocument(Uri documentUri, String name, String relativeDirectory, File destination,
+                                int[] counts) {
+        final int dot = name.lastIndexOf('.');
+        final String extension = (dot >= 0) ? name.substring(dot + 1).toLowerCase(Locale.ROOT) : "";
+        final int counter;
+        if (extension.equals("zip") || extension.equals("7z")) {
+            if (!ArcadeDuckNative.isKnownRomFile(name))
+                return;
+            counter = 0;
+        } else if (extension.equals("chd")) {
+            // Companion media lives in a directory named after its set, e.g. taiko2/nm-002.chd.
+            final String setId = parentDirectoryName(relativeDirectory);
+            if (setId.isEmpty() ||
+                (!ArcadeDuckNative.isKnownGame(setId) && !ArcadeDuckNative.isKnownRomFile(setId + ".zip")))
+            {
+                return;
+            }
+            counter = 1;
+        } else {
+            return;
+        }
+
+        final File output = new File(destination, relativeDirectory + name);
+        if (!copyDocument(documentUri, output)) {
+            Log.w(TAG, "Failed to copy " + documentUri);
+            return;
+        }
+        counts[counter]++;
+    }
+
+    private static String parentDirectoryName(String relativeDirectory) {
+        if (relativeDirectory.isEmpty())
+            return "";
+        final String trimmed =
+            relativeDirectory.endsWith("/") ? relativeDirectory.substring(0, relativeDirectory.length() - 1) :
+                                              relativeDirectory;
+        final int slash = trimmed.lastIndexOf('/');
+        return (slash >= 0) ? trimmed.substring(slash + 1) : trimmed;
+    }
+
+    private boolean copyDocument(Uri uri, File output) {
+        final File parent = output.getParentFile();
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs())
+            return false;
+
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null)
+                return false;
+
+            try (FileOutputStream out = new FileOutputStream(output)) {
                 final byte[] buffer = new byte[64 * 1024];
                 int read;
                 while ((read = in.read(buffer)) != -1)
                     out.write(buffer, 0, read);
             }
+            return true;
         } catch (IOException e) {
-            Log.e(TAG, "Failed to copy ROM " + uri, e);
+            Log.w(TAG, "Failed to copy " + uri, e);
             //noinspection ResultOfMethodCallIgnored
-            outFile.delete();
-            return null;
+            output.delete();
+            return false;
         }
-
-        return outFile;
-    }
-
-    private String queryDisplayName(Uri uri) {
-        try (Cursor cursor = getContentResolver().query(uri,
-                                                      new String[]{OpenableColumns.DISPLAY_NAME},
-                                                      null, null, null)) {
-            if (cursor != null && cursor.moveToFirst()) {
-                final int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                if (index >= 0)
-                    return cursor.getString(index);
-            }
-        } catch (RuntimeException e) {
-            Log.w(TAG, "Could not query the display name for " + uri, e);
-        }
-        return null;
     }
 
     private void handleLaunchIntent(Intent intent) {

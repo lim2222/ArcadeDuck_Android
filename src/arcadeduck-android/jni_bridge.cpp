@@ -164,6 +164,19 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_org_arcadeduck_ArcadeDuckNative_g
   return result;
 }
 
+extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_isKnownRomFile(JNIEnv* env,
+                                                                                        jclass clazz,
+                                                                                        jstring file_name)
+{
+  return AndroidGameLibrary::IsKnownArchive(JStringToStdString(env, file_name)) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_isKnownGame(JNIEnv* env, jclass clazz,
+                                                                                      jstring game_id)
+{
+  return AndroidGameLibrary::IsKnownGame(JStringToStdString(env, game_id)) ? JNI_TRUE : JNI_FALSE;
+}
+
 extern "C" JNIEXPORT jstring JNICALL Java_org_arcadeduck_ArcadeDuckNative_getLastError(JNIEnv* env, jclass clazz)
 {
   return StdStringToJString(env, AndroidHost::GetLastError());

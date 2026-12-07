@@ -102,6 +102,12 @@ public final class ArcadeDuckNative {
      */
     public static native String[] getGameLibrary(String romsDirectory);
 
+    /** Returns true if the database recognizes this archive file name (e.g. "tekken.zip"). */
+    public static native boolean isKnownRomFile(String fileName);
+
+    /** Returns true if the database has a game with this id (e.g. "taiko2"). */
+    public static native boolean isKnownGame(String gameId);
+
     /** Returns the message for the most recent native failure, or an empty string. */
     public static native String getLastError();
 }
