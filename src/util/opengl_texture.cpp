@@ -34,6 +34,22 @@ static ALWAYS_INLINE u32 GetUploadPitch(u32 width, u32 pixel_size)
                                  Common::AlignUpPow2(tight_pitch, TEXTURE_UPLOAD_PITCH_ALIGNMENT);
 }
 
+// GL defaults to 4-byte row alignment, which inserts padding after rows whose length is not
+// a multiple of four. Tight rows of 16-bit pixels with an odd width would then shift by one
+// pixel per row, shearing the image.
+static ALWAYS_INLINE void SetUnpackAlignment(u32 pitch)
+{
+  const u32 alignment = ((pitch % 4) == 0) ? 4 : (((pitch % 2) == 0) ? 2 : 1);
+  if (alignment != 4)
+    glPixelStorei(GL_UNPACK_ALIGNMENT, static_cast<GLint>(alignment));
+}
+
+static ALWAYS_INLINE void ResetUnpackAlignment(u32 pitch)
+{
+  if ((pitch % 4) != 0)
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+}
+
 const std::tuple<GLenum, GLenum, GLenum>& OpenGLTexture::GetPixelFormatMapping(GPUTexture::Format format, bool gles)
 {
   static constexpr std::array<std::tuple<GLenum, GLenum, GLenum>, static_cast<u32>(GPUTexture::Format::MaxCount)>
@@ -179,7 +195,7 @@ std::unique_ptr<OpenGLTexture> OpenGLTexture::Create(u32 width, u32 height, u32 
     if (!use_texture_storage || data)
     {
       const u32 pixel_size = GetPixelSize(format);
-      const u32 alignment = ((data_pitch % 4) == 0) ? 4 : (((data_pitch % 2) == 0) ? 2 : 1);
+      u32 alignment = 4;
       const u8* data_ptr = static_cast<const u8*>(data);
       std::vector<u8> repacked;
       if (data)
@@ -201,6 +217,7 @@ std::unique_ptr<OpenGLTexture> OpenGLTexture::Create(u32 width, u32 height, u32 
           glPixelStorei(GL_UNPACK_ROW_LENGTH, data_pitch / pixel_size);
         }
 
+        alignment = ((data_pitch % 4) == 0) ? 4 : (((data_pitch % 2) == 0) ? 2 : 1);
         if (alignment != 4)
           glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
       }
@@ -294,13 +311,17 @@ bool OpenGLTexture::Update(u32 x, u32 y, u32 width, u32 height, const void* data
       // GL_UNPACK_ROW_LENGTH is not supported on GLES; repack the source rows tightly.
       std::vector<u8> repacked(static_cast<size_t>(width) * GetPixelSize() * height);
       StringUtil::StrideMemCpy(repacked.data(), width * GetPixelSize(), data, pitch, width * GetPixelSize(), height);
+      SetUnpackAlignment(width * GetPixelSize());
       glTexSubImage2D(target, layer, x, y, width, height, gl_format, gl_type, repacked.data());
+      ResetUnpackAlignment(width * GetPixelSize());
     }
     else
     {
+      SetUnpackAlignment(pitch);
       glPixelStorei(GL_UNPACK_ROW_LENGTH, pitch / GetPixelSize());
       glTexSubImage2D(target, layer, x, y, width, height, gl_format, gl_type, data);
       glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+      ResetUnpackAlignment(pitch);
     }
   }
   else
@@ -310,10 +331,12 @@ bool OpenGLTexture::Update(u32 x, u32 y, u32 width, u32 height, const void* data
     sb->Unmap(map_size);
     sb->Bind();
 
+    SetUnpackAlignment(preferred_pitch);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, preferred_pitch / GetPixelSize());
     glTexSubImage2D(GL_TEXTURE_2D, layer, x, y, width, height, gl_format, gl_type,
                     reinterpret_cast<void*>(static_cast<uintptr_t>(map.buffer_offset)));
     glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    ResetUnpackAlignment(preferred_pitch);
 
     sb->Unbind();
   }
@@ -367,6 +390,7 @@ void OpenGLTexture::Unmap()
   const GLenum target = GetGLTarget();
   glBindTexture(target, m_id);
 
+  SetUnpackAlignment(pitch);
   glPixelStorei(GL_UNPACK_ROW_LENGTH, pitch / GetPixelSize());
 
   const auto [gl_internal_format, gl_format, gl_type] = GetPixelFormatMapping(m_format, OpenGLDevice::IsGLES());
@@ -382,6 +406,7 @@ void OpenGLTexture::Unmap()
   }
 
   glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+  ResetUnpackAlignment(pitch);
 
   glBindTexture(target, 0);
 
