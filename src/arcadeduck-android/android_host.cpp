@@ -322,10 +322,14 @@ static void InstallDefaultSettings()
     {"TrackballX", "Android-0/+Axis0"}, {"TrackballY", "Android-0/+Axis1"},
     {"Steering", "Android-0/+Axis0"},  {"Accelerator", "Android-0/+Axis4"},
     {"Brake", "Android-0/+Axis5"},     {"GunX", "Android-0/+Axis0"},
-    {"GunY", "Android-0/+Axis1"},
+    {"GunY", "Android-0/+Axis1"},      {"Trigger", "Android-0/Button4"},
+    {"Reload", "Android-0/Button5"},
   };
   for (const auto& [key, binding] : default_arcade_bindings)
     si.SetStringList("ArcadeControllerPort1", key, {binding});
+
+  // Light gun games: draw the built-in crosshair for the first port.
+  si.SetBoolValue("ArcadeControllerPort1", "CrosshairEnabled", true);
 
   EmuFolders::LoadConfig(si);
   EmuFolders::EnsureFoldersExist();
