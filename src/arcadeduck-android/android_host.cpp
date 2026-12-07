@@ -321,7 +321,8 @@ static void InstallDefaultSettings()
     {"Start", "Android-0/Button10"},   {"Coin", "Android-0/Button11"},
     {"TrackballX", "Android-0/+Axis0"}, {"TrackballY", "Android-0/+Axis1"},
     {"Steering", "Android-0/+Axis0"},  {"Accelerator", "Android-0/+Axis4"},
-    {"Brake", "Android-0/+Axis5"},
+    {"Brake", "Android-0/+Axis5"},     {"GunX", "Android-0/+Axis0"},
+    {"GunY", "Android-0/+Axis1"},
   };
   for (const auto& [key, binding] : default_arcade_bindings)
     si.SetStringList("ArcadeControllerPort1", key, {binding});

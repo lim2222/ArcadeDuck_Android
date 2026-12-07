@@ -136,9 +136,11 @@ public:
   void PollEvents() override
   {
     std::deque<Event> events;
+    std::array<float, AndroidInput::NUM_AXES> axis_state;
     {
       std::lock_guard lock(s_event_mutex);
       events.swap(s_events);
+      axis_state = s_axis_state;
     }
 
     for (const Event& ev : events)
@@ -155,6 +157,18 @@ public:
           InputSource::MakeGenericControllerButtonKey(InputSourceType::Android, 0, static_cast<s32>(ev.index));
         InputManager::InvokeEvents(key, ev.value, GetGenericBindingForButton(ev.index));
       }
+    }
+
+    // Axes are level-based: re-report held values so delta-style consumers (light guns,
+    // trackballs) keep moving while a stick is held.
+    for (u32 i = 0; i < AndroidInput::NUM_AXES; i++)
+    {
+      if (axis_state[i] == 0.0f)
+        continue;
+
+      const InputBindingKey key =
+        InputSource::MakeGenericControllerAxisKey(InputSourceType::Android, 0, static_cast<s32>(i));
+      InputManager::InvokeEvents(key, axis_state[i], GenericInputBinding::Unknown);
     }
   }
 

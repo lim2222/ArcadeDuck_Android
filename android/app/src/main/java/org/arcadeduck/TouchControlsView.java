@@ -87,6 +87,7 @@ public final class TouchControlsView extends View {
     private int mStickPointerId = -1;
     private float mStickKnobX;
     private float mStickKnobY;
+    private int mStickDigitalMask;
 
     private float mControlScale = 1.0f;
     private float mControlAlpha = 1.0f;
@@ -162,6 +163,7 @@ public final class TouchControlsView extends View {
         }
         mPointerButtons.clear();
         mPointerDPadMasks.clear();
+        mStickDigitalMask = 0;
 
         mStickPointerId = -1;
         mStickKnobX = 0.0f;
@@ -776,7 +778,38 @@ public final class TouchControlsView extends View {
         final float unit = (length > 0.0f) ? (1.0f / length) : 0.0f;
         ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_X, dx * unit * magnitude);
         ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_Y, -dy * unit * magnitude); // screen Y grows downwards
+
+        // Also drive the digital directions, so joystick games (fighters, shooters) move too.
+        int digital = 0;
+        if (length > 0.35f) {
+            if (dy < -0.33f)
+                digital |= 1 << VirtualPad.UP;
+            if (dy > 0.33f)
+                digital |= 1 << VirtualPad.DOWN;
+            if (dx < -0.33f)
+                digital |= 1 << VirtualPad.LEFT;
+            if (dx > 0.33f)
+                digital |= 1 << VirtualPad.RIGHT;
+        }
+        updateStickDigitalMask(digital);
         invalidate();
+    }
+
+    private void updateStickDigitalMask(int mask) {
+        final int changed = mStickDigitalMask ^ mask;
+        if (changed == 0)
+            return;
+
+        for (int i = VirtualPad.UP; i <= VirtualPad.RIGHT; i++) {
+            final int bit = 1 << i;
+            if ((changed & bit) == 0)
+                continue;
+            if ((mask & bit) != 0)
+                pressControl(i);
+            else
+                releaseControl(i);
+        }
+        mStickDigitalMask = mask;
     }
 
     private void releaseStick(int pointerId) {
@@ -786,6 +819,7 @@ public final class TouchControlsView extends View {
         mStickPointerId = -1;
         mStickKnobX = 0.0f;
         mStickKnobY = 0.0f;
+        updateStickDigitalMask(0);
         ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_X, 0.0f);
         ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_Y, 0.0f);
         invalidate();
