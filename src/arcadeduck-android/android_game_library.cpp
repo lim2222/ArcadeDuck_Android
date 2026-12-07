@@ -7,13 +7,18 @@
 #include "android_game_library.h"
 
 #include "common/file_system.h"
+#include "common/log.h"
 #include "common/path.h"
 #include "common/string_util.h"
 #include "common/types.h"
 
 #include "core/arcade/arcade_database.h"
+#include "core/arcade/arcade_rom_loader.h"
+#include "core/settings.h"
 
 #include <fmt/format.h>
+
+Log_SetChannel(AndroidGameLibrary);
 
 namespace {
 
@@ -32,6 +37,48 @@ std::string Sanitize(std::string_view value)
 bool IsArchiveExtension(std::string_view extension)
 {
   return StringUtil::EqualNoCase(extension, "zip") || StringUtil::EqualNoCase(extension, "7z");
+}
+
+/// Returns false when required ROM members or companion media are missing, so the
+/// library does not offer games that cannot boot.
+bool IsGameComplete(const std::string& archive_path, const Arcade::Database::GameDefinition& game)
+{
+  if (!Arcade::CanResolveGameROMs(archive_path, game, Arcade::Database::ROMArchiveSearchScope::SameDirectory))
+  {
+    INFO_LOG("Hiding '{}': required ROMs are missing.", game.id);
+    return false;
+  }
+
+  const Arcade::Database::SystemDefinition* const system = Arcade::Database::GetSystem(game.system_id);
+  if (system)
+  {
+    const Arcade::Database::FirmwareDefinition* const firmware =
+      Arcade::Database::ResolveFirmwareProfile(*system);
+    if (firmware && !firmware->archive_name.empty())
+    {
+      const std::string firmware_path = Path::Combine(EmuFolders::Bios, firmware->archive_name);
+      if (!FileSystem::FileExists(firmware_path.c_str()))
+      {
+        INFO_LOG("Hiding '{}': required BIOS '{}' is missing.", game.id, firmware->archive_name);
+        return false;
+      }
+    }
+  }
+
+  for (const Arcade::Database::MediaDefinition& media : game.media)
+  {
+    if (!media.required || !media.companion)
+      continue;
+
+    const std::string path = Arcade::Database::GetCompanionMediaPath(archive_path, game, media);
+    if (!FileSystem::FileExists(path.c_str()))
+    {
+      INFO_LOG("Hiding '{}': required media '{}' is missing.", game.id, media.name);
+      return false;
+    }
+  }
+
+  return true;
 }
 
 } // namespace
@@ -56,7 +103,7 @@ std::vector<std::string> AndroidGameLibrary::Scan(const std::string& roms_direct
       continue;
 
     const Arcade::Database::GameDefinition* const game = Arcade::Database::IdentifyGamePath(entry.FileName);
-    if (!game)
+    if (!game || !IsGameComplete(entry.FileName, *game))
       continue;
 
     const Arcade::Database::SystemDefinition* const system = Arcade::Database::GetSystem(game->system_id);

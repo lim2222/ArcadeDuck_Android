@@ -15,6 +15,9 @@
     <string name="status_boot_failed">Failed to boot: %1$s</string>
     <string name="status_init_failed">Initialization failed: %1$s</string>
     <string name="importing_roms">Importing ROMs…</string>
+    <string name="refreshing_roms">Refreshing ROMs…</string>
+    <string name="refresh">Refresh</string>
+    <string name="roms_up_to_date">ROMs are up to date</string>
     <plurals name="imported_roms">
         <item quantity="one">Imported %1$d game (%2$d companion media files)</item>
         <item quantity="other">Imported %1$d games (%2$d companion media files)</item>

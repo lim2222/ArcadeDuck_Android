@@ -27,6 +27,8 @@ public final class LibraryView extends FrameLayout {
 
         void onAddRom();
 
+        void onRefresh();
+
         void onOpenSettings();
     }
 
@@ -61,6 +63,19 @@ public final class LibraryView extends FrameLayout {
         subtitle.setLetterSpacing(0.18f);
         titles.addView(subtitle);
         bar.addView(titles, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f));
+
+        final TextView refresh = Ui.text(context, getResources().getString(R.string.refresh), 13.0f, Ui.TEXT, true);
+        refresh.setPadding(Ui.dp(context, 16), Ui.dp(context, 8), Ui.dp(context, 16), Ui.dp(context, 8));
+        refresh.setBackground(Ui.ripple(Ui.RIPPLE,
+                                       Ui.roundedStroke(context, Ui.SURFACE_RAISED, Ui.DIVIDER, 20.0f, 1.0f)));
+        refresh.setClickable(true);
+        refresh.setFocusable(true);
+        refresh.setOnClickListener(v -> mListener.onRefresh());
+        final LinearLayout.LayoutParams refreshParams =
+            new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                                          LinearLayout.LayoutParams.WRAP_CONTENT);
+        refreshParams.rightMargin = Ui.dp(context, 8);
+        bar.addView(refresh, refreshParams);
 
         final TextView settings = Ui.text(context, getResources().getString(R.string.settings), 13.0f, Ui.PRIMARY,
                                          true);

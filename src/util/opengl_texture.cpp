@@ -14,6 +14,7 @@
 #include <array>
 #include <limits>
 #include <tuple>
+#include <vector>
 
 Log_SetChannel(OpenGLDevice);
 
@@ -24,6 +25,14 @@ static constexpr u32 TEXTURE_UPLOAD_ALIGNMENT = 64;
 // The pitch alignment must be less or equal to the upload alignment.
 // We need 32 here for AVX2, so 64 is also fine.
 static constexpr u32 TEXTURE_UPLOAD_PITCH_ALIGNMENT = 64;
+
+// OpenGL ES does not support GL_UNPACK_ROW_LENGTH, so rows must be tightly packed there.
+static ALWAYS_INLINE u32 GetUploadPitch(u32 width, u32 pixel_size)
+{
+  const u32 tight_pitch = width * pixel_size;
+  return OpenGLDevice::IsGLES() ? tight_pitch :
+                                 Common::AlignUpPow2(tight_pitch, TEXTURE_UPLOAD_PITCH_ALIGNMENT);
+}
 
 const std::tuple<GLenum, GLenum, GLenum>& OpenGLTexture::GetPixelFormatMapping(GPUTexture::Format format, bool gles)
 {
@@ -171,17 +180,31 @@ std::unique_ptr<OpenGLTexture> OpenGLTexture::Create(u32 width, u32 height, u32 
     {
       const u32 pixel_size = GetPixelSize(format);
       const u32 alignment = ((data_pitch % 4) == 0) ? 4 : (((data_pitch % 2) == 0) ? 2 : 1);
+      const u8* data_ptr = static_cast<const u8*>(data);
+      std::vector<u8> repacked;
       if (data)
       {
         GPUDevice::GetStatistics().buffer_streamed += data_pitch * height;
         GPUDevice::GetStatistics().num_uploads++;
 
-        glPixelStorei(GL_UNPACK_ROW_LENGTH, data_pitch / pixel_size);
+        if (OpenGLDevice::IsGLES() && data_pitch != (width * pixel_size))
+        {
+          // GL_UNPACK_ROW_LENGTH is not supported on GLES; repack the source rows tightly.
+          repacked.resize(static_cast<size_t>(width) * pixel_size * height);
+          StringUtil::StrideMemCpy(repacked.data(), width * pixel_size, data, data_pitch, width * pixel_size,
+                                   height);
+          data_ptr = repacked.data();
+          data_pitch = width * pixel_size;
+        }
+        else if (!OpenGLDevice::IsGLES())
+        {
+          glPixelStorei(GL_UNPACK_ROW_LENGTH, data_pitch / pixel_size);
+        }
+
         if (alignment != 4)
           glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
       }
 
-      const u8* data_ptr = static_cast<const u8*>(data);
       u32 current_width = width;
       u32 current_height = height;
       for (u32 i = 0; i < levels; i++)
@@ -251,8 +274,7 @@ bool OpenGLTexture::Update(u32 x, u32 y, u32 width, u32 height, const void* data
   // Worth using the PBO? Driver probably knows better...
   const GLenum target = GetGLTarget();
   const auto [gl_internal_format, gl_format, gl_type] = GetPixelFormatMapping(m_format, OpenGLDevice::IsGLES());
-  const u32 preferred_pitch =
-    Common::AlignUpPow2(static_cast<u32>(width) * GetPixelSize(), TEXTURE_UPLOAD_PITCH_ALIGNMENT);
+  const u32 preferred_pitch = GetUploadPitch(static_cast<u32>(width), GetPixelSize());
   const u32 map_size = preferred_pitch * static_cast<u32>(height);
   OpenGLStreamBuffer* sb = OpenGLDevice::GetTextureStreamBuffer();
 
@@ -267,9 +289,19 @@ bool OpenGLTexture::Update(u32 x, u32 y, u32 width, u32 height, const void* data
   if (!sb || map_size > sb->GetChunkSize())
   {
     GL_INS_FMT("Not using PBO for map size {}", map_size);
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, pitch / GetPixelSize());
-    glTexSubImage2D(target, layer, x, y, width, height, gl_format, gl_type, data);
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    if (OpenGLDevice::IsGLES() && pitch != (width * GetPixelSize()))
+    {
+      // GL_UNPACK_ROW_LENGTH is not supported on GLES; repack the source rows tightly.
+      std::vector<u8> repacked(static_cast<size_t>(width) * GetPixelSize() * height);
+      StringUtil::StrideMemCpy(repacked.data(), width * GetPixelSize(), data, pitch, width * GetPixelSize(), height);
+      glTexSubImage2D(target, layer, x, y, width, height, gl_format, gl_type, repacked.data());
+    }
+    else
+    {
+      glPixelStorei(GL_UNPACK_ROW_LENGTH, pitch / GetPixelSize());
+      glTexSubImage2D(target, layer, x, y, width, height, gl_format, gl_type, data);
+      glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    }
   }
   else
   {
@@ -296,7 +328,7 @@ bool OpenGLTexture::Map(void** map, u32* map_stride, u32 x, u32 y, u32 width, u3
   if ((x + width) > GetMipWidth(level) || (y + height) > GetMipHeight(level) || layer > m_layers || level > m_levels)
     return false;
 
-  const u32 pitch = Common::AlignUpPow2(static_cast<u32>(width) * GetPixelSize(), TEXTURE_UPLOAD_PITCH_ALIGNMENT);
+  const u32 pitch = GetUploadPitch(static_cast<u32>(width), GetPixelSize());
   const u32 upload_size = pitch * static_cast<u32>(height);
   OpenGLStreamBuffer* sb = OpenGLDevice::GetTextureStreamBuffer();
   if (!sb || upload_size > sb->GetSize())
@@ -320,7 +352,7 @@ void OpenGLTexture::Unmap()
 {
   CommitClear();
 
-  const u32 pitch = Common::AlignUpPow2(static_cast<u32>(m_map_width) * GetPixelSize(), TEXTURE_UPLOAD_PITCH_ALIGNMENT);
+  const u32 pitch = GetUploadPitch(static_cast<u32>(m_map_width), GetPixelSize());
   const u32 upload_size = pitch * static_cast<u32>(m_map_height);
 
   GPUDevice::GetStatistics().buffer_streamed += upload_size;

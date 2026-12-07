@@ -184,6 +184,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
 
             @Override
+            public void onRefresh() {
+                refreshLibraryFromSource();
+            }
+
+            @Override
             public void onOpenSettings() {
                 showSettings();
             }
@@ -511,7 +516,23 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
 
         Toast.makeText(this, R.string.importing_roms, Toast.LENGTH_SHORT).show();
+        Prefs.setRomTree(this, treeUri.toString());
         nativeHandler().post(() -> importRomTree(treeUri));
+    }
+
+    /**
+     * Re-imports from the last picked folder (if any) and rescans, so newly added ROMs or
+     * CHDs show up without opening the folder picker again.
+     */
+    private void refreshLibraryFromSource() {
+        final String tree = Prefs.getRomTree(this);
+        Toast.makeText(this, R.string.refreshing_roms, Toast.LENGTH_SHORT).show();
+        nativeHandler().post(() -> {
+            if (tree != null && !tree.isEmpty())
+                importRomTree(Uri.parse(tree));
+            else
+                refreshLibrary();
+        });
     }
 
     /**
@@ -521,17 +542,23 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
      */
     private void importRomTree(Uri treeUri) {
         final File destination = new File(getFilesDir(), "roms");
-        final int[] counts = new int[2]; // archives, media files
+        final int[] counts = new int[3]; // archives copied, media copied, already present
         walkRomTree(treeUri, DocumentsContract.getTreeDocumentId(treeUri), "", destination, counts,
                     new HashSet<>(), 0);
 
+        final int copied = counts[0];
+        final int media = counts[1];
+        final int existing = counts[2];
         runOnUiThread(() -> {
-            Toast.makeText(this,
-                           (counts[0] == 0) ? getString(R.string.no_roms_found) :
-                                             getResources().getQuantityString(R.plurals.imported_roms, counts[0],
-                                                                              counts[0], counts[1]),
-                           Toast.LENGTH_LONG)
-                .show();
+            final CharSequence message;
+            if (copied > 0)
+                message = getResources().getQuantityString(R.plurals.imported_roms, copied, copied, media);
+            else if (existing > 0)
+                message = getString(R.string.roms_up_to_date);
+            else
+                message = getString(R.string.no_roms_found);
+
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show();
             refreshLibrary();
         });
     }
@@ -553,6 +580,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
         };
 
         // A document URI describes a single document; listing a directory requires the
@@ -567,6 +595,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 final String childDocumentId = cursor.getString(0);
                 final String name = cursor.getString(1);
                 final String mimeType = cursor.getString(2);
+                final long size = cursor.isNull(3) ? -1 : cursor.getLong(3);
                 if (childDocumentId == null || name == null)
                     continue;
 
@@ -575,7 +604,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                                  visited, depth + 1);
                 } else {
                     final Uri childUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childDocumentId);
-                    importDocument(childUri, name, relativeDirectory, destination, counts);
+                    importDocument(childUri, name, relativeDirectory, destination, counts, size);
                 }
             }
         } catch (RuntimeException e) {
@@ -584,7 +613,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void importDocument(Uri documentUri, String name, String relativeDirectory, File destination,
-                                int[] counts) {
+                                int[] counts, long size) {
         final int dot = name.lastIndexOf('.');
         final String extension = (dot >= 0) ? name.substring(dot + 1).toLowerCase(Locale.ROOT) : "";
         final int counter;
@@ -606,6 +635,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
 
         final File output = new File(destination, relativeDirectory + name);
+        if (size >= 0 && output.isFile() && output.length() == size) {
+            counts[2]++;
+            return;
+        }
+
         if (!copyDocument(documentUri, output)) {
             Log.w(TAG, "Failed to copy " + documentUri);
             return;

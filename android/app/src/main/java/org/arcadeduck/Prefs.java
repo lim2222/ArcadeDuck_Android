@@ -76,4 +76,13 @@ public final class Prefs {
     public static void setPauseOnBackground(Context context, boolean value) {
         get(context).edit().putBoolean("pause_on_background", value).apply();
     }
+
+    /** Tree URI of the last imported ROM folder, or null. */
+    public static String getRomTree(Context context) {
+        return get(context).getString("rom_tree", null);
+    }
+
+    public static void setRomTree(Context context, String value) {
+        get(context).edit().putString("rom_tree", value).apply();
+    }
 }
