@@ -80,6 +80,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private boolean mMuted;
     private boolean mPausedForBackground;
     private boolean mPendingFolderPick;
+    private int mSurfaceGeneration;
     private int mHatX;
     private int mHatY;
 
@@ -655,14 +656,16 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         // Blocks until the render thread has switched to this Surface. Running it on the UI
         // thread keeps the Surface alive for the whole call.
-        ArcadeDuckNative.setSurface(surface, width, height);
+        mSurfaceGeneration = ArcadeDuckNative.setSurface(surface, width, height);
     }
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
         // Android requires that we do not return while the renderer can still use the Surface;
-        // clearSurface() blocks until the EGL surface has been released.
-        ArcadeDuckNative.clearSurface();
+        // clearSurface() blocks until the EGL surface has been released. The generation makes
+        // sure a finishing activity cannot tear down a Surface that a newer one installed.
+        ArcadeDuckNative.clearSurface(mSurfaceGeneration);
+        mSurfaceGeneration = 0;
     }
 
     // --- ROM folder ---

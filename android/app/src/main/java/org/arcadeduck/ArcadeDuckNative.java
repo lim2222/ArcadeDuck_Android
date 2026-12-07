@@ -54,14 +54,16 @@ public final class ArcadeDuckNative {
      * Attaches (or resizes) the renderer's EGL surface for the given Android Surface. Blocks
      * until the renderer has processed the change, so the Surface stays valid for the call.
      * May be called before initialization; the window is picked up when the renderer starts.
+     * Returns a generation token to pass to {@link #clearSurface}.
      */
-    public static native void setSurface(Surface surface, int width, int height);
+    public static native int setSurface(Surface surface, int width, int height);
 
     /**
-     * Detaches the renderer from the current Android Surface. Must return before the Surface is
-     * destroyed, so it blocks until the EGL surface has been released.
+     * Detaches the renderer from the Android Surface identified by the token returned from
+     * {@link #setSurface}. Must return before the Surface is destroyed, so it blocks until
+     * the EGL surface has been released. Ignored if a newer Surface has replaced it.
      */
-    public static native void clearSurface();
+    public static native void clearSurface(int generation);
 
     /**
      * Sets the state of a virtual-pad button. Touch controls and physical gamepads both feed

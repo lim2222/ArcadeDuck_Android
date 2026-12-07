@@ -88,6 +88,7 @@ static std::mutex s_window_mutex;
 static ANativeWindow* s_native_window = nullptr;
 static u32 s_surface_width = 0;
 static u32 s_surface_height = 0;
+static u32 s_window_generation = 0;
 
 static void SetError(std::string message);
 static void CPUThreadMain();
@@ -131,13 +132,10 @@ static bool CanRunDisplayTask()
   return s_thread_started.load() && !s_thread_exit.load() && s_init_complete.load();
 }
 
-void SetNativeWindow(ANativeWindow* window, u32 width, u32 height)
+u32 SetNativeWindow(ANativeWindow* window, u32 width, u32 height)
 {
   if (!window)
-  {
-    ClearNativeWindow();
-    return;
-  }
+    return 0;
 
   // The Java side normally reports the SurfaceView size, but fall back to the
   // window's own dimensions if it does not.
@@ -149,6 +147,7 @@ void SetNativeWindow(ANativeWindow* window, u32 width, u32 height)
 
   ANativeWindow* old_window;
   bool changed;
+  u32 generation;
   {
     std::lock_guard lock(s_window_mutex);
     old_window = s_native_window;
@@ -156,6 +155,7 @@ void SetNativeWindow(ANativeWindow* window, u32 width, u32 height)
     s_native_window = window;
     s_surface_width = width;
     s_surface_height = height;
+    generation = ++s_window_generation;
   }
 
   // Ask the emulation thread to detach/reattach its EGL surface before the old
@@ -167,28 +167,38 @@ void SetNativeWindow(ANativeWindow* window, u32 width, u32 height)
   // yields the same pointer, so always release the reference we are replacing.
   if (old_window)
     ANativeWindow_release(old_window);
+
+  return generation;
 }
 
-void ClearNativeWindow()
+void ClearNativeWindow(u32 generation)
 {
-  ANativeWindow* old_window;
-  bool had_window;
+  ANativeWindow* old_window = nullptr;
+  bool had_window = false;
   {
     std::lock_guard lock(s_window_mutex);
-    old_window = s_native_window;
-    had_window = (old_window != nullptr);
-    s_native_window = nullptr;
-    s_surface_width = 0;
-    s_surface_height = 0;
+    // A surface that was already replaced (e.g. by a new activity) must not tear
+    // down the newer window.
+    if (s_native_window && s_window_generation == generation)
+    {
+      old_window = s_native_window;
+      had_window = true;
+      s_native_window = nullptr;
+      s_surface_width = 0;
+      s_surface_height = 0;
+      s_window_generation++;
+    }
   }
+
+  if (!had_window)
+    return;
 
   // Destroy the EGL surface before the window can go away. This blocks until the
   // emulation thread has processed the request, as required by surfaceDestroyed().
-  if (had_window && CanRunDisplayTask())
+  if (CanRunDisplayTask())
     RunTask([]() { Host::UpdateDisplayWindow(); }, true);
 
-  if (old_window)
-    ANativeWindow_release(old_window);
+  ANativeWindow_release(old_window);
 }
 
 ANativeWindow* GetNativeWindow()

@@ -74,17 +74,18 @@ extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_shutdown(
   AndroidHost::Shutdown();
 }
 
-extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setSurface(JNIEnv* env, jclass clazz,
-                                                                                  jobject surface, jint width,
-                                                                                  jint height)
+extern "C" JNIEXPORT jint JNICALL Java_org_arcadeduck_ArcadeDuckNative_setSurface(JNIEnv* env, jclass clazz,
+                                                                              jobject surface, jint width,
+                                                                              jint height)
 {
   ANativeWindow* window = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
-  AndroidHost::SetNativeWindow(window, static_cast<u32>(width), static_cast<u32>(height));
+  return static_cast<jint>(AndroidHost::SetNativeWindow(window, static_cast<u32>(width), static_cast<u32>(height)));
 }
 
-extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_clearSurface(JNIEnv* env, jclass clazz)
+extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_clearSurface(JNIEnv* env, jclass clazz,
+                                                                                  jint generation)
 {
-  AndroidHost::ClearNativeWindow();
+  AndroidHost::ClearNativeWindow(static_cast<u32>(generation));
 }
 
 extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setButton(JNIEnv* env, jclass clazz,

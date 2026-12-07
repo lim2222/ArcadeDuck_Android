@@ -24,11 +24,14 @@ void SetAssetManager(JNIEnv* env, jobject asset_manager);
 /// The host takes ownership of the window reference (as returned by ANativeWindow_fromSurface)
 /// and releases it when the window is replaced or cleared. Width/height may be zero, in which
 /// case the window's own dimensions are used.
-void SetNativeWindow(ANativeWindow* window, u32 width, u32 height);
+/// Returns a generation token that must be passed to ClearNativeWindow() for this window.
+u32 SetNativeWindow(ANativeWindow* window, u32 width, u32 height);
 
 /// Removes the window, e.g. when the Android surface is destroyed. Blocks until the renderer
 /// has detached its EGL surface from the window.
-void ClearNativeWindow();
+/// Only clears the window if it still belongs to the given generation; a stale activity must
+/// not tear down a window that a new activity has already installed.
+void ClearNativeWindow(u32 generation);
 
 /// Returns the current window handle, or nullptr if the surface is gone.
 ANativeWindow* GetNativeWindow();
