@@ -777,7 +777,8 @@ public final class TouchControlsView extends View {
             (length <= STICK_DEADZONE) ? 0.0f : (length - STICK_DEADZONE) / (1.0f - STICK_DEADZONE);
         final float unit = (length > 0.0f) ? (1.0f / length) : 0.0f;
         ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_X, dx * unit * magnitude);
-        ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_Y, -dy * unit * magnitude); // screen Y grows downwards
+        // Positive Y is down, matching Android's MotionEvent and the physical gamepad path.
+        ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_Y, dy * unit * magnitude);
 
         // Also drive the digital directions, so joystick games (fighters, shooters) move too.
         int digital = 0;
