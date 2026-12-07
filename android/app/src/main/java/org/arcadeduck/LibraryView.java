@@ -30,6 +30,8 @@ public final class LibraryView extends FrameLayout {
         void onRefresh();
 
         void onOpenSettings();
+
+        void onExitApp();
     }
 
     private final Listener mListener;
@@ -86,6 +88,19 @@ public final class LibraryView extends FrameLayout {
         settings.setFocusable(true);
         settings.setOnClickListener(v -> mListener.onOpenSettings());
         bar.addView(settings);
+
+        final TextView exit = Ui.text(context, getResources().getString(R.string.exit), 13.0f, Ui.TEXT, true);
+        exit.setPadding(Ui.dp(context, 16), Ui.dp(context, 8), Ui.dp(context, 16), Ui.dp(context, 8));
+        exit.setBackground(Ui.ripple(Ui.RIPPLE,
+                                     Ui.roundedStroke(context, Ui.SURFACE_RAISED, Ui.DIVIDER, 20.0f, 1.0f)));
+        exit.setClickable(true);
+        exit.setFocusable(true);
+        exit.setOnClickListener(v -> mListener.onExitApp());
+        final LinearLayout.LayoutParams exitParams =
+            new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                                          LinearLayout.LayoutParams.WRAP_CONTENT);
+        exitParams.leftMargin = Ui.dp(context, 8);
+        bar.addView(exit, exitParams);
         root.addView(bar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                                                         LinearLayout.LayoutParams.WRAP_CONTENT));
 

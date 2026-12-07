@@ -231,6 +231,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             public void onOpenSettings() {
                 showSettings();
             }
+
+            @Override
+            public void onExitApp() {
+                exitApp();
+            }
         });
         root.addView(mLibraryView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                                                                FrameLayout.LayoutParams.MATCH_PARENT));
@@ -345,6 +350,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         });
     }
 
+    /** Closes the app; the native thread is stopped from onDestroy(). */
+    private void exitApp() {
+        finishAndRemoveTask();
+    }
+
     private void initializeNative() {
         final boolean ok = ArcadeDuckNative.initWithAssets(getFilesDir().getAbsolutePath(),
                                                           new File(getFilesDir(), "resources").getAbsolutePath(),
@@ -433,6 +443,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         content.addView(mMuteButton, muteParams);
 
         addMenuAction(content, R.string.menu_exit_game, false, v -> exitGame());
+        addMenuAction(content, R.string.menu_exit_app, false, v -> exitApp());
 
         updateVolumeViews();
         root.addView(scroll, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
