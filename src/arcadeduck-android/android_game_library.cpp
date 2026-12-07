@@ -83,37 +83,56 @@ bool IsGameComplete(const std::string& archive_path, const Arcade::Database::Gam
 
 } // namespace
 
+namespace {
+
+constexpr u32 MAX_SCAN_DEPTH = 8;
+
+void ScanDirectory(const std::string& directory, u32 depth, std::vector<std::string>& records)
+{
+  if (depth > MAX_SCAN_DEPTH)
+    return;
+
+  FileSystem::FindResultsArray files;
+  if (FileSystem::FindFiles(directory.c_str(), "*",
+                            FILESYSTEM_FIND_FILES | FILESYSTEM_FIND_HIDDEN_FILES | FILESYSTEM_FIND_SORT_BY_NAME,
+                            &files))
+  {
+    for (const FILESYSTEM_FIND_DATA& entry : files)
+    {
+      if (!IsArchiveExtension(Path::GetExtension(entry.FileName)))
+        continue;
+
+      const Arcade::Database::GameDefinition* const game = Arcade::Database::IdentifyGamePath(entry.FileName);
+      if (!game || !IsGameComplete(entry.FileName, *game))
+        continue;
+
+      const Arcade::Database::SystemDefinition* const system = Arcade::Database::GetSystem(game->system_id);
+      records.push_back(fmt::format("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", Sanitize(entry.FileName), Sanitize(game->id),
+                                    Sanitize(game->title), Sanitize(system ? system->name : game->system_id),
+                                    Sanitize(game->manufacturer), game->year, Sanitize(game->genre),
+                                    Arcade::Database::GetWorkingStatusName(game->status)));
+    }
+  }
+
+  // Recurse into subdirectories, but not into hidden ones (thumbnails, caches, ...).
+  FileSystem::FindResultsArray folders;
+  if (FileSystem::FindFiles(directory.c_str(), "*", FILESYSTEM_FIND_FOLDERS | FILESYSTEM_FIND_SORT_BY_NAME,
+                            &folders))
+  {
+    for (const FILESYSTEM_FIND_DATA& entry : folders)
+      ScanDirectory(entry.FileName, depth + 1, records);
+  }
+}
+
+} // namespace
+
 std::vector<std::string> AndroidGameLibrary::Scan(const std::string& roms_directory)
 {
   std::vector<std::string> records;
   if (roms_directory.empty())
     return records;
 
-  FileSystem::FindResultsArray results;
-  if (!FileSystem::FindFiles(roms_directory.c_str(), "*",
-                             FILESYSTEM_FIND_FILES | FILESYSTEM_FIND_HIDDEN_FILES | FILESYSTEM_FIND_SORT_BY_NAME,
-                             &results))
-  {
-    return records;
-  }
-
-  for (const FILESYSTEM_FIND_DATA& entry : results)
-  {
-    if (!IsArchiveExtension(Path::GetExtension(entry.FileName)))
-      continue;
-
-    const Arcade::Database::GameDefinition* const game = Arcade::Database::IdentifyGamePath(entry.FileName);
-    if (!game || !IsGameComplete(entry.FileName, *game))
-      continue;
-
-    const Arcade::Database::SystemDefinition* const system = Arcade::Database::GetSystem(game->system_id);
-    records.push_back(fmt::format("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", Sanitize(entry.FileName), Sanitize(game->id),
-                                  Sanitize(game->title),
-                                  Sanitize(system ? system->name : game->system_id),
-                                  Sanitize(game->manufacturer), game->year, Sanitize(game->genre),
-                                  Arcade::Database::GetWorkingStatusName(game->status)));
-  }
-
+  ScanDirectory(roms_directory, 0, records);
   return records;
 }
 

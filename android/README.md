@@ -43,8 +43,8 @@ settings and in-game menu backed by the native arcade database.
    ```
 
 Then push a ROM folder (for example `adb push roms /sdcard/Download/`), open ArcadeDuck, tap **+**
-and pick the folder. Recognized ROM archives (and the CHD media of known sets) are imported into
-app storage and appear in the library; tap a card to boot it.
+and pick the folder. It is scanned in place and its games appear in the library; tap a card to
+boot one. Nothing is copied into app storage.
 
 ## Layout
 
@@ -72,9 +72,12 @@ app storage and appear in the library; tap a card to boot it.
   block until the render thread has processed the change, as the Android Surface lifecycle
   requires.
 - On first launch the native layer extracts the APK assets into `filesDir/resources`.
-- The ROM folder picker recursively imports recognized archives into `filesDir/roms` (keeping
-  relative paths so CHD companions stay next to their set). The library scans that directory
-  through the native arcade database and shows each game's title, system and year.
+- The ROM folder picker selects a directory. Android 11+ needs "All files access"
+  (`MANAGE_EXTERNAL_STORAGE`) to read it; Android 10 and older use the read-storage permission.
+- The library scans that directory (recursively) in place through the native arcade database and
+  shows each game's title, system and year. Nothing is copied into app storage, and companion
+  CHD media is resolved next to its set. Games whose required ROMs, BIOS or media are missing
+  are hidden.
 - All native calls are serialized on one `ArcadeDuckNative` worker thread, so a stop from an old
   activity always completes before a boot from a new one.
 - Output is rendered with OpenGL ES 3.1 through EGL into the Surface. The software renderer
@@ -102,6 +105,8 @@ adb shell am start -n org.arcadeduck/.MainActivity \
 
 - Only `arm64-v8a` is supported.
 - There is no audio-device selection UI yet.
+- The ROM folder is read in place, so the app needs broad storage access on Android 11+. Older
+  builds copied ROMs into app storage; Settings → "Clear imported ROMs" deletes those copies.
 - A Surface change that happens while a ROM is still booting can block the UI thread until boot
   finishes. Normal play and rotation are handled per frame.
 - ROMs are user-supplied and are not bundled with the app.

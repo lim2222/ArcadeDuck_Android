@@ -21,6 +21,8 @@ import android.annotation.SuppressLint;
 public final class SettingsView extends FrameLayout {
     public interface Listener {
         void onClose();
+
+        void onClearImportedRoms();
     }
 
     private interface IntConsumer {
@@ -103,6 +105,13 @@ public final class SettingsView extends FrameLayout {
         addSwitchRow(emulationCard, getResources().getString(R.string.pause_on_background),
                      getResources().getString(R.string.pause_on_background_summary),
                      Prefs.getPauseOnBackground(context), checked -> Prefs.setPauseOnBackground(context, checked));
+
+        // Storage.
+        addSection(content, getResources().getString(R.string.section_storage));
+        final LinearLayout storageCard = addCard(content);
+        addActionRow(storageCard, getResources().getString(R.string.clear_imported_roms),
+                     getResources().getString(R.string.clear_imported_roms_summary),
+                     mListener::onClearImportedRoms);
 
         // About.
         addSection(content, getResources().getString(R.string.section_about));
@@ -210,9 +219,30 @@ public final class SettingsView extends FrameLayout {
         card.addView(row);
     }
 
-    private void addChoiceRow(LinearLayout card, String title, String[] options, int selected,
-                              IntConsumer onChange) {
+    private void addActionRow(LinearLayout card, String title, String summary, Runnable action) {
         final Context context = getContext();
+        final LinearLayout row = new LinearLayout(context);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 10));
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setOnClickListener(v -> action.run());
+
+        final LinearLayout texts = new LinearLayout(context);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(Ui.text(context, title, 15.0f, Ui.TEXT, false));
+        texts.addView(Ui.text(context, summary, 12.0f, Ui.TEXT_SECONDARY, false));
+        row.addView(texts, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f));
+
+        final TextView chevron = Ui.text(context, "\u203A", 20.0f, Ui.TEXT_SECONDARY, false);
+        row.addView(chevron);
+
+        card.addView(row);
+    }
+
+    private void addChoiceRow(LinearLayout card, String title, String[] options, int selected,
+                              IntConsumer onChange) {        final Context context = getContext();
         final LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.VERTICAL);
         row.setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 10));

@@ -77,13 +77,18 @@ public final class Prefs {
         get(context).edit().putBoolean("pause_on_background", value).apply();
     }
 
-    /** Tree URI of the last imported ROM folder, or null. */
-    public static String getRomTree(Context context) {
-        return get(context).getString("rom_tree", null);
+    /** Folder scanned for ROMs, or null if none was chosen yet. */
+    public static String getRomFolder(Context context) {
+        return get(context).getString("rom_folder", null);
     }
 
-    public static void setRomTree(Context context, String value) {
-        get(context).edit().putString("rom_tree", value).apply();
+    public static void setRomFolder(Context context, String value) {
+        get(context).edit().putString("rom_folder", value).remove("rom_tree").apply();
+    }
+
+    /** Tree URI saved by older builds, migrated to a plain folder path. */
+    public static String getLegacyRomTree(Context context) {
+        return get(context).getString("rom_tree", null);
     }
 
     /** Serialized touch control layout for an orientation, or null to use the built-in layout. */
