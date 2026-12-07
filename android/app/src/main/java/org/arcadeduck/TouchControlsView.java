@@ -9,6 +9,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.view.MotionEvent;
@@ -36,9 +37,11 @@ public final class TouchControlsView extends View {
         void onControlSelected(int button);
     }
 
-    private static final int NUM_CONTROLS = 13;
+    private static final int NUM_CONTROLS = 14;
     private static final int STICK = 12;
+    private static final int TATACON = 13;
     private static final float STICK_DEADZONE = 0.12f;
+    private static final float TATACON_ASPECT = 1900.0f / 1216.0f;
     private static final int PRESSED_FILL_COLOR = 0xCCFFD24A;
     private static final int IDLE_FILL_COLOR = 0x59000000;
     private static final int PRESSED_STROKE_COLOR = 0xFFFFFFFF;
@@ -89,6 +92,9 @@ public final class TouchControlsView extends View {
     private float mStickKnobY;
     private int mStickDigitalMask;
 
+    // Taiko drum.
+    private TaikoDrum mTaikoDrum;
+
     private float mControlScale = 1.0f;
     private float mControlAlpha = 1.0f;
 
@@ -106,6 +112,13 @@ public final class TouchControlsView extends View {
         mStrokePaint.setStyle(Paint.Style.STROKE);
         mTextPaint.setTextAlign(Paint.Align.CENTER);
         mTextPaint.setTypeface(Typeface.DEFAULT_BOLD);
+
+        mTaikoDrum = new TaikoDrum(context, (button, pressed) -> {
+            if (pressed)
+                pressControl(button);
+            else
+                releaseControl(button);
+        });
     }
 
     private static String labelForButton(int button) {
@@ -124,6 +137,8 @@ public final class TouchControlsView extends View {
                 return "COIN";
             case STICK:
                 return "";
+            case TATACON:
+                return "";
             default:
                 return Integer.toString(button - VirtualPad.BUTTON_1 + 1);
         }
@@ -141,6 +156,8 @@ public final class TouchControlsView extends View {
                 return "Coin";
             case STICK:
                 return "Stick";
+            case TATACON:
+                return "Taiko drum";
             default:
                 return "Button " + (button - VirtualPad.BUTTON_1 + 1);
         }
@@ -164,6 +181,7 @@ public final class TouchControlsView extends View {
         mPointerButtons.clear();
         mPointerDPadMasks.clear();
         mStickDigitalMask = 0;
+        mTaikoDrum.reset();
 
         mStickPointerId = -1;
         mStickKnobX = 0.0f;
@@ -189,6 +207,7 @@ public final class TouchControlsView extends View {
         if (mControlAlpha == alpha)
             return;
         mControlAlpha = alpha;
+        mTaikoDrum.setAlpha(alpha);
         invalidate();
     }
 
@@ -372,6 +391,11 @@ public final class TouchControlsView extends View {
             mNormX[STICK] = mNormX[VirtualPad.UP];
             mNormY[STICK] = mNormY[VirtualPad.UP] - (cell * 3.0f) / height;
             mItemScale[STICK] = 1.0f;
+
+            // Taiko drum in the middle of the screen.
+            mNormX[TATACON] = 0.5f;
+            mNormY[TATACON] = 0.5f;
+            mItemScale[TATACON] = 1.0f;
         }
 
         // D-pad: the four arms are laid out around one shared center and scale.
@@ -430,6 +454,20 @@ public final class TouchControlsView extends View {
         final float stickCy = mNormY[STICK] * height;
         stick.bounds.set(stickCx - stickRadius, stickCy - stickRadius, stickCx + stickRadius, stickCy + stickRadius);
         stick.textSize = 0.0f;
+
+        // Taiko drum: a wide oval matching tatacon.png.
+        final Control tatacon = mControls[TATACON];
+        tatacon.circle = false;
+        final float tataconScale = mItemScale[TATACON];
+        final float tataconHalfWidth = width * 0.45f * tataconScale;
+        final float tataconHalfHeight = tataconHalfWidth / TATACON_ASPECT;
+        final float tataconCx = mNormX[TATACON] * width;
+        final float tataconCy = mNormY[TATACON] * height;
+        tatacon.bounds.set(tataconCx - tataconHalfWidth, tataconCy - tataconHalfHeight,
+                           tataconCx + tataconHalfWidth, tataconCy + tataconHalfHeight);
+        tatacon.textSize = 0.0f;
+        mTaikoDrum.setArea(new Rect(Math.round(tatacon.bounds.left), Math.round(tatacon.bounds.top),
+                                    Math.round(tatacon.bounds.right), Math.round(tatacon.bounds.bottom)));
     }
 
     private int withControlAlpha(int color) {
@@ -443,6 +481,10 @@ public final class TouchControlsView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
+
+        // The drum sits behind the other controls.
+        if (mTaikoDrum.isEnabled())
+            mTaikoDrum.draw(canvas);
 
         drawDPad(canvas);
         drawStick(canvas);
@@ -557,11 +599,16 @@ public final class TouchControlsView extends View {
         if (mEditMode)
             return handleEditTouch(event);
 
+        // The Taiko drum tracks its own pointers (with its own retrigger logic).
+        mTaikoDrum.handleMotion(event, this::isOverControl);
+
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN:
             {
                 final int index = event.getActionIndex();
+                if (mTaikoDrum.ownsPointer(event.getPointerId(index)))
+                    return true;
                 final boolean handled =
                     handlePointer(event.getPointerId(index), event.getX(index), event.getY(index));
                 return handled || event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN ||
@@ -570,8 +617,11 @@ public final class TouchControlsView extends View {
 
             case MotionEvent.ACTION_MOVE:
             {
-                for (int i = 0; i < event.getPointerCount(); i++)
+                for (int i = 0; i < event.getPointerCount(); i++) {
+                    if (mTaikoDrum.ownsPointer(event.getPointerId(i)))
+                        continue;
                     handlePointer(event.getPointerId(i), event.getX(i), event.getY(i));
+                }
                 return true;
             }
 
@@ -850,6 +900,11 @@ public final class TouchControlsView extends View {
         final float cy = mControls[VirtualPad.LEFT].bounds.centerY();
         final float half = mControls[VirtualPad.UP].bounds.width() * 1.5f;
         return x >= (cx - half) && x <= (cx + half) && y >= (cy - half) && y <= (cy + half);
+    }
+
+    /** True when a touch at this point belongs to a control other than the drum. */
+    private boolean isOverControl(float x, float y) {
+        return hitTestButtons(x, y) >= 0 || isInsideStick(x, y) || isInsideDPad(x, y);
     }
 
     private void setPressed(Control control, boolean pressed) {
