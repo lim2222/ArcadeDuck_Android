@@ -189,12 +189,19 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             applyTouchLayout();
         applyTouchSettings();
         applyDisplayAlignment();
+        applyDisplayAspectRatio();
     }
 
     /** The picture sits at the top in portrait and is centered in landscape. */
     private void applyDisplayAlignment() {
         final boolean portrait = !isLandscape();
         nativeHandler().post(() -> ArcadeDuckNative.setDisplayAlignment(portrait));
+    }
+
+    /** Aspect ratio choice applies to landscape only; portrait always uses 4:3. */
+    private void applyDisplayAspectRatio() {
+        final int index = isLandscape() ? Prefs.getAspectRatio(this) : 0;
+        nativeHandler().post(() -> ArcadeDuckNative.setDisplayAspectRatio(index));
     }
 
     private void applyTouchLayout() {
@@ -497,9 +504,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void applyNativePreferences() {
         ArcadeDuckNative.setRendererPreference(Prefs.getRenderer(this));
         ArcadeDuckNative.setResolutionScale(Prefs.getResolutionScale(this));
-        ArcadeDuckNative.setDisplayAspectRatio(Prefs.getAspectRatio(this));
         ArcadeDuckNative.setVolume(Prefs.getVolume(this));
         ArcadeDuckNative.setMuted(Prefs.getMuted(this));
+        applyDisplayAspectRatio();
     }
 
     private static synchronized Handler nativeHandler() {
