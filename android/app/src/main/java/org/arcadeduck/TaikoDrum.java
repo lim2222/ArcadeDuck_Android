@@ -394,6 +394,9 @@ public final class TaikoDrum {
     }
 
     private void vibrate(boolean big) {
+        if (!Prefs.getHaptics(mContext))
+            return;
+
         final Vibrator vibrator = (Vibrator) mContext.getSystemService(Context.VIBRATOR_SERVICE);
         if (vibrator == null || !vibrator.hasVibrator())
             return;

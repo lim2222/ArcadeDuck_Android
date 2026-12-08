@@ -84,6 +84,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView mControllerDrumButton;
     private TextView mControllerStickButton;
     private TextView mControllerDpadButton;
+    private TextView mHapticsButton;
 
     private int mVolume;
     private boolean mMuted;
@@ -204,6 +205,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         Prefs.setControllerPreset(this, sCurrentGameId, preset);
         mTouchControls.applyControllerPreset(preset);
         updateControllerButtons();
+    }
+
+    private void toggleHaptics() {
+        Prefs.setHaptics(this, !Prefs.getHaptics(this));
+        updateHapticsButton();
+    }
+
+    private void updateHapticsButton() {
+        if (mHapticsButton == null)
+            return;
+        mHapticsButton.setText(Prefs.getHaptics(this) ? R.string.menu_haptics_on : R.string.menu_haptics_off);
     }
 
     private void updateControllerButtons() {
@@ -505,6 +517,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             addMenuAction(content, R.string.controller_stick, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_STICK));
         mControllerDpadButton =
             addMenuAction(content, R.string.controller_dpad, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_DPAD));
+        mHapticsButton = addMenuAction(content, R.string.menu_haptics_on, false, v -> toggleHaptics());
+        updateHapticsButton();
 
         final LinearLayout volumeRow = new LinearLayout(this);
         volumeRow.setOrientation(LinearLayout.HORIZONTAL);

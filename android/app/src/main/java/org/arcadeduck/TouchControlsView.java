@@ -98,6 +98,7 @@ public final class TouchControlsView extends View {
     private float mStickKnobX;
     private float mStickKnobY;
     private int mStickDigitalMask;
+    private boolean mStickAtEdge;
 
     // Taiko drum.
     private TaikoDrum mTaikoDrum;
@@ -246,6 +247,7 @@ public final class TouchControlsView extends View {
         mStickPointerId = -1;
         mStickKnobX = 0.0f;
         mStickKnobY = 0.0f;
+        mStickAtEdge = false;
         ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_X, 0.0f);
         ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_Y, 0.0f);
         invalidate();
@@ -918,10 +920,12 @@ public final class TouchControlsView extends View {
             final int bit = 1 << i;
             if ((changed & bit) == 0)
                 continue;
-            if ((mask & bit) != 0)
+            if ((mask & bit) != 0) {
                 pressControl(i);
-            else
+                Haptics.button(getContext());
+            } else {
                 releaseControl(i);
+            }
         }
     }
 
@@ -945,6 +949,8 @@ public final class TouchControlsView extends View {
         final Integer previous = mPointerDPadMasks.put(pointerId, mask);
         final int oldMask = (previous != null) ? previous : 0;
         final int changed = oldMask ^ mask;
+        if (changed != 0 && mask != 0)
+            Haptics.dPad(getContext());
         for (int i = VirtualPad.UP; i <= VirtualPad.RIGHT; i++) {
             final int bit = 1 << i;
             if ((changed & bit) == 0)
@@ -991,6 +997,16 @@ public final class TouchControlsView extends View {
 
         mStickKnobX = dx;
         mStickKnobY = dy;
+
+        // Tick once when the stick reaches its outer edge, and re-arm after leaving it.
+        if (length >= 0.99f) {
+            if (!mStickAtEdge) {
+                mStickAtEdge = true;
+                Haptics.stickEdge(getContext());
+            }
+        } else if (length < 0.9f) {
+            mStickAtEdge = false;
+        }
 
         // Rescale outside the deadzone so the full range is usable.
         final float magnitude =
@@ -1040,6 +1056,7 @@ public final class TouchControlsView extends View {
         mStickPointerId = -1;
         mStickKnobX = 0.0f;
         mStickKnobY = 0.0f;
+        mStickAtEdge = false;
         updateStickDigitalMask(0);
         ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_X, 0.0f);
         ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_Y, 0.0f);

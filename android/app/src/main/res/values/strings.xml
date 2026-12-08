@@ -36,6 +36,8 @@
     <string name="controller_drum">Drum Controller</string>
     <string name="controller_stick">Arcade Stick</string>
     <string name="controller_dpad">D-Pad</string>
+    <string name="menu_haptics_on">Haptics: On</string>
+    <string name="menu_haptics_off">Haptics: Off</string>
     <string name="edit_reset">Reset</string>
     <string name="edit_hide">Hide</string>
     <string name="edit_show">Show</string>

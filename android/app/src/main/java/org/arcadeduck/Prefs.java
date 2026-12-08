@@ -85,6 +85,15 @@ public final class Prefs {
         get(context).edit().putBoolean("pause_on_background", value).apply();
     }
 
+    /** Whether touch controls and the Taiko drum vibrate. */
+    public static boolean getHaptics(Context context) {
+        return get(context).getBoolean("haptics", true);
+    }
+
+    public static void setHaptics(Context context, boolean value) {
+        get(context).edit().putBoolean("haptics", value).apply();
+    }
+
     /** Folder scanned for ROMs, or null if none was chosen yet. */
     public static String getRomFolder(Context context) {
         return get(context).getString("rom_folder", null);
