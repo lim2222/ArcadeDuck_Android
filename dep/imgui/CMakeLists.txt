@@ -19,9 +19,13 @@ set(SRCS
 add_library(imgui ${SRCS})
 target_include_directories(imgui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_include_directories(imgui INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(imgui PUBLIC Freetype::Freetype)
-# The official lunasvg release used on Android has no C wrapper, and SVG-in-font
-# rendering is disabled there (see imconfig.h).
-if(NOT ANDROID)
-  target_link_libraries(imgui PUBLIC lunasvg::lunasvg)
+if(USE_PLUTOSVG)
+  target_link_libraries(imgui PUBLIC Freetype::Freetype plutosvg::plutosvg)
+  target_compile_definitions(imgui PUBLIC "IMGUI_ENABLE_FREETYPE_PLUTOSVG")
+elseif(NOT ANDROID)
+  # The official lunasvg release used on Android has no C wrapper, and SVG-in-font
+  # rendering is disabled there (see imconfig.h).
+  target_link_libraries(imgui PUBLIC Freetype::Freetype lunasvg::lunasvg)
+else()
+  target_link_libraries(imgui PUBLIC Freetype::Freetype)
 endif()

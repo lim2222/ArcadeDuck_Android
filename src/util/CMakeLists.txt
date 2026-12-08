@@ -190,10 +190,15 @@ if(ENABLE_VULKAN OR APPLE)
     find_path(SHADERC_INCLUDE_DIR shaderc/shaderc.h REQUIRED)
     find_path(SPIRV_CROSS_INCLUDE_DIR spirv_cross/spirv_cross_c.h REQUIRED)
     target_include_directories(util PUBLIC ${SHADERC_INCLUDE_DIR} ${SPIRV_CROSS_INCLUDE_DIR})
+    # The shaderc shipped for Android does not have the extended debug-info API.
+    target_compile_definitions(util PRIVATE "SHADERC_STOCK_API")
   else()
     # shaderc is loaded dynamically to reduce module loads on startup.
     get_target_property(SHADERC_INCLUDE_DIR Shaderc::shaderc_shared INTERFACE_INCLUDE_DIRECTORIES)
     target_include_directories(util PUBLIC ${SHADERC_INCLUDE_DIR})
+    if(NOT SHADERC_HAS_EXTENDED_API)
+      target_compile_definitions(util PRIVATE "SHADERC_STOCK_API")
+    endif()
   endif()
 endif()
 
@@ -249,6 +254,7 @@ if(WIN32)
     win32_raw_input_source.h
     xinput_source.cpp
     xinput_source.h
+    wasapi_exclusive_audio_stream.cpp
   )
   target_link_libraries(util PRIVATE d3d12ma)
   target_link_libraries(util PRIVATE d3d11.lib d3d12.lib d3dcompiler.lib dxgi.lib winmm.lib Dwmapi.lib winhttp.lib)
@@ -291,6 +297,10 @@ else()
   target_link_libraries(util PRIVATE ${DBUS_LINK_LIBRARIES})
 
   if(LINUX)
+    target_sources(util PRIVATE
+      evdev_raw_input_source.cpp
+      evdev_raw_input_source.h
+    )
     target_link_libraries(util PRIVATE UDEV::UDEV)
   endif()
 endif()

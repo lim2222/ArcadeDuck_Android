@@ -1239,7 +1239,12 @@ std::unique_ptr<GPUDevice> GPUDevice::CreateDeviceForAPI(RenderAPI api)
   }
 }
 
-#if !defined(__ANDROID__) || defined(ENABLE_VULKAN)
+// Stock shaderc lacks shaderc_compilation_status_to_string() and the non-semantic debug info argument.
+#ifdef SHADERC_STOCK_API
+#define SHADERC_EXTENDED_FUNCTIONS(X)
+#else
+#define SHADERC_EXTENDED_FUNCTIONS(X) X(shaderc_compilation_status_to_string)
+#endif
 
 #define SHADERC_FUNCTIONS(X)                                                                                           \
   X(shaderc_compiler_initialize)                                                                                       \
@@ -1250,6 +1255,7 @@ std::unique_ptr<GPUDevice> GPUDevice::CreateDeviceForAPI(RenderAPI api)
   X(shaderc_compile_options_set_generate_debug_info)                                                                   \
   X(shaderc_compile_options_set_optimization_level)                                                                    \
   X(shaderc_compile_options_set_target_env)                                                                            \
+  SHADERC_EXTENDED_FUNCTIONS(X)                                                                                        \
   X(shaderc_compile_into_spv)                                                                                          \
   X(shaderc_result_release)                                                                                            \
   X(shaderc_result_get_length)                                                                                         \
@@ -1425,25 +1431,6 @@ void dyn_libs::CloseAll()
 #undef SPIRV_CROSS_FUNCTIONS
 #undef SHADERC_FUNCTIONS
 
-static const char* ShaderCompilationStatusToString(shaderc_compilation_status status)
-{
-  switch (status)
-  {
-    case shaderc_compilation_status_success:
-      return "success";
-    case shaderc_compilation_status_invalid_stage:
-      return "invalid stage";
-    case shaderc_compilation_status_compilation_error:
-      return "compilation error";
-    case shaderc_compilation_status_internal_error:
-      return "internal error";
-    case shaderc_compilation_status_null_result_object:
-      return "null result object";
-    default:
-      return "unknown";
-  }
-}
-
 bool GPUDevice::CompileGLSLShaderToVulkanSpv(GPUShaderStage stage, GPUShaderLanguage source_language,
                                              std::string_view source, const char* entry_point, bool optimization,
                                              bool nonsemantic_debug_info, DynamicHeapArray<u8>* out_binary,
@@ -1471,9 +1458,9 @@ bool GPUDevice::CompileGLSLShaderToVulkanSpv(GPUShaderStage stage, GPUShaderLang
 
   dyn_libs::shaderc_compile_options_set_source_language(options, shaderc_source_language_glsl);
   dyn_libs::shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, 0);
-#if defined(__ANDROID__)
-  // The shaderc shipped for Android does not have the extended debug-info signature.
-  dyn_libs::shaderc_compile_options_set_generate_debug_info(options);
+#ifdef SHADERC_STOCK_API
+  if (m_debug_device)
+    dyn_libs::shaderc_compile_options_set_generate_debug_info(options);
 #else
   dyn_libs::shaderc_compile_options_set_generate_debug_info(options, m_debug_device,
                                                             m_debug_device && nonsemantic_debug_info);
@@ -1489,10 +1476,13 @@ bool GPUDevice::CompileGLSLShaderToVulkanSpv(GPUShaderStage stage, GPUShaderLang
   if (status != shaderc_compilation_status_success)
   {
     const std::string_view errors(result ? dyn_libs::shaderc_result_get_error_message(result) : "null result object");
-    Error::SetStringFmt(error, "Failed to compile shader to SPIR-V: {}\n{}",
-                        ShaderCompilationStatusToString(status), errors);
-    ERROR_LOG("Failed to compile shader to SPIR-V: {}\n{}", ShaderCompilationStatusToString(status),
-              errors);
+#ifdef SHADERC_STOCK_API
+    const int status_desc = static_cast<int>(status);
+#else
+    const char* status_desc = dyn_libs::shaderc_compilation_status_to_string(status);
+#endif
+    Error::SetStringFmt(error, "Failed to compile shader to SPIR-V: {}\n{}", status_desc, errors);
+    ERROR_LOG("Failed to compile shader to SPIR-V: {}\n{}", status_desc, errors);
     DumpBadShader(source, errors);
   }
   else
@@ -1794,5 +1784,3 @@ std::unique_ptr<GPUShader> GPUDevice::TranspileAndCreateShaderFromSource(
 
   return CreateShaderFromSource(stage, target_language, dest_source, entry_point, out_binary, error);
 }
-
-#endif // !defined(__ANDROID__) || defined(ENABLE_VULKAN)

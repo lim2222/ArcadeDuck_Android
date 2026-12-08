@@ -87,10 +87,13 @@
 // Requires lunasvg headers to be available in the include path + program to be linked with the lunasvg library (not provided).
 // Only works in combination with IMGUI_ENABLE_FREETYPE.
 // (implementation is based on Freetype's rsvg-port.c which is licensed under CeCILL-C Free Software License Agreement)
+// IMGUI_ENABLE_FREETYPE_PLUTOSVG is defined by the build when using plutosvg instead.
+#ifndef IMGUI_ENABLE_FREETYPE_PLUTOSVG
 // The Android build uses the official lunasvg release, which does not provide
 // the C wrapper API this renderer needs, so SVG-in-font support is disabled there.
 #ifndef __ANDROID__
 #define IMGUI_ENABLE_FREETYPE_LUNASVG
+#endif
 #endif
 
 //---- Use stb_truetype to build and rasterize the font atlas (default)
