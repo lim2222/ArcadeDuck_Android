@@ -112,6 +112,7 @@ public final class TouchControlsView extends View {
     private int mLightgunFirePointerId = -1;
     private boolean mLightgunTriggerHeld;
     private boolean mLightgunSecondHeld;
+    private boolean mLightgunSecondLatched;
     private final Handler mLightgunHandler = new Handler(Looper.getMainLooper());
     private final Runnable mLightgunLongPress = this::onLightgunLongPress;
 
@@ -281,6 +282,7 @@ public final class TouchControlsView extends View {
         mLightgunFirePointerId = -1;
         mLightgunTriggerHeld = false;
         mLightgunSecondHeld = false;
+        mLightgunSecondLatched = false;
 
         invalidate();
     }
@@ -1198,12 +1200,19 @@ public final class TouchControlsView extends View {
     }
 
     private void onLightgunLongPress() {
-        if (mLightgunPointerId < 0 || mLightgunSecondHeld)
+        if (mLightgunPointerId < 0)
             return;
 
-        // Holding the trigger becomes button two (reload / cover).
-        setLightgunTrigger(false);
-        setLightgunSecond(true);
+        // Toggle button two, so a scope can stay open while aiming and shooting:
+        // a quick tap fires, another long press closes it again.
+        if (mLightgunSecondHeld) {
+            setLightgunSecond(false);
+            mLightgunSecondLatched = false;
+        } else {
+            setLightgunTrigger(false);
+            setLightgunSecond(true);
+            mLightgunSecondLatched = true;
+        }
     }
 
     private void releaseLightgun(int pointerId) {
@@ -1219,7 +1228,9 @@ public final class TouchControlsView extends View {
         mLightgunHandler.removeCallbacks(mLightgunLongPress);
         mLightgunPointerId = -1;
         setLightgunTrigger(false);
-        setLightgunSecond(false);
+        // A latched second button (scope) stays held until it is toggled off.
+        if (!mLightgunSecondLatched)
+            setLightgunSecond(false);
     }
 
     private int computeDPadMask(float x, float y) {
