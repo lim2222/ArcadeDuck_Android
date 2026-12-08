@@ -262,7 +262,7 @@ public:
   static constexpr u32 ARRAY_OFFSET = 36;
   static constexpr u32 ARRAY_SIZE = 512;
   static constexpr u32 PASSWORD_SIZE = 8;
-  static constexpr u32 PAGE_SIZE = 8;
+  static constexpr u32 AUTH_PAGE_SIZE = 8;
 
   static constexpr u8 REG_BCR1 = 0;
   static constexpr u8 REG_BCR2 = 1;

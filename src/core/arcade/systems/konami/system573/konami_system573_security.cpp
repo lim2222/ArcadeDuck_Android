@@ -655,14 +655,14 @@ bool X76F041::CommitPage()
   // In a program-only sector a page may only add bits.
   if ((SectorControl() & (X041_BCR_READ_ONLY | X041_BCR_PROGRAM_ONLY)) == X041_BCR_PROGRAM_ONLY)
   {
-    for (u32 i = 0; i < PAGE_SIZE; i++)
+    for (u32 i = 0; i < AUTH_PAGE_SIZE; i++)
     {
       if ((m_image[ARRAY_OFFSET + ArrayIndex(i)] & ~m_buffer[i]) != 0)
         return false;
     }
   }
 
-  for (u32 i = 0; i < PAGE_SIZE; i++)
+  for (u32 i = 0; i < AUTH_PAGE_SIZE; i++)
   {
     u8& cell = m_image[ARRAY_OFFSET + ArrayIndex(i)];
     if (cell != m_buffer[i])
@@ -700,7 +700,7 @@ bool X76F041::OnReceivedByte(u8 value)
 
     case Phase::WritePage:
       m_buffer[m_index++] = value;
-      if (m_index < PAGE_SIZE)
+      if (m_index < AUTH_PAGE_SIZE)
         return true;
       m_index = 0;
       return CommitPage();
@@ -1444,7 +1444,7 @@ bool X76F041::DoDeviceState(StateWrapper& sw)
     {
       case Phase::Password:
       case Phase::WritePage:
-        return m_index < PAGE_SIZE;
+        return m_index < AUTH_PAGE_SIZE;
       case Phase::ProgramPassword:
         return m_index < 2 * PASSWORD_SIZE;
       case Phase::WriteRegisters:

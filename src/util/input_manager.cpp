@@ -1484,7 +1484,8 @@ std::vector<PointerDeviceInfo> InputManager::EnumeratePointerDevices()
 #ifdef _WIN32
   // Raw Input device discovery does not require the event source to be initialized.
   return InputSource::CreateWin32RawInputSource()->EnumeratePointerDevices();
-#elif defined(__linux__)
+#elif defined(__linux__) && !defined(__ANDROID__)
+  // Android has no libudev/evdev access; pointers come from the touch screen.
   return InputSource::CreateEvdevRawInputSource()->EnumeratePointerDevices();
 #else
   return {};
@@ -1622,7 +1623,7 @@ void InputManager::ReloadSources(SettingsInterface& si, std::unique_lock<std::mu
   UpdateInputSourceState(si, settings_lock, InputSourceType::XInput, &InputSource::CreateXInputSource);
   UpdateInputSourceState(si, settings_lock, InputSourceType::RawInput, &InputSource::CreateWin32RawInputSource);
 #endif
-#ifdef __linux__
+#if defined(__linux__) && !defined(__ANDROID__)
   UpdateInputSourceState(si, settings_lock, InputSourceType::RawInput, &InputSource::CreateEvdevRawInputSource);
 #endif
   UpdateInputSourceState(si, settings_lock, InputSourceType::SDL, &InputSource::CreateSDLSource);

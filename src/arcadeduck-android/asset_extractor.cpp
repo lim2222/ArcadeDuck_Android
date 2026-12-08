@@ -24,7 +24,7 @@ namespace {
 
 // Bump when the set of bundled assets changes, so an existing extraction is
 // refreshed instead of being reused.
-constexpr const char* ASSET_CACHE_VERSION = "3";
+constexpr const char* ASSET_CACHE_VERSION = "4";
 constexpr const char* ASSET_CACHE_MARKER = ".arcadeduck_assets";
 
 bool IsCacheCurrent(const std::string& dest_root)
