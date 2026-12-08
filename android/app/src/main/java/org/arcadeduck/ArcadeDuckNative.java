@@ -104,6 +104,9 @@ public final class ArcadeDuckNative {
     /** Sets the absolute light gun aim position, normalized to the game window. */
     public static native void setPointerPosition(float x, float y);
 
+    /** Sets the picture aspect: 0 = 4:3, 1 = 16:9, 2 = fill the window. */
+    public static native void setDisplayAspectRatio(int index);
+
     /**
      * Scans a directory for recognized ROM archives. Each record is tab-separated:
      * path, id, title, system, manufacturer, year, genre, status.

@@ -497,6 +497,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void applyNativePreferences() {
         ArcadeDuckNative.setRendererPreference(Prefs.getRenderer(this));
         ArcadeDuckNative.setResolutionScale(Prefs.getResolutionScale(this));
+        ArcadeDuckNative.setDisplayAspectRatio(Prefs.getAspectRatio(this));
         ArcadeDuckNative.setVolume(Prefs.getVolume(this));
         ArcadeDuckNative.setMuted(Prefs.getMuted(this));
     }

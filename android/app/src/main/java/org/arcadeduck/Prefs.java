@@ -61,6 +61,15 @@ public final class Prefs {
         get(context).edit().putInt("resolution_scale", value).apply();
     }
 
+    /** Picture aspect: 0 = 4:3, 1 = 16:9, 2 = fill the window. */
+    public static int getAspectRatio(Context context) {
+        return get(context).getInt("aspect_ratio", 0);
+    }
+
+    public static void setAspectRatio(Context context, int value) {
+        get(context).edit().putInt("aspect_ratio", value).apply();
+    }
+
     public static int getTouchScale(Context context) {
         return get(context).getInt("touch_scale", DEFAULT_TOUCH_SCALE);
     }

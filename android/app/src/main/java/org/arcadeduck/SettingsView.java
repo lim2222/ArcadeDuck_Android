@@ -89,6 +89,12 @@ public final class SettingsView extends FrameLayout {
         addDivider(displayCard);
         addSeekRow(displayCard, getResources().getString(R.string.touch_alpha), 20, 100,
                    Prefs.getTouchAlpha(context), "%", value -> Prefs.setTouchAlpha(context, value));
+        addDivider(displayCard);
+        addChoiceRow(displayCard, getResources().getString(R.string.aspect_ratio),
+                     new String[]{getResources().getString(R.string.aspect_4_3),
+                                  getResources().getString(R.string.aspect_16_9),
+                                  getResources().getString(R.string.aspect_fullscreen)},
+                     Prefs.getAspectRatio(context), index -> Prefs.setAspectRatio(context, index));
 
         // Emulation.
         addSection(content, getResources().getString(R.string.section_emulation));

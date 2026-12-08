@@ -68,6 +68,10 @@
     <string name="mute">Mute</string>
     <string name="touch_scale">Touch control size</string>
     <string name="touch_alpha">Touch control opacity</string>
+    <string name="aspect_ratio">Aspect ratio</string>
+    <string name="aspect_4_3">4:3</string>
+    <string name="aspect_16_9">16:9</string>
+    <string name="aspect_fullscreen">Fullscreen</string>
     <string name="renderer">Renderer</string>
     <string name="renderer_gl">OpenGL ES</string>
     <string name="renderer_vk">Vulkan</string>

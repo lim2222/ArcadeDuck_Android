@@ -66,6 +66,9 @@ void SetRendererPreference(s32 renderer);
 /// Aligns the game picture to the top of the window (true) or centers it (false).
 void SetDisplayAlignment(bool top);
 
+/// Sets the picture aspect: 0 = 4:3, 1 = 16:9, 2 = fill the window.
+void SetDisplayAspectRatio(s32 index);
+
 /// Sets the absolute light gun aim position, normalized to the game window.
 void SetPointerPosition(float x, float y);
 

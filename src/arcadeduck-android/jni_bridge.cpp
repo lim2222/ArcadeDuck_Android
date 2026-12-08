@@ -160,6 +160,13 @@ extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setPointe
   AndroidHost::SetPointerPosition(x, y);
 }
 
+extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setDisplayAspectRatio(JNIEnv* env,
+                                                                                            jclass clazz,
+                                                                                            jint index)
+{
+  AndroidHost::SetDisplayAspectRatio(index);
+}
+
 extern "C" JNIEXPORT jobjectArray JNICALL Java_org_arcadeduck_ArcadeDuckNative_getGameLibrary(
   JNIEnv* env, jclass clazz, jstring roms_directory)
 {

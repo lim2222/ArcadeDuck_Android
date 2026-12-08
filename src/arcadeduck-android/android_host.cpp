@@ -661,6 +661,24 @@ void SetPointerPosition(float x, float y)
   ArcadeInput::SetPointerAbsolutePosition(0, x, y);
 }
 
+void SetDisplayAspectRatio(s32 index)
+{
+  if (!s_thread_started.load() || s_thread_exit.load())
+    return;
+
+  const DisplayAspectRatio ratio = (index == 1) ? DisplayAspectRatio::R16_9 :
+                                   (index == 2) ? DisplayAspectRatio::MatchWindow :
+                                                 DisplayAspectRatio::R4_3;
+  RunTask(
+    [ratio]() {
+      g_settings.display_aspect_ratio = ratio;
+      // Keep it across boots too: LoadSettings() re-reads the base layer.
+      s_base_settings_interface->SetStringValue("Display", "AspectRatio",
+                                                Settings::GetDisplayAspectRatioName(ratio));
+    },
+    true);
+}
+
 void Shutdown()
 {
   if (!s_thread_started.load())
