@@ -13,6 +13,8 @@ import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.MotionEvent;
 import android.view.View;
 
@@ -38,9 +40,11 @@ public final class TouchControlsView extends View {
         void onControlSelected(int button);
     }
 
-    private static final int NUM_CONTROLS = 14;
+    private static final int NUM_CONTROLS = 15;
     private static final int STICK = 12;
     private static final int TATACON = 13;
+    private static final int LIGHTGUN = 14;
+    private static final long LIGHTGUN_LONG_PRESS_MS = 300L;
     private static final float STICK_DEADZONE = 0.12f;
     private static final float TATACON_ASPECT = 1900.0f / 1216.0f;
     private static final int PRESSED_FILL_COLOR = 0xCCFFD24A;
@@ -103,6 +107,14 @@ public final class TouchControlsView extends View {
     // Taiko drum.
     private TaikoDrum mTaikoDrum;
 
+    // Touch light gun.
+    private int mLightgunPointerId = -1;
+    private int mLightgunFirePointerId = -1;
+    private boolean mLightgunTriggerHeld;
+    private boolean mLightgunSecondHeld;
+    private final Handler mLightgunHandler = new Handler(Looper.getMainLooper());
+    private final Runnable mLightgunLongPress = this::onLightgunLongPress;
+
     private float mControlScale = 1.0f;
     private float mControlAlpha = 1.0f;
 
@@ -160,6 +172,8 @@ public final class TouchControlsView extends View {
                 return "";
             case TATACON:
                 return "";
+            case LIGHTGUN:
+                return "";
             default:
                 return Integer.toString(button - VirtualPad.BUTTON_1 + 1);
         }
@@ -179,6 +193,8 @@ public final class TouchControlsView extends View {
                 return "Stick";
             case TATACON:
                 return "Taiko drum";
+            case LIGHTGUN:
+                return "Touch lightgun";
             default:
                 return "Button " + (button - VirtualPad.BUTTON_1 + 1);
         }
@@ -192,6 +208,7 @@ public final class TouchControlsView extends View {
     public static final int CONTROLLER_DRUM = 0;
     public static final int CONTROLLER_STICK = 1;
     public static final int CONTROLLER_DPAD = 2;
+    public static final int CONTROLLER_LIGHTGUN = 3;
 
     /**
      * Shows only the controls of one controller type: drum (Tatacon, Start, Coin), arcade stick
@@ -217,6 +234,14 @@ public final class TouchControlsView extends View {
                 break;
 
             case CONTROLLER_DPAD:
+                mItemVisible[STICK] = false;
+                mItemVisible[TATACON] = false;
+                break;
+
+            case CONTROLLER_LIGHTGUN:
+                // Only the aiming surface (invisible) plus Start and Coin.
+                for (int i = VirtualPad.UP; i <= VirtualPad.BUTTON_6; i++)
+                    mItemVisible[editGroupOf(i)] = false;
                 mItemVisible[STICK] = false;
                 mItemVisible[TATACON] = false;
                 break;
@@ -250,6 +275,13 @@ public final class TouchControlsView extends View {
         mStickAtEdge = false;
         ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_X, 0.0f);
         ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_Y, 0.0f);
+
+        mLightgunHandler.removeCallbacks(mLightgunLongPress);
+        mLightgunPointerId = -1;
+        mLightgunFirePointerId = -1;
+        mLightgunTriggerHeld = false;
+        mLightgunSecondHeld = false;
+
         invalidate();
     }
 
@@ -512,6 +544,11 @@ public final class TouchControlsView extends View {
             mNormX[TATACON] = 0.5f;
             mNormY[TATACON] = 0.5f;
             mItemScale[TATACON] = 1.0f;
+
+            // Touch light gun aiming surface: the whole screen by default.
+            mNormX[LIGHTGUN] = 0.5f;
+            mNormY[LIGHTGUN] = 0.5f;
+            mItemScale[LIGHTGUN] = 1.0f;
         }
 
         // D-pad: the four arms are laid out around one shared center and scale.
@@ -584,6 +621,18 @@ public final class TouchControlsView extends View {
         tatacon.textSize = 0.0f;
         mTaikoDrum.setArea(new Rect(Math.round(tatacon.bounds.left), Math.round(tatacon.bounds.top),
                                     Math.round(tatacon.bounds.right), Math.round(tatacon.bounds.bottom)));
+
+        // Touch light gun: an invisible aiming surface, full screen by default.
+        final Control lightgun = mControls[LIGHTGUN];
+        lightgun.circle = false;
+        final float lightgunScale = mItemScale[LIGHTGUN];
+        final float lightgunHalfWidth = width * 0.5f * lightgunScale;
+        final float lightgunHalfHeight = height * 0.5f * lightgunScale;
+        final float lightgunCx = mNormX[LIGHTGUN] * width;
+        final float lightgunCy = mNormY[LIGHTGUN] * height;
+        lightgun.bounds.set(lightgunCx - lightgunHalfWidth, lightgunCy - lightgunHalfHeight,
+                            lightgunCx + lightgunHalfWidth, lightgunCy + lightgunHalfHeight);
+        lightgun.textSize = 0.0f;
     }
 
     private int withItemAlpha(int color, int index) {
@@ -648,6 +697,15 @@ public final class TouchControlsView extends View {
 
             drawControlLabel(canvas, control, control.pressed ? Color.BLACK : Color.WHITE);
             drawMarginOutline(canvas, i);
+        }
+
+        // The aiming surface is invisible during play; outline it while editing.
+        if (mEditMode) {
+            final Control lightgun = mControls[LIGHTGUN];
+            mStrokePaint.setColor(
+                withItemAlpha((mSelectedButton == LIGHTGUN) ? 0xFFFFC94A : 0x55FFFFFF, LIGHTGUN));
+            mStrokePaint.setStrokeWidth(dp((mSelectedButton == LIGHTGUN) ? 3 : 1.5f));
+            canvas.drawRect(lightgun.bounds, mStrokePaint);
         }
     }
 
@@ -787,6 +845,7 @@ public final class TouchControlsView extends View {
                 setPointerButtonMask(pointerId, 0);
                 releaseDPad(pointerId);
                 releaseStick(pointerId);
+                releaseLightgun(pointerId);
                 return true;
             }
 
@@ -806,6 +865,14 @@ public final class TouchControlsView extends View {
             updateStick(x, y);
             return true;
         }
+
+        // A pointer that is aiming the light gun keeps doing so until it is released.
+        if (mLightgunPointerId == pointerId) {
+            updateLightgun(x, y);
+            return true;
+        }
+        if (mLightgunFirePointerId == pointerId)
+            return true;
 
         // A point inside a button's own shape is exclusive: only that button fires.
         final int core = hitTestButtons(x, y);
@@ -837,6 +904,31 @@ public final class TouchControlsView extends View {
             final int mask = computeDPadMask(x, y);
             setDPadMask(pointerId, mask);
             return true;
+        }
+
+        // Aiming surface, checked last so real controls stay reachable on top of it.
+        if (mItemVisible[LIGHTGUN] && isInsideLightgun(x, y)) {
+            setPointerButtonMask(pointerId, 0);
+
+            if (mLightgunPointerId < 0) {
+                mLightgunPointerId = pointerId;
+                updateLightgun(x, y);
+                if (Prefs.getLightgunLongPress(getContext())) {
+                    // Tap shoots; holding switches to button two.
+                    setLightgunTrigger(true);
+                    mLightgunHandler.removeCallbacks(mLightgunLongPress);
+                    mLightgunHandler.postDelayed(mLightgunLongPress, LIGHTGUN_LONG_PRESS_MS);
+                }
+                // Without the option the aiming finger does not shoot: a second
+                // finger on the screen fires instead.
+                return true;
+            }
+
+            if (!Prefs.getLightgunLongPress(getContext()) && mLightgunFirePointerId < 0) {
+                mLightgunFirePointerId = pointerId;
+                setLightgunTrigger(true);
+                return true;
+            }
         }
 
         releaseDPad(pointerId);
@@ -1063,6 +1155,73 @@ public final class TouchControlsView extends View {
         invalidate();
     }
 
+    // --- Touch light gun ---
+    // Behavior adapted from MAME4droid's TouchLightgun
+    // (Copyright (C) David Valdeita (Seleuco), GPL-2.0-or-later).
+
+    private boolean isInsideLightgun(float x, float y) {
+        return mControls[LIGHTGUN].bounds.contains(x, y);
+    }
+
+    private void updateLightgun(float x, float y) {
+        final Control control = mControls[LIGHTGUN];
+        if (control.bounds.width() <= 0.0f || control.bounds.height() <= 0.0f)
+            return;
+
+        final float nx = clamp((x - control.bounds.left) / control.bounds.width(), 0.0f, 1.0f);
+        float ny = clamp((y - control.bounds.top) / control.bounds.height(), 0.0f, 1.0f);
+        // Aiming at the bottom edge reloads the gun in games with off-screen reload.
+        if (Prefs.getLightgunBottomReload(getContext()) && ny >= 0.85f)
+            ny = 1.1f;
+
+        ArcadeDuckNative.setPointerPosition(nx, ny);
+    }
+
+    private void setLightgunTrigger(boolean pressed) {
+        if (mLightgunTriggerHeld == pressed)
+            return;
+        mLightgunTriggerHeld = pressed;
+        if (pressed)
+            pressControl(VirtualPad.BUTTON_1);
+        else
+            releaseControl(VirtualPad.BUTTON_1);
+    }
+
+    private void setLightgunSecond(boolean pressed) {
+        if (mLightgunSecondHeld == pressed)
+            return;
+        mLightgunSecondHeld = pressed;
+        if (pressed)
+            pressControl(VirtualPad.BUTTON_2);
+        else
+            releaseControl(VirtualPad.BUTTON_2);
+    }
+
+    private void onLightgunLongPress() {
+        if (mLightgunPointerId < 0 || mLightgunSecondHeld)
+            return;
+
+        // Holding the trigger becomes button two (reload / cover).
+        setLightgunTrigger(false);
+        setLightgunSecond(true);
+    }
+
+    private void releaseLightgun(int pointerId) {
+        if (mLightgunFirePointerId == pointerId) {
+            mLightgunFirePointerId = -1;
+            setLightgunTrigger(false);
+            return;
+        }
+
+        if (mLightgunPointerId != pointerId)
+            return;
+
+        mLightgunHandler.removeCallbacks(mLightgunLongPress);
+        mLightgunPointerId = -1;
+        setLightgunTrigger(false);
+        setLightgunSecond(false);
+    }
+
     private int computeDPadMask(float x, float y) {
         final float cx = mControls[VirtualPad.UP].bounds.centerX();
         final float cy = mControls[VirtualPad.LEFT].bounds.centerY();
@@ -1151,7 +1310,7 @@ public final class TouchControlsView extends View {
         // Small controls first: the drum covers a large area and must not steal
         // touches from buttons placed on top of it.
         for (int i = mControls.length - 1; i >= 0; i--) {
-            if (i == TATACON)
+            if (i == TATACON || i == LIGHTGUN)
                 continue;
 
             final Control control = mControls[i];
@@ -1170,6 +1329,10 @@ public final class TouchControlsView extends View {
         // its rectangle.
         if (isInsideTataconShape(x, y))
             return TATACON;
+
+        // The aiming surface is the lowest layer.
+        if (mControls[LIGHTGUN].bounds.contains(x, y))
+            return LIGHTGUN;
 
         return -1;
     }

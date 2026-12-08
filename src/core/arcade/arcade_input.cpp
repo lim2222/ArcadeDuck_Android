@@ -550,7 +550,7 @@ void OnPointerMove(u32 port_index, InputBindingKey key, float delta)
   }
 }
 
-void OnPointerAbsolute(u32 port_index, float x, float y)
+void ApplyAbsolutePointer(u32 port_index, float x, float y)
 {
   std::lock_guard<std::mutex> lock(s_mutex);
   PortState& port = s_ports[port_index];
@@ -689,8 +689,7 @@ void AddStickAxisBindings(SettingsInterface& si, const std::string& section, u32
 
 } // namespace
 
-void SetLightgunViewport(float left, float top, float right, float bottom, float border_x, float border_y)
-{
+void SetLightgunViewport(float left, float top, float right, float bottom, float border_x, float border_y){
   std::lock_guard<std::mutex> lock(s_mutex);
   s_lightgun_viewport_left = left;
   s_lightgun_viewport_top = top;
@@ -698,6 +697,11 @@ void SetLightgunViewport(float left, float top, float right, float bottom, float
   s_lightgun_viewport_bottom = bottom;
   s_lightgun_viewport_border_x = border_x;
   s_lightgun_viewport_border_y = border_y;
+}
+
+void SetPointerAbsolutePosition(u32 port_index, float x, float y)
+{
+  ApplyAbsolutePointer(port_index, x, y);
 }
 
 void ResyncWindowedPointer(float x, float y)
@@ -1053,7 +1057,7 @@ void RegisterBindings(SettingsInterface& binding_si, SettingsInterface& operator
     else if (state.input_mode == "NativeRawInputDevice" && state.type == Arcade::ArcadeControllerType::Lightgun)
     {
       InputManager::AddPointerAbsoluteCallback(si.GetStringValue(section.c_str(), "PhysicalDevice", ""),
-                                               [port](float x, float y) { OnPointerAbsolute(port, x, y); });
+                                               [port](float x, float y) { ApplyAbsolutePointer(port, x, y); });
     }
   }
 }

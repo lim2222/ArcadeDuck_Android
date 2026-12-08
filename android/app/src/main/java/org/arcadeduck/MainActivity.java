@@ -84,6 +84,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView mControllerDrumButton;
     private TextView mControllerStickButton;
     private TextView mControllerDpadButton;
+    private TextView mControllerLightgunButton;
+    private TextView mLightgunLongPressButton;
+    private TextView mLightgunBottomReloadButton;
     private TextView mHapticsButton;
 
     private int mVolume;
@@ -223,6 +226,32 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         stylePresetButton(mControllerDrumButton, preset == TouchControlsView.CONTROLLER_DRUM);
         stylePresetButton(mControllerStickButton, preset == TouchControlsView.CONTROLLER_STICK);
         stylePresetButton(mControllerDpadButton, preset == TouchControlsView.CONTROLLER_DPAD);
+        stylePresetButton(mControllerLightgunButton, preset == TouchControlsView.CONTROLLER_LIGHTGUN);
+    }
+
+    private void toggleLightgunLongPress() {
+        Prefs.setLightgunLongPress(this, !Prefs.getLightgunLongPress(this));
+        updateLightgunButtons();
+    }
+
+    private void toggleLightgunBottomReload() {
+        Prefs.setLightgunBottomReload(this, !Prefs.getLightgunBottomReload(this));
+        updateLightgunButtons();
+    }
+
+    private void updateLightgunButtons() {
+        if (mLightgunLongPressButton != null) {
+            mLightgunLongPressButton.setText(getString(
+                R.string.lightgun_option,
+                Prefs.getLightgunLongPress(this) ? "\u2611" : "\u2610",
+                getString(R.string.lightgun_long_press)));
+        }
+        if (mLightgunBottomReloadButton != null) {
+            mLightgunBottomReloadButton.setText(getString(
+                R.string.lightgun_option,
+                Prefs.getLightgunBottomReload(this) ? "\u2611" : "\u2610",
+                getString(R.string.lightgun_bottom_reload)));
+        }
     }
 
     private void stylePresetButton(TextView button, boolean active) {
@@ -517,6 +546,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             addMenuAction(content, R.string.controller_stick, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_STICK));
         mControllerDpadButton =
             addMenuAction(content, R.string.controller_dpad, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_DPAD));
+        mControllerLightgunButton =
+            addMenuAction(content, R.string.controller_lightgun, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_LIGHTGUN));
+        mLightgunLongPressButton =
+            addMenuAction(content, R.string.lightgun_long_press, false, v -> toggleLightgunLongPress());
+        mLightgunBottomReloadButton =
+            addMenuAction(content, R.string.lightgun_bottom_reload, false, v -> toggleLightgunBottomReload());
+        updateLightgunButtons();
+
         mHapticsButton = addMenuAction(content, R.string.menu_haptics_on, false, v -> toggleHaptics());
         updateHapticsButton();
 

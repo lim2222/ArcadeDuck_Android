@@ -66,6 +66,9 @@ void SetRendererPreference(s32 renderer);
 /// Aligns the game picture to the top of the window (true) or centers it (false).
 void SetDisplayAlignment(bool top);
 
+/// Sets the absolute light gun aim position, normalized to the game window.
+void SetPointerPosition(float x, float y);
+
 /// Sets the GPU resolution scale used by the next boot (1-16).
 void SetResolutionScale(s32 scale);
 

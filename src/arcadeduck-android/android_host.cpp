@@ -639,8 +639,7 @@ void SetResolutionScale(s32 scale)
 }
 
 void SetDisplayAlignment(bool top)
-{
-  if (!s_thread_started.load() || s_thread_exit.load())
+{  if (!s_thread_started.load() || s_thread_exit.load())
     return;
 
   RunTask(
@@ -652,6 +651,12 @@ void SetDisplayAlignment(bool top)
                                                 Settings::GetDisplayAlignmentName(alignment));
     },
     true);
+}
+
+void SetPointerPosition(float x, float y)
+{
+  // ArcadeInput guards its state with its own mutex, so this is safe from the UI thread.
+  ArcadeInput::SetPointerAbsolutePosition(0, x, y);
 }
 
 void Shutdown()

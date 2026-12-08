@@ -94,6 +94,24 @@ public final class Prefs {
         get(context).edit().putBoolean("haptics", value).apply();
     }
 
+    /** Touch light gun: holding the trigger switches to button two. */
+    public static boolean getLightgunLongPress(Context context) {
+        return get(context).getBoolean("lightgun_long_press", true);
+    }
+
+    public static void setLightgunLongPress(Context context, boolean value) {
+        get(context).edit().putBoolean("lightgun_long_press", value).apply();
+    }
+
+    /** Touch light gun: aiming at the bottom of the screen reloads. */
+    public static boolean getLightgunBottomReload(Context context) {
+        return get(context).getBoolean("lightgun_bottom_reload", true);
+    }
+
+    public static void setLightgunBottomReload(Context context, boolean value) {
+        get(context).edit().putBoolean("lightgun_bottom_reload", value).apply();
+    }
+
     /** Folder scanned for ROMs, or null if none was chosen yet. */
     public static String getRomFolder(Context context) {
         return get(context).getString("rom_folder", null);

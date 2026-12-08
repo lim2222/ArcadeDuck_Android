@@ -58,6 +58,10 @@ bool DoTrackballState(StateWrapper& sw);
 void SetOperatorServiceMinimumHold(u32 milliseconds);
 LightgunPresentationState GetLightgunPresentationState();
 void SetLightgunViewport(float left, float top, float right, float bottom, float border_x, float border_y);
+
+/// Feeds an absolute pointer position (normalized window coordinates) to a light gun port.
+void SetPointerAbsolutePosition(u32 port_index, float x, float y);
+
 void ResyncWindowedPointer(float x, float y);
 void Update();
 

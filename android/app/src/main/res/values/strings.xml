@@ -36,6 +36,10 @@
     <string name="controller_drum">Drum Controller</string>
     <string name="controller_stick">Arcade Stick</string>
     <string name="controller_dpad">D-Pad</string>
+    <string name="controller_lightgun">Touch Lightgun</string>
+    <string name="lightgun_long_press">Long press = Button 2</string>
+    <string name="lightgun_bottom_reload">Bottom = Reload</string>
+    <string name="lightgun_option">%1$s %2$s</string>
     <string name="menu_haptics_on">Haptics: On</string>
     <string name="menu_haptics_off">Haptics: Off</string>
     <string name="edit_reset">Reset</string>

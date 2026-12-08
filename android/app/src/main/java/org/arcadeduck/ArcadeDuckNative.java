@@ -101,6 +101,9 @@ public final class ArcadeDuckNative {
     /** Aligns the game picture to the top of the window (true) or centers it (false). */
     public static native void setDisplayAlignment(boolean top);
 
+    /** Sets the absolute light gun aim position, normalized to the game window. */
+    public static native void setPointerPosition(float x, float y);
+
     /**
      * Scans a directory for recognized ROM archives. Each record is tab-separated:
      * path, id, title, system, manufacturer, year, genre, status.
