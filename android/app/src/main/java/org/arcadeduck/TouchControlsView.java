@@ -660,8 +660,10 @@ public final class TouchControlsView extends View {
         if (mEditMode)
             return handleEditTouch(event);
 
-        // The Taiko drum tracks its own pointers (with its own retrigger logic).
-        mTaikoDrum.handleMotion(event, this::isOverControl);
+        // The Taiko drum tracks its own pointers (with its own retrigger logic). It must be
+        // invisible to touches as well when hidden, not just skipped while drawing.
+        if (mItemVisible[TATACON])
+            mTaikoDrum.handleMotion(event, this::isOverControl);
 
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
