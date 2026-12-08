@@ -2449,6 +2449,11 @@ bool VulkanDevice::BeginPresent(bool frame_skip, u32 clear_color)
   // Previous frame needs to be presented before we can acquire the swap chain.
   WaitForPresentComplete();
 
+  // Rotation can change the surface extent without a window update reaching us.
+  if (!m_swap_chain->CheckForResize())
+    return false;
+  m_window_info = m_swap_chain->GetWindowInfo();
+
   // Check if the device was lost.
   if (CheckLastSubmitFail())
   {

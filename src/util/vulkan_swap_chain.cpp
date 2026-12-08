@@ -380,6 +380,11 @@ bool VulkanSwapChain::CreateSwapChain()
   size.height =
     std::clamp(size.height, surface_capabilities.minImageExtent.height, surface_capabilities.maxImageExtent.height);
 
+  // Remember the real extent: it can differ from the window info after a rotation.
+  m_extent = size;
+  m_window_info.surface_width = size.width;
+  m_window_info.surface_height = size.height;
+
   // Prefer identity transform if possible
   VkSurfaceTransformFlagBitsKHR transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
   if (!(surface_capabilities.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR))
@@ -671,6 +676,26 @@ bool VulkanSwapChain::ResizeSwapChain(u32 new_width, u32 new_height, float new_s
   }
 
   return true;
+}
+
+bool VulkanSwapChain::CheckForResize()
+{
+  VkSurfaceCapabilitiesKHR capabilities;
+  const VkResult res = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
+    VulkanDevice::GetInstance().GetVulkanPhysicalDevice(), m_surface, &capabilities);
+  if (res != VK_SUCCESS)
+    return true;
+
+  const VkExtent2D extent = capabilities.currentExtent;
+  if (extent.width == 0 || extent.height == 0)
+    return true;
+
+  if (extent.width == m_extent.width && extent.height == m_extent.height)
+    return true;
+
+  VERBOSE_LOG("Swap chain extent changed from {}x{} to {}x{}, recreating", m_extent.width, m_extent.height,
+              extent.width, extent.height);
+  return ResizeSwapChain(extent.width, extent.height, m_window_info.surface_scale);
 }
 
 bool VulkanSwapChain::SetPresentMode(VkPresentModeKHR present_mode)

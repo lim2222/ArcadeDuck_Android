@@ -80,6 +80,9 @@ public:
   bool RecreateSurface(const WindowInfo& new_wi);
   bool ResizeSwapChain(u32 new_width = 0, u32 new_height = 0, float new_scale = 1.0f);
 
+  // Recreates the swap chain if the surface's extent no longer matches (e.g. after a rotation).
+  bool CheckForResize();
+
   // Change vsync enabled state. This may fail as it causes a swapchain recreation.
   bool SetPresentMode(VkPresentModeKHR present_mode);
 
@@ -113,6 +116,7 @@ private:
 
   VkSurfaceKHR m_surface = VK_NULL_HANDLE;
   VkSwapchainKHR m_swap_chain = VK_NULL_HANDLE;
+  VkExtent2D m_extent = {};
 
   std::vector<Image> m_images;
   std::array<ImageSemaphores, NUM_SEMAPHORES> m_semaphores = {};
