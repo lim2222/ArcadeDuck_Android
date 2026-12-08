@@ -67,8 +67,12 @@ if(ENABLE_WAYLAND)
 endif()
 
 if(ENABLE_VULKAN)
-  find_package(Shaderc REQUIRED)
-  find_package(spirv_cross_c_shared REQUIRED)
+  # Android loads shaderc from the APK at runtime and only needs its headers,
+  # which src/util/CMakeLists.txt finds in the deps prefix.
+  if(NOT ANDROID)
+    find_package(Shaderc REQUIRED)
+    find_package(spirv_cross_c_shared REQUIRED)
+  endif()
 
   if(LINUX)
     # We need to add the rpath for shaderc to the executable.

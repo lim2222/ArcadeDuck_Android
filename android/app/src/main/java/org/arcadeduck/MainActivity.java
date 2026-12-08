@@ -394,7 +394,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     /** Applies the persisted settings to the native layer. Must run on the native thread. */
     private void applyNativePreferences() {
-        ArcadeDuckNative.setRendererPreference(Prefs.getSoftwareRenderer(this));
+        ArcadeDuckNative.setRendererPreference(Prefs.getRenderer(this));
         ArcadeDuckNative.setResolutionScale(Prefs.getResolutionScale(this));
         ArcadeDuckNative.setVolume(Prefs.getVolume(this));
         ArcadeDuckNative.setMuted(Prefs.getMuted(this));

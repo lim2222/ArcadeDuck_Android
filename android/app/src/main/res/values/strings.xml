@@ -58,6 +58,7 @@
     <string name="touch_alpha">Touch control opacity</string>
     <string name="renderer">Renderer</string>
     <string name="renderer_gl">OpenGL ES</string>
+    <string name="renderer_vk">Vulkan</string>
     <string name="renderer_sw">Software</string>
     <string name="resolution_scale">Resolution scale</string>
     <string name="pause_on_background">Pause in background</string>

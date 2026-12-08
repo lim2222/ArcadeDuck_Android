@@ -21,10 +21,10 @@
 
 #include "fmt/format.h"
 #include "imgui.h"
-#if !defined(__ANDROID__)
-// Shaderc and SPIRV-Cross are only used to transpile shaders for the Vulkan,
-// Metal and D3D backends. The Android build uses OpenGL ES and generates
-// GLSL ES directly, and the NDK does not provide these libraries.
+#if !defined(__ANDROID__) || defined(ENABLE_VULKAN)
+// Shaderc and SPIRV-Cross are used to transpile shaders for the Vulkan,
+// Metal and D3D backends. The Android OpenGL ES renderer generates GLSL ES
+// directly, but the Android Vulkan renderer needs Shaderc as well.
 #include "shaderc/shaderc.h"
 #include "spirv_cross/spirv_cross_c.h"
 #endif
@@ -1239,7 +1239,7 @@ std::unique_ptr<GPUDevice> GPUDevice::CreateDeviceForAPI(RenderAPI api)
   }
 }
 
-#if !defined(__ANDROID__)
+#if !defined(__ANDROID__) || defined(ENABLE_VULKAN)
 
 #define SHADERC_FUNCTIONS(X)                                                                                           \
   X(shaderc_compiler_initialize)                                                                                       \
@@ -1250,7 +1250,6 @@ std::unique_ptr<GPUDevice> GPUDevice::CreateDeviceForAPI(RenderAPI api)
   X(shaderc_compile_options_set_generate_debug_info)                                                                   \
   X(shaderc_compile_options_set_optimization_level)                                                                    \
   X(shaderc_compile_options_set_target_env)                                                                            \
-  X(shaderc_compilation_status_to_string)                                                                              \
   X(shaderc_compile_into_spv)                                                                                          \
   X(shaderc_result_release)                                                                                            \
   X(shaderc_result_get_length)                                                                                         \
@@ -1426,6 +1425,25 @@ void dyn_libs::CloseAll()
 #undef SPIRV_CROSS_FUNCTIONS
 #undef SHADERC_FUNCTIONS
 
+static const char* ShaderCompilationStatusToString(shaderc_compilation_status status)
+{
+  switch (status)
+  {
+    case shaderc_compilation_status_success:
+      return "success";
+    case shaderc_compilation_status_invalid_stage:
+      return "invalid stage";
+    case shaderc_compilation_status_compilation_error:
+      return "compilation error";
+    case shaderc_compilation_status_internal_error:
+      return "internal error";
+    case shaderc_compilation_status_null_result_object:
+      return "null result object";
+    default:
+      return "unknown";
+  }
+}
+
 bool GPUDevice::CompileGLSLShaderToVulkanSpv(GPUShaderStage stage, GPUShaderLanguage source_language,
                                              std::string_view source, const char* entry_point, bool optimization,
                                              bool nonsemantic_debug_info, DynamicHeapArray<u8>* out_binary,
@@ -1453,8 +1471,13 @@ bool GPUDevice::CompileGLSLShaderToVulkanSpv(GPUShaderStage stage, GPUShaderLang
 
   dyn_libs::shaderc_compile_options_set_source_language(options, shaderc_source_language_glsl);
   dyn_libs::shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, 0);
+#if defined(__ANDROID__)
+  // The shaderc shipped for Android does not have the extended debug-info signature.
+  dyn_libs::shaderc_compile_options_set_generate_debug_info(options);
+#else
   dyn_libs::shaderc_compile_options_set_generate_debug_info(options, m_debug_device,
                                                             m_debug_device && nonsemantic_debug_info);
+#endif
   dyn_libs::shaderc_compile_options_set_optimization_level(
     options, optimization ? shaderc_optimization_level_performance : shaderc_optimization_level_zero);
 
@@ -1467,8 +1490,8 @@ bool GPUDevice::CompileGLSLShaderToVulkanSpv(GPUShaderStage stage, GPUShaderLang
   {
     const std::string_view errors(result ? dyn_libs::shaderc_result_get_error_message(result) : "null result object");
     Error::SetStringFmt(error, "Failed to compile shader to SPIR-V: {}\n{}",
-                        dyn_libs::shaderc_compilation_status_to_string(status), errors);
-    ERROR_LOG("Failed to compile shader to SPIR-V: {}\n{}", dyn_libs::shaderc_compilation_status_to_string(status),
+                        ShaderCompilationStatusToString(status), errors);
+    ERROR_LOG("Failed to compile shader to SPIR-V: {}\n{}", ShaderCompilationStatusToString(status),
               errors);
     DumpBadShader(source, errors);
   }
@@ -1772,4 +1795,4 @@ std::unique_ptr<GPUShader> GPUDevice::TranspileAndCreateShaderFromSource(
   return CreateShaderFromSource(stage, target_language, dest_source, entry_point, out_binary, error);
 }
 
-#endif // !defined(__ANDROID__)
+#endif // !defined(__ANDROID__) || defined(ENABLE_VULKAN)

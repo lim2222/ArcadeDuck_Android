@@ -135,9 +135,9 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_loadS
 }
 
 extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setRendererPreference(
-  JNIEnv* env, jclass clazz, jboolean software)
+  JNIEnv* env, jclass clazz, jint renderer)
 {
-  AndroidHost::SetRendererPreference(software == JNI_TRUE);
+  AndroidHost::SetRendererPreference(renderer);
 }
 
 extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setResolutionScale(JNIEnv* env, jclass clazz,

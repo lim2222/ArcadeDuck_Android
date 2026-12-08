@@ -177,13 +177,24 @@ if(ENABLE_VULKAN)
     vulkan_texture.h
   )
   target_compile_definitions(util PUBLIC "ENABLE_VULKAN=1")
+  if(ANDROID)
+    # The bundled Vulkan headers only enable a platform surface when asked to.
+    target_compile_definitions(util PUBLIC "VK_USE_PLATFORM_ANDROID_KHR=1")
+  endif()
   target_link_libraries(util PUBLIC vulkan-headers)
 endif()
 
 if(ENABLE_VULKAN OR APPLE)
-  # shaderc is loaded dynamically to reduce module loads on startup.
-  get_target_property(SHADERC_INCLUDE_DIR Shaderc::shaderc_shared INTERFACE_INCLUDE_DIRECTORIES)
-  target_include_directories(util PUBLIC ${SHADERC_INCLUDE_DIR})
+  if(ANDROID)
+    # Shaderc is loaded from the APK at runtime; its headers come from the deps prefix.
+    find_path(SHADERC_INCLUDE_DIR shaderc/shaderc.h REQUIRED)
+    find_path(SPIRV_CROSS_INCLUDE_DIR spirv_cross/spirv_cross_c.h REQUIRED)
+    target_include_directories(util PUBLIC ${SHADERC_INCLUDE_DIR} ${SPIRV_CROSS_INCLUDE_DIR})
+  else()
+    # shaderc is loaded dynamically to reduce module loads on startup.
+    get_target_property(SHADERC_INCLUDE_DIR Shaderc::shaderc_shared INTERFACE_INCLUDE_DIRECTORIES)
+    target_include_directories(util PUBLIC ${SHADERC_INCLUDE_DIR})
+  endif()
 endif()
 
 if(NOT ANDROID)

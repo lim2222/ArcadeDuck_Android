@@ -58,8 +58,18 @@ cmake -S "$REPO_ROOT" -B "$BUILD_DIR" -G Ninja \
 	-DCMAKE_FIND_ROOT_PATH="$DEPS_PREFIX" \
 	-DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
 	-DBUILD_QT_FRONTEND=OFF \
-	-DENABLE_VULKAN=OFF \
+	-DENABLE_VULKAN=ON \
 	-DBUILD_REGTEST=OFF \
 	-DBUILD_TESTS=OFF
 
 cmake --build "$BUILD_DIR" --parallel "$NPROCS"
+
+# Runtime shader compiler packaged into the APK next to libarcadeduck.so.
+SHADERC_LIB="$DEPS_PREFIX/lib/libshaderc_shared.so"
+if [ -f "$SHADERC_LIB" ]; then
+	JNI_LIBS_DIR="$BUILD_DIR/jniLibs/$ANDROID_ABI"
+	mkdir -p "$JNI_LIBS_DIR"
+	cp "$SHADERC_LIB" "$JNI_LIBS_DIR/"
+else
+	echo "warning: $SHADERC_LIB not found; Vulkan shader compilation will fail at runtime" >&2
+fi

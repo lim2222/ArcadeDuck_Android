@@ -599,6 +599,13 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+Shaderc (runtime shader compiler)
+---------------------------------
+Upstream: https://github.com/google/shaderc
+License: Apache-2.0 (libshaderc), BSD-3-Clause (glslang), Apache-2.0 (SPIRV-Tools)
+Packaged as libshaderc_shared.so for the Android Vulkan renderer. Full license
+texts are available in the upstream repositories.
+
 Android statically-linked dependencies
 --------------------------------------
 The Android arm64-v8a build links the following upstream libraries statically

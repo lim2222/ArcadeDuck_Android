@@ -10,6 +10,7 @@ settings and in-game menu backed by the native arcade database.
 - JDK 17
 - Gradle 8.13 or newer (the build uses Android Gradle Plugin 8.13.2)
 - An `arm64-v8a` device running Android 8.0 (API 26) or newer with OpenGL ES 3.1
+  (Vulkan is supported as an alternative renderer on devices that provide it)
 
 ## Building
 
@@ -80,8 +81,8 @@ boot one. Nothing is copied into app storage.
   are hidden.
 - All native calls are serialized on one `ArcadeDuckNative` worker thread, so a stop from an old
   activity always completes before a boot from a new one.
-- Output is rendered with OpenGL ES 3.1 through EGL into the Surface. The software renderer
-  presents through the same GPU device.
+- Output is rendered with OpenGL ES 3.1 through EGL into the Surface, or with Vulkan
+  when selected in the settings. The software renderer presents through the same GPU device.
 - Audio output uses the native AAudio API. SDL's Android audio driver is not used, because it
   depends on SDL's Java glue classes, which this frontend does not ship.
 - Input comes from the touch overlay and from physical gamepads (key, hat and axis events).

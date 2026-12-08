@@ -614,16 +614,17 @@ bool LoadState(s32 slot)
   return result;
 }
 
-void SetRendererPreference(bool software)
+void SetRendererPreference(s32 renderer)
 {
   if (!s_thread_started.load() || s_thread_exit.load())
     return;
 
+  const GPURenderer gpu_renderer = (renderer == 1) ? GPURenderer::HardwareVulkan :
+                                   (renderer == 2) ? GPURenderer::Software :
+                                                     GPURenderer::HardwareOpenGL;
   RunTask(
-    [software]() {
-      s_base_settings_interface->SetStringValue(
-        "GPU", "Renderer",
-        Settings::GetRendererName(software ? GPURenderer::Software : GPURenderer::HardwareOpenGL));
+    [gpu_renderer]() {
+      s_base_settings_interface->SetStringValue("GPU", "Renderer", Settings::GetRendererName(gpu_renderer));
     },
     true);
 }

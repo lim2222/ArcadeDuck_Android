@@ -76,6 +76,10 @@ tasks.register('packageNativeLibrary', Copy) {
         }
     }
     from nativeLibrary
+    // Runtime shader compiler and other prebuilt libraries from the native build.
+    from(new File(arcadeDuckRoot, 'build-android/jniLibs/arm64-v8a')) {
+        include '*.so'
+    }
     into new File(packagedJniLibs, 'arm64-v8a')
 }
 

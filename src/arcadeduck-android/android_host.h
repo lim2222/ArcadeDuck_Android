@@ -60,8 +60,8 @@ bool SaveState(s32 slot);
 /// Loads the given slot's state into the running machine. Blocking.
 bool LoadState(s32 slot);
 
-/// Selects the GPU renderer used by the next boot (true = software renderer).
-void SetRendererPreference(bool software);
+/// Selects the GPU renderer used by the next boot: 0 = OpenGL ES, 1 = Vulkan, 2 = software.
+void SetRendererPreference(s32 renderer);
 
 /// Aligns the game picture to the top of the window (true) or centers it (false).
 void SetDisplayAlignment(bool top);

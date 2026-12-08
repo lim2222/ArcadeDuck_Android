@@ -37,12 +37,20 @@ public final class Prefs {
         get(context).edit().putBoolean("muted", value).apply();
     }
 
-    public static boolean getSoftwareRenderer(Context context) {
-        return get(context).getBoolean("software_renderer", false);
+    public static final int RENDERER_OPENGL = 0;
+    public static final int RENDERER_VULKAN = 1;
+    public static final int RENDERER_SOFTWARE = 2;
+
+    /** GPU renderer for the next boot; migrates the old software-renderer boolean. */
+    public static int getRenderer(Context context) {
+        final SharedPreferences prefs = get(context);
+        if (prefs.contains("renderer"))
+            return prefs.getInt("renderer", RENDERER_OPENGL);
+        return prefs.getBoolean("software_renderer", false) ? RENDERER_SOFTWARE : RENDERER_OPENGL;
     }
 
-    public static void setSoftwareRenderer(Context context, boolean value) {
-        get(context).edit().putBoolean("software_renderer", value).apply();
+    public static void setRenderer(Context context, int value) {
+        get(context).edit().putInt("renderer", value).remove("software_renderer").apply();
     }
 
     public static int getResolutionScale(Context context) {

@@ -92,8 +92,8 @@ public final class ArcadeDuckNative {
     /** Loads the given slot's state into the running game. */
     public static native boolean loadState(int slot);
 
-    /** Selects the GPU renderer used by the next boot (true = software renderer). */
-    public static native void setRendererPreference(boolean software);
+    /** Selects the GPU renderer used by the next boot: 0 = OpenGL ES, 1 = Vulkan, 2 = software. */
+    public static native void setRendererPreference(int renderer);
 
     /** Sets the GPU resolution scale used by the next boot (1-16). */
     public static native void setResolutionScale(int scale);

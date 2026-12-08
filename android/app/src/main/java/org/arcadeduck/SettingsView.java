@@ -95,9 +95,9 @@ public final class SettingsView extends FrameLayout {
         final LinearLayout emulationCard = addCard(content);
         addChoiceRow(emulationCard, getResources().getString(R.string.renderer),
                      new String[]{getResources().getString(R.string.renderer_gl),
+                                  getResources().getString(R.string.renderer_vk),
                                   getResources().getString(R.string.renderer_sw)},
-                     Prefs.getSoftwareRenderer(context) ? 1 : 0,
-                     index -> Prefs.setSoftwareRenderer(context, index == 1));
+                     Prefs.getRenderer(context), index -> Prefs.setRenderer(context, index));
         addDivider(emulationCard);
         addSeekRow(emulationCard, getResources().getString(R.string.resolution_scale), 1, 4,
                    Prefs.getResolutionScale(context), "x", value -> Prefs.setResolutionScale(context, value));
