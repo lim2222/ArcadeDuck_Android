@@ -6163,8 +6163,6 @@ games:
       machineConfig: "coh700"
       inputProfile: "tekken3"
       stateClass: "namcos12_state"
-      ioBoard: "cyberlead"
-      cyberLeadLed: "upload"
 
   tekken3jd:
     archive: "tekken3jd.zip"
