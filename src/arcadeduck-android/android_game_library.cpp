@@ -18,6 +18,9 @@
 
 #include <fmt/format.h>
 
+#include <cctype>
+#include <unordered_set>
+
 Log_SetChannel(AndroidGameLibrary);
 
 namespace {
@@ -87,7 +90,35 @@ namespace {
 
 constexpr u32 MAX_SCAN_DEPTH = 8;
 
-void ScanDirectory(const std::string& directory, u32 depth, std::vector<std::string>& records)
+using FirmwareArchiveSet = std::unordered_set<std::string>;
+
+std::string ToLower(std::string value)
+{
+  for (char& c : value)
+    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return value;
+}
+
+/// The machine handlers always load BIOS archives from the app's bios directory. When the
+/// user keeps them next to their ROMs (as MAME does), copy them over once.
+void EnsureFirmwareArchive(const std::string& source_path, const FirmwareArchiveSet& firmware_archives)
+{
+  const std::string file_name(Path::GetFileName(source_path));
+  if (firmware_archives.find(ToLower(file_name)) == firmware_archives.end())
+    return;
+
+  const std::string destination = Path::Combine(EmuFolders::Bios, file_name);
+  if (FileSystem::FileExists(destination.c_str()))
+    return;
+
+  if (FileSystem::CopyFilePath(source_path.c_str(), destination.c_str(), false))
+    INFO_LOG("Copied firmware archive '{}' to the bios directory.", file_name);
+  else
+    WARNING_LOG("Failed to copy firmware archive '{}' to the bios directory.", file_name);
+}
+
+void ScanDirectory(const std::string& directory, u32 depth, std::vector<std::string>& records,
+                   const FirmwareArchiveSet& firmware_archives)
 {
   if (depth > MAX_SCAN_DEPTH)
     return;
@@ -101,6 +132,8 @@ void ScanDirectory(const std::string& directory, u32 depth, std::vector<std::str
     {
       if (!IsArchiveExtension(Path::GetExtension(entry.FileName)))
         continue;
+
+      EnsureFirmwareArchive(entry.FileName, firmware_archives);
 
       const Arcade::Database::GameDefinition* const game = Arcade::Database::IdentifyGamePath(entry.FileName);
       if (!game || !IsGameComplete(entry.FileName, *game))
@@ -120,7 +153,7 @@ void ScanDirectory(const std::string& directory, u32 depth, std::vector<std::str
                             &folders))
   {
     for (const FILESYSTEM_FIND_DATA& entry : folders)
-      ScanDirectory(entry.FileName, depth + 1, records);
+      ScanDirectory(entry.FileName, depth + 1, records, firmware_archives);
   }
 }
 
@@ -132,7 +165,17 @@ std::vector<std::string> AndroidGameLibrary::Scan(const std::string& roms_direct
   if (roms_directory.empty())
     return records;
 
-  ScanDirectory(roms_directory, 0, records);
+  // BIOS archives the machine handlers may need, by lowercase file name.
+  FirmwareArchiveSet firmware_archives;
+  for (const Arcade::Database::SystemDefinition& system : Arcade::Database::GetSystems())
+  {
+    const Arcade::Database::FirmwareDefinition* const firmware =
+      Arcade::Database::ResolveFirmwareProfile(system);
+    if (firmware && !firmware->archive_name.empty())
+      firmware_archives.insert(ToLower(firmware->archive_name));
+  }
+
+  ScanDirectory(roms_directory, 0, records, firmware_archives);
   return records;
 }
 
