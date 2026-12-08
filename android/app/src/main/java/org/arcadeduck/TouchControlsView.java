@@ -1131,7 +1131,12 @@ public final class TouchControlsView extends View {
     }
 
     private int hitTest(float x, float y) {
+        // Small controls first: the drum covers a large area and must not steal
+        // touches from buttons placed on top of it.
         for (int i = mControls.length - 1; i >= 0; i--) {
+            if (i == TATACON)
+                continue;
+
             final Control control = mControls[i];
             if (control.circle) {
                 final float radius = control.bounds.width() / 2.0f;
@@ -1143,7 +1148,26 @@ public final class TouchControlsView extends View {
                 return i;
             }
         }
+
+        // The drum is only grabbed on the drum itself, not on the blank corners of
+        // its rectangle.
+        if (isInsideTataconShape(x, y))
+            return TATACON;
+
         return -1;
+    }
+
+    /** Inscribed ellipse of the drum artwork, so its blank corners stay transparent. */
+    private boolean isInsideTataconShape(float x, float y) {
+        final Control control = mControls[TATACON];
+        final float halfWidth = control.bounds.width() / 2.0f;
+        final float halfHeight = control.bounds.height() / 2.0f;
+        if (halfWidth <= 0.0f || halfHeight <= 0.0f)
+            return false;
+
+        final float dx = (x - control.bounds.centerX()) / halfWidth;
+        final float dy = (y - control.bounds.centerY()) / halfHeight;
+        return (dx * dx + dy * dy) <= 1.0f;
     }
 
     @Override
