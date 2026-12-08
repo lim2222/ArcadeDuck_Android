@@ -65,10 +65,21 @@ public final class TaikoDrum {
     private static final float GLOW_H = 0.60f * 1.1f;
     private static final float PRESS_OFFSET = 0.007f;
 
-    private static final long[] HAPTIC_NORMAL_TIMINGS = {0, 28, 14, 34};
-    private static final int[] HAPTIC_NORMAL_AMPLITUDES = {0, 235, 0, 95};
-    private static final long[] HAPTIC_BIG_TIMINGS = {0, 55, 20, 45, 20, 30};
-    private static final int[] HAPTIC_BIG_AMPLITUDES = {0, 255, 0, 185, 0, 95};
+    // Continuous decaying hum: many short segments with no gaps, so the motor
+    // keeps buzzing instead of rattling.
+    private static final long HAPTIC_SEGMENT_MS = 18L;
+    private static final int[] HAPTIC_NORMAL_AMPLITUDES = {0, 220, 200, 180, 160, 140, 120, 100, 80, 60, 45, 30};
+    private static final int[] HAPTIC_BIG_AMPLITUDES =
+        {0, 255, 240, 220, 200, 180, 160, 140, 120, 100, 80, 60, 40};
+    private static final long[] HAPTIC_NORMAL_TIMINGS = BuildTimings(HAPTIC_NORMAL_AMPLITUDES.length);
+    private static final long[] HAPTIC_BIG_TIMINGS = BuildTimings(HAPTIC_BIG_AMPLITUDES.length);
+
+    private static long[] BuildTimings(int count) {
+        final long[] timings = new long[count];
+        for (int i = 1; i < count; i++)
+            timings[i] = HAPTIC_SEGMENT_MS;
+        return timings;
+    }
 
     private final Context mContext;
     private final ButtonSink mButtonSink;
