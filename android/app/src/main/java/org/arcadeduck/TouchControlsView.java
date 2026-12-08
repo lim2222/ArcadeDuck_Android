@@ -130,7 +130,7 @@ public final class TouchControlsView extends View {
         for (int i = 0; i < NUM_CONTROLS; i++) {
             mControls[i] = new Control(i, labelForButton(i));
             mItemScale[i] = 1.0f;
-            mItemVisible[i] = true;
+            mItemVisible[i] = (i != LIGHTGUN);
             mItemAlpha[i] = 1.0f;
             mItemMargin[i] = defaultMarginFor(i);
         }
@@ -220,6 +220,18 @@ public final class TouchControlsView extends View {
     public void applyControllerPreset(int preset) {
         for (int i = 0; i < NUM_CONTROLS; i++)
             mItemVisible[i] = true;
+
+        // The aiming surface only belongs to the light gun preset.
+        mItemVisible[LIGHTGUN] = (preset == CONTROLLER_LIGHTGUN);
+        if (!mItemVisible[LIGHTGUN]) {
+            // Drop any pending long press and held gun buttons.
+            mLightgunHandler.removeCallbacks(mLightgunLongPress);
+            mLightgunPointerId = -1;
+            mLightgunFirePointerId = -1;
+            setLightgunTrigger(false);
+            setLightgunSecond(false);
+            mLightgunSecondLatched = false;
+        }
 
         switch (preset) {
             case CONTROLLER_DRUM:
@@ -462,7 +474,7 @@ public final class TouchControlsView extends View {
             mHasCustomLayout = false;
             for (int i = 0; i < NUM_CONTROLS; i++) {
                 mItemScale[i] = 1.0f;
-                mItemVisible[i] = true;
+                mItemVisible[i] = (i != LIGHTGUN);
                 mItemAlpha[i] = 1.0f;
                 mItemMargin[i] = defaultMarginFor(i);
             }
