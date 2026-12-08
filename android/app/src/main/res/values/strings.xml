@@ -32,6 +32,10 @@
     <string name="menu_exit_game">Exit Game</string>
     <string name="menu_exit_app">Exit App</string>
     <string name="menu_edit_controls">Edit Controls</string>
+    <string name="menu_controller">Controller</string>
+    <string name="controller_drum">Drum Controller</string>
+    <string name="controller_stick">Arcade Stick</string>
+    <string name="controller_dpad">D-Pad</string>
     <string name="edit_reset">Reset</string>
     <string name="edit_hide">Hide</string>
     <string name="edit_show">Show</string>

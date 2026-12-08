@@ -11,6 +11,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -64,6 +65,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static Handler sNativeHandler;
     private static volatile boolean sInitialized;
     private static volatile boolean sBooted;
+    private static volatile String sCurrentGameId;
 
     private SurfaceView mSurfaceView;
     private TouchControlsView mTouchControls;
@@ -79,7 +81,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private LinearLayout mEditBar;
     private TextView mEditSizeLabel;
     private TextView mEditVisibilityButton;
-    private String mCurrentGameId;
+    private TextView mControllerDrumButton;
+    private TextView mControllerStickButton;
+    private TextView mControllerDpadButton;
 
     private int mVolume;
     private boolean mMuted;
@@ -103,6 +107,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         handleLaunchIntent(getIntent());
         migrateLegacyRomTree();
         refreshLibrary();
+
+        // Emulation keeps running across activity recreation; show it again.
+        if (sBooted) {
+            enterGame();
+            applyTouchLayout();
+        }
     }
 
     @Override
@@ -183,7 +193,33 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void applyTouchLayout() {
-        mTouchControls.setLayout(Prefs.getTouchLayout(this, mCurrentGameId, isLandscape()));
+        mTouchControls.setLayout(Prefs.getTouchLayout(this, sCurrentGameId, isLandscape()));
+        final int preset = Prefs.getControllerPreset(this, sCurrentGameId);
+        if (preset >= 0)
+            mTouchControls.applyControllerPreset(preset);
+        updateControllerButtons();
+    }
+
+    private void setControllerPreset(int preset) {
+        Prefs.setControllerPreset(this, sCurrentGameId, preset);
+        mTouchControls.applyControllerPreset(preset);
+        updateControllerButtons();
+    }
+
+    private void updateControllerButtons() {
+        final int preset = Prefs.getControllerPreset(this, sCurrentGameId);
+        stylePresetButton(mControllerDrumButton, preset == TouchControlsView.CONTROLLER_DRUM);
+        stylePresetButton(mControllerStickButton, preset == TouchControlsView.CONTROLLER_STICK);
+        stylePresetButton(mControllerDpadButton, preset == TouchControlsView.CONTROLLER_DPAD);
+    }
+
+    private void stylePresetButton(TextView button, boolean active) {
+        if (button == null)
+            return;
+
+        button.setTextColor(active ? Ui.ON_PRIMARY : Ui.TEXT);
+        button.setBackground(active ? Ui.rounded(this, Ui.PRIMARY, 24.0f) :
+                                      Ui.roundedStroke(this, Ui.SURFACE_RAISED, Ui.DIVIDER, 24.0f, 1.0f));
     }
 
     private boolean isLandscape() {
@@ -225,6 +261,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             new FrameLayout.LayoutParams(dp(20), FrameLayout.LayoutParams.MATCH_PARENT);
         edgeParams.gravity = Gravity.START;
         root.addView(mEdgeSwipeZone, edgeParams);
+
+        // Keep the system back gesture from stealing the left edge on Android 10+.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            mEdgeSwipeZone.post(() -> mEdgeSwipeZone.setSystemGestureExclusionRects(
+                java.util.Collections.singletonList(
+                    new Rect(0, 0, mEdgeSwipeZone.getWidth(), mEdgeSwipeZone.getHeight()))));
+        }
 
         mLibraryView = new LibraryView(this, new LibraryView.Listener() {
             @Override
@@ -341,7 +384,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             // Each game has its own touch layout, per orientation.
             final String gameId = ArcadeDuckNative.getGameId(romFile.getAbsolutePath());
             runOnUiThread(() -> {
-                mCurrentGameId = gameId;
+                sCurrentGameId = gameId;
                 applyTouchLayout();
             });
 
@@ -452,6 +495,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         addMenuAction(content, R.string.menu_load_state, false, v -> loadState());
         addMenuAction(content, R.string.menu_edit_controls, false, v -> startEditingControls());
 
+        final TextView controllerTitle = Ui.text(this, getString(R.string.menu_controller), 13.0f, Ui.TEXT_SECONDARY,
+                                                 true);
+        controllerTitle.setPadding(0, dp(16), 0, 0);
+        content.addView(controllerTitle);
+        mControllerDrumButton =
+            addMenuAction(content, R.string.controller_drum, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_DRUM));
+        mControllerStickButton =
+            addMenuAction(content, R.string.controller_stick, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_STICK));
+        mControllerDpadButton =
+            addMenuAction(content, R.string.controller_dpad, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_DPAD));
+
         final LinearLayout volumeRow = new LinearLayout(this);
         volumeRow.setOrientation(LinearLayout.HORIZONTAL);
         volumeRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -486,8 +540,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         return root;
     }
 
-    private void addMenuAction(LinearLayout parent, int textRes, boolean primary,
-                               View.OnClickListener listener) {
+    private TextView addMenuAction(LinearLayout parent, int textRes, boolean primary,
+                                   View.OnClickListener listener) {
         final TextView button = makePill(getString(textRes), primary);
         button.setMinWidth(dp(240));
         button.setOnClickListener(listener);
@@ -496,6 +550,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                                           LinearLayout.LayoutParams.WRAP_CONTENT);
         params.topMargin = dp(8);
         parent.addView(button, params);
+        return button;
     }
 
     private void openMenu() {
@@ -726,7 +781,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void finishEditingControls() {
-        Prefs.setTouchLayout(this, mCurrentGameId, isLandscape(), mTouchControls.serializeLayout());
+        Prefs.setTouchLayout(this, sCurrentGameId, isLandscape(), mTouchControls.serializeLayout());
         mTouchControls.setEditMode(false);
         mEditBar.setVisibility(View.GONE);
 
@@ -757,6 +812,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (button < 0)
             return;
         mTouchControls.setControlVisible(button, !mTouchControls.isControlVisible(button));
+        // Manually changing the visible controls makes the layout custom.
+        Prefs.setControllerPreset(this, sCurrentGameId, -1);
+        updateControllerButtons();
         updateEditSizeLabel();
     }
 

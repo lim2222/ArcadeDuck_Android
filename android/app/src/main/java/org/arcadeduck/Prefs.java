@@ -99,8 +99,12 @@ public final class Prefs {
         return get(context).getString("rom_tree", null);
     }
 
+    private static String sanitizeKey(String value) {
+        return value.replaceAll("[^A-Za-z0-9._-]", "_");
+    }
+
     private static String layoutKey(String gameId, boolean landscape) {
-        final String sanitized = (gameId == null) ? "default" : gameId.replaceAll("[^A-Za-z0-9._-]", "_");
+        final String sanitized = (gameId == null) ? "default" : sanitizeKey(gameId);
         return "touch_layout_" + sanitized + (landscape ? "_landscape" : "_portrait");
     }
 
@@ -120,5 +124,18 @@ public final class Prefs {
 
     public static void setTouchLayout(Context context, String gameId, boolean landscape, String value) {
         get(context).edit().putString(layoutKey(gameId, landscape), value).apply();
+    }
+
+    /** Controller preset for a game (TouchControlsView.CONTROLLER_*), or -1 for a custom layout. */
+    public static int getControllerPreset(Context context, String gameId) {
+        if (gameId == null || gameId.isEmpty())
+            return -1;
+        return get(context).getInt("controller_preset_" + sanitizeKey(gameId), -1);
+    }
+
+    public static void setControllerPreset(Context context, String gameId, int value) {
+        if (gameId == null || gameId.isEmpty())
+            return;
+        get(context).edit().putInt("controller_preset_" + sanitizeKey(gameId), value).apply();
     }
 }

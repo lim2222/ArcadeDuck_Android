@@ -173,6 +173,46 @@ public final class TouchControlsView extends View {
         return (button <= VirtualPad.RIGHT) ? VirtualPad.UP : button;
     }
 
+    public static final int CONTROLLER_DRUM = 0;
+    public static final int CONTROLLER_STICK = 1;
+    public static final int CONTROLLER_DPAD = 2;
+
+    /**
+     * Shows only the controls of one controller type: drum (Tatacon, Start, Coin), arcade stick
+     * (analog stick, Start, Coin, buttons 1-6) or D-pad (D-pad, Start, Coin, buttons 1-6).
+     */
+    public void applyControllerPreset(int preset) {
+        for (int i = 0; i < NUM_CONTROLS; i++)
+            mItemVisible[i] = true;
+
+        switch (preset) {
+            case CONTROLLER_DRUM:
+                // Only the drum plus Start/Coin.
+                for (int i = VirtualPad.UP; i <= VirtualPad.BUTTON_6; i++)
+                    mItemVisible[editGroupOf(i)] = false;
+                mItemVisible[STICK] = false;
+                break;
+
+            case CONTROLLER_STICK:
+                // Analog stick instead of the D-pad.
+                for (int i = VirtualPad.UP; i <= VirtualPad.RIGHT; i++)
+                    mItemVisible[editGroupOf(i)] = false;
+                mItemVisible[TATACON] = false;
+                break;
+
+            case CONTROLLER_DPAD:
+                mItemVisible[STICK] = false;
+                mItemVisible[TATACON] = false;
+                break;
+
+            default:
+                return;
+        }
+
+        releaseAll();
+        invalidate();
+    }
+
     /** Releases every pressed control, e.g. when the activity pauses. */
     public void releaseAll() {
         for (int i = 0; i <= VirtualPad.COIN; i++) {
