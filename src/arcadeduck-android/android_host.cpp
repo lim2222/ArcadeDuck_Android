@@ -329,6 +329,8 @@ static void InstallDefaultSettings()
     {"Enter", "Android-0/Button4"},
     // Driving games: a physical trigger works, and so do touch buttons 1 and 2.
     {"Accelerator", "Android-0/Button4"}, {"Brake", "Android-0/Button5"},
+    // Horn / cannon fire on button 3.
+    {"Horn", "Android-0/Button6"},
   };
   std::map<std::string, std::vector<std::string>> grouped_arcade_bindings;
   for (const auto& [key, binding] : default_arcade_bindings)

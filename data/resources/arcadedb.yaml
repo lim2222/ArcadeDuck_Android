@@ -1310,6 +1310,9 @@ controlLayouts:
     bindings:
       - { key: "Steering", displayName: "Steering", kind: "axis" }
       - { key: "Accelerator", displayName: "Accelerator", kind: "axis" }
+      - { key: "Button1", displayName: "Red Button", kind: "button" }
+      - { key: "Button2", displayName: "Green Button", kind: "button" }
+      - { key: "Button3", displayName: "Blue Button / Horn", kind: "button" }
 
   hyperbbc:
     displayName: "Hyper Bishi Bashi Series"
