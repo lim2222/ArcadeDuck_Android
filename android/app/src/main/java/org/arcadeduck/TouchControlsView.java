@@ -92,6 +92,7 @@ public final class TouchControlsView extends View {
 
     // Edit mode state.
     private boolean mEditMode;
+    private int mEditPreset = -1;
     private int mSelectedButton = -1;
     private EditListener mEditListener;
     private final Map<Integer, Integer> mEditPointerButtons = new HashMap<>();
@@ -309,6 +310,36 @@ public final class TouchControlsView extends View {
 
     public void setEditListener(EditListener listener) {
         mEditListener = listener;
+    }
+
+    /** Restricts the layout editor to the controls of a controller preset (-1 = all). */
+    public void setEditPreset(int preset) {
+        mEditPreset = preset;
+        invalidate();
+    }
+
+    /** True if a control can be selected and edited with the current preset. */
+    private boolean isEditable(int index) {
+        final int group = editGroupOf(index);
+        switch (mEditPreset) {
+            case CONTROLLER_DRUM:
+                return group == TATACON || group == VirtualPad.START || group == VirtualPad.COIN;
+
+            case CONTROLLER_STICK:
+                return group == STICK || group == VirtualPad.START || group == VirtualPad.COIN ||
+                       (group >= VirtualPad.BUTTON_1 && group <= VirtualPad.BUTTON_6);
+
+            case CONTROLLER_DPAD:
+                return group == VirtualPad.UP || group == VirtualPad.START || group == VirtualPad.COIN ||
+                       (group >= VirtualPad.BUTTON_1 && group <= VirtualPad.BUTTON_6);
+
+            case CONTROLLER_LIGHTGUN:
+                // The aiming surface must not be moved, or the crosshair would be off.
+                return group == VirtualPad.START || group == VirtualPad.COIN;
+
+            default:
+                return true;
+        }
     }
 
     public boolean isEditMode() {
@@ -663,18 +694,18 @@ public final class TouchControlsView extends View {
         super.onDraw(canvas);
 
         // The drum sits behind the other controls.
-        if (mTaikoDrum.isEnabled() && isDrawn(TATACON)) {
+        if (mTaikoDrum.isEnabled() && isDrawn(TATACON) && (!mEditMode || isEditable(TATACON))) {
             mTaikoDrum.setAlpha(mControlAlpha * getDrawnAlpha(TATACON));
             mTaikoDrum.draw(canvas);
         }
 
-        if (isDrawn(VirtualPad.UP))
+        if (isDrawn(VirtualPad.UP) && (!mEditMode || isEditable(VirtualPad.UP)))
             drawDPad(canvas);
-        if (isDrawn(STICK))
+        if (isDrawn(STICK) && (!mEditMode || isEditable(STICK)))
             drawStick(canvas);
 
         for (int i = VirtualPad.BUTTON_1; i <= VirtualPad.COIN; i++) {
-            if (!isDrawn(i))
+            if (!isDrawn(i) || (mEditMode && !isEditable(i)))
                 continue;
 
             final Control control = mControls[i];
@@ -704,9 +735,11 @@ public final class TouchControlsView extends View {
         // The aiming surface is invisible during play; outline it while editing.
         if (mEditMode) {
             final Control lightgun = mControls[LIGHTGUN];
+            final boolean editable = isEditable(LIGHTGUN);
+            final boolean selected = editable && mSelectedButton == LIGHTGUN;
             mStrokePaint.setColor(
-                withItemAlpha((mSelectedButton == LIGHTGUN) ? 0xFFFFC94A : 0x55FFFFFF, LIGHTGUN));
-            mStrokePaint.setStrokeWidth(dp((mSelectedButton == LIGHTGUN) ? 3 : 1.5f));
+                withItemAlpha(selected ? 0xFFFFC94A : (editable ? 0x66FFFFFF : 0x33FFFFFF), LIGHTGUN));
+            mStrokePaint.setStrokeWidth(dp(selected ? 3 : 1.5f));
             canvas.drawRect(lightgun.bounds, mStrokePaint);
         }
     }
@@ -1330,7 +1363,7 @@ public final class TouchControlsView extends View {
         // Small controls first: the drum covers a large area and must not steal
         // touches from buttons placed on top of it.
         for (int i = mControls.length - 1; i >= 0; i--) {
-            if (i == TATACON || i == LIGHTGUN)
+            if (i == TATACON || i == LIGHTGUN || !isEditable(i))
                 continue;
 
             final Control control = mControls[i];
@@ -1347,11 +1380,11 @@ public final class TouchControlsView extends View {
 
         // The drum is only grabbed on the drum itself, not on the blank corners of
         // its rectangle.
-        if (isInsideTataconShape(x, y))
+        if (isEditable(TATACON) && isInsideTataconShape(x, y))
             return TATACON;
 
         // The aiming surface is the lowest layer.
-        if (mControls[LIGHTGUN].bounds.contains(x, y))
+        if (isEditable(LIGHTGUN) && mControls[LIGHTGUN].bounds.contains(x, y))
             return LIGHTGUN;
 
         return -1;

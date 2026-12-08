@@ -856,6 +856,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void startEditingControls() {
         mMenuOverlay.setVisibility(View.GONE);
         mTouchControls.setVisibility(View.VISIBLE);
+        // Only the controls of the current controller preset are editable.
+        mTouchControls.setEditPreset(Prefs.getControllerPreset(this, sCurrentGameId));
         mTouchControls.setEditMode(true);
         mEditBar.setVisibility(View.VISIBLE);
         updateEditSizeLabel();
