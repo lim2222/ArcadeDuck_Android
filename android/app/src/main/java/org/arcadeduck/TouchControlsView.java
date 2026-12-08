@@ -53,6 +53,7 @@ public final class TouchControlsView extends View {
     private static final int IDLE_STROKE_COLOR = 0x99FFFFFF;
     private static final float MIN_ITEM_SCALE = 0.4f;
     private static final float MAX_ITEM_SCALE = 2.5f;
+    private static final float MAX_TATACON_SCALE = 3.0f;
     private static final float MIN_ITEM_ALPHA = 0.15f;
     private static final float MAX_ITEM_MARGIN = 1.5f;
 
@@ -376,10 +377,16 @@ public final class TouchControlsView extends View {
             return 1.0f;
 
         final int group = editGroupOf(mSelectedButton);
-        mItemScale[group] = Math.max(MIN_ITEM_SCALE, Math.min(MAX_ITEM_SCALE, mItemScale[group] + delta));
+        final float max = getMaxScale(group);
+        mItemScale[group] = Math.max(MIN_ITEM_SCALE, Math.min(max, mItemScale[group] + delta));
         layoutControls(getWidth(), getHeight());
         invalidate();
         return mItemScale[group];
+    }
+
+    /** The drum can be enlarged further on a portrait screen. */
+    private float getMaxScale(int index) {
+        return (index == TATACON && getHeight() >= getWidth()) ? MAX_TATACON_SCALE : MAX_ITEM_SCALE;
     }
 
     public void resetLayout() {
@@ -488,7 +495,7 @@ public final class TouchControlsView extends View {
                     continue;
                 mNormX[index] = Float.parseFloat(fields[1]);
                 mNormY[index] = Float.parseFloat(fields[2]);
-                mItemScale[index] = Math.max(MIN_ITEM_SCALE, Math.min(MAX_ITEM_SCALE, Float.parseFloat(fields[3])));
+                mItemScale[index] = Math.max(MIN_ITEM_SCALE, Math.min(getMaxScale(index), Float.parseFloat(fields[3])));
                 mItemVisible[index] = (fields.length < 5) || !"0".equals(fields[4]);
                 mItemAlpha[index] =
                     (fields.length < 6) ? 1.0f : Math.max(MIN_ITEM_ALPHA, Math.min(1.0f, Float.parseFloat(fields[5])));
