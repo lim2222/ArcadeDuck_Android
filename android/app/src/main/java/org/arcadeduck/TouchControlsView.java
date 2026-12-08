@@ -7,6 +7,7 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Rect;
@@ -49,6 +50,7 @@ public final class TouchControlsView extends View {
     private static final float MIN_ITEM_SCALE = 0.4f;
     private static final float MAX_ITEM_SCALE = 2.5f;
     private static final float MIN_ITEM_ALPHA = 0.15f;
+    private static final float MAX_ITEM_MARGIN = 1.5f;
 
     private static final class Control {
         final int button;
@@ -69,9 +71,10 @@ public final class TouchControlsView extends View {
     private final Paint mFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint mStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint mTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint mMarginPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path mPath = new Path();
     private final Control[] mControls = new Control[NUM_CONTROLS];
-    private final Map<Integer, Integer> mPointerButtons = new HashMap<>();
+    private final Map<Integer, Integer> mPointerButtonMasks = new HashMap<>();
     private final Map<Integer, Integer> mPointerDPadMasks = new HashMap<>();
 
     // Customizable layout: normalized center position and per-control scale.
@@ -80,6 +83,7 @@ public final class TouchControlsView extends View {
     private final float[] mItemScale = new float[NUM_CONTROLS];
     private final boolean[] mItemVisible = new boolean[NUM_CONTROLS];
     private final float[] mItemAlpha = new float[NUM_CONTROLS];
+    private final float[] mItemMargin = new float[NUM_CONTROLS];
     private boolean mHasCustomLayout;
 
     // Edit mode state.
@@ -112,9 +116,14 @@ public final class TouchControlsView extends View {
             mItemScale[i] = 1.0f;
             mItemVisible[i] = true;
             mItemAlpha[i] = 1.0f;
+            mItemMargin[i] = defaultMarginFor(i);
         }
 
         mStrokePaint.setStyle(Paint.Style.STROKE);
+        mMarginPaint.setStyle(Paint.Style.STROKE);
+        mMarginPaint.setColor(0x88FFC94A);
+        mMarginPaint.setStrokeWidth(dp(1.5f));
+        mMarginPaint.setPathEffect(new DashPathEffect(new float[]{dp(6), dp(6)}, 0.0f));
         mTextPaint.setTextAlign(Paint.Align.CENTER);
         mTextPaint.setTypeface(Typeface.DEFAULT_BOLD);
 
@@ -124,6 +133,12 @@ public final class TouchControlsView extends View {
             else
                 releaseControl(button);
         });
+    }
+
+    private static float defaultMarginFor(int index) {
+        // Reserve some blank space around the six action buttons by default, so
+        // overlapping them creates combined-press zones.
+        return (index >= VirtualPad.BUTTON_1 && index <= VirtualPad.BUTTON_6) ? 0.4f : 0.0f;
     }
 
     private static String labelForButton(int button) {
@@ -223,7 +238,7 @@ public final class TouchControlsView extends View {
             control.pressed = false;
             ArcadeDuckNative.setButton(control.button, false);
         }
-        mPointerButtons.clear();
+        mPointerButtonMasks.clear();
         mPointerDPadMasks.clear();
         mStickDigitalMask = 0;
         mTaikoDrum.reset();
@@ -306,6 +321,7 @@ public final class TouchControlsView extends View {
             mItemScale[i] = 1.0f;
             mItemVisible[i] = true;
             mItemAlpha[i] = 1.0f;
+            mItemMargin[i] = defaultMarginFor(i);
         }
         layoutControls(getWidth(), getHeight());
         mHasCustomLayout = true;
@@ -339,6 +355,18 @@ public final class TouchControlsView extends View {
         return mItemAlpha[group];
     }
 
+    /** Extra hit area around a control, as a fraction of its size. */
+    public float getControlMargin(int button) {
+        return mItemMargin[editGroupOf(button)];
+    }
+
+    public float adjustControlMargin(int button, float delta) {
+        final int group = editGroupOf(button);
+        mItemMargin[group] = Math.max(0.0f, Math.min(MAX_ITEM_MARGIN, mItemMargin[group] + delta));
+        invalidate();
+        return mItemMargin[group];
+    }
+
     /** Serializes the layout for persistence. */
     public String serializeLayout() {
         final StringBuilder sb = new StringBuilder();
@@ -347,8 +375,9 @@ public final class TouchControlsView extends View {
                 sb.append(';');
             // D-pad arms share the group layout stored at the UP index.
             final int source = editGroupOf(i);
-            sb.append(String.format(Locale.ROOT, "%d,%.5f,%.5f,%.3f,%d,%.2f", i, mNormX[source], mNormY[source],
-                                    mItemScale[source], mItemVisible[source] ? 1 : 0, mItemAlpha[source]));
+            sb.append(String.format(Locale.ROOT, "%d,%.5f,%.5f,%.3f,%d,%.2f,%.2f", i, mNormX[source], mNormY[source],
+                                    mItemScale[source], mItemVisible[source] ? 1 : 0, mItemAlpha[source],
+                                    mItemMargin[source]));
         }
         return sb.toString();
     }
@@ -361,6 +390,7 @@ public final class TouchControlsView extends View {
                 mItemScale[i] = 1.0f;
                 mItemVisible[i] = true;
                 mItemAlpha[i] = 1.0f;
+                mItemMargin[i] = defaultMarginFor(i);
             }
             layoutControls(getWidth(), getHeight());
             invalidate();
@@ -395,6 +425,9 @@ public final class TouchControlsView extends View {
                 mItemVisible[index] = (fields.length < 5) || !"0".equals(fields[4]);
                 mItemAlpha[index] =
                     (fields.length < 6) ? 1.0f : Math.max(MIN_ITEM_ALPHA, Math.min(1.0f, Float.parseFloat(fields[5])));
+                mItemMargin[index] = (fields.length < 7) ? defaultMarginFor(index) :
+                                                          Math.max(0.0f, Math.min(MAX_ITEM_MARGIN,
+                                                                                  Float.parseFloat(fields[6])));
                 any = true;
             } catch (NumberFormatException ignored) {
             }
@@ -612,6 +645,23 @@ public final class TouchControlsView extends View {
             }
 
             drawControlLabel(canvas, control, control.pressed ? Color.BLACK : Color.WHITE);
+            drawMarginOutline(canvas, i);
+        }
+    }
+
+    /** Edit mode shows the reserved margin around a control as a dashed outline. */
+    private void drawMarginOutline(Canvas canvas, int index) {
+        if (!mEditMode || mItemMargin[index] <= 0.0f)
+            return;
+
+        final Control control = mControls[index];
+        if (control.circle) {
+            canvas.drawCircle(control.bounds.centerX(), control.bounds.centerY(),
+                              control.bounds.width() / 2.0f * (1.0f + mItemMargin[index]), mMarginPaint);
+        } else {
+            final float expand = control.bounds.width() * mItemMargin[index] * 0.5f;
+            canvas.drawRect(control.bounds.left - expand, control.bounds.top - expand,
+                            control.bounds.right + expand, control.bounds.bottom + expand, mMarginPaint);
         }
     }
 
@@ -715,7 +765,7 @@ public final class TouchControlsView extends View {
                 final boolean handled =
                     handlePointer(event.getPointerId(index), event.getX(index), event.getY(index));
                 return handled || event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN ||
-                       !mPointerButtons.isEmpty() || !mPointerDPadMasks.isEmpty();
+                       !mPointerButtonMasks.isEmpty() || !mPointerDPadMasks.isEmpty();
             }
 
             case MotionEvent.ACTION_MOVE:
@@ -732,7 +782,7 @@ public final class TouchControlsView extends View {
             case MotionEvent.ACTION_POINTER_UP:
             {
                 final int pointerId = event.getPointerId(event.getActionIndex());
-                releasePointer(pointerId);
+                setPointerButtonMask(pointerId, 0);
                 releaseDPad(pointerId);
                 releaseStick(pointerId);
                 return true;
@@ -747,7 +797,7 @@ public final class TouchControlsView extends View {
         }
     }
 
-    /** Routes one pointer to either a button, the analog stick or the D-pad area. */
+    /** Routes one pointer to a button (or button chord), the analog stick or the D-pad. */
     private boolean handlePointer(int pointerId, float x, float y) {
         // A pointer that is steering the stick keeps doing so until it is released.
         if (mStickPointerId == pointerId) {
@@ -755,19 +805,26 @@ public final class TouchControlsView extends View {
             return true;
         }
 
-        // Buttons take priority if they overlap the D-pad area.
-        final int button = hitTestButtons(x, y);
-        if (button >= 0) {
+        // A point inside a button's own shape is exclusive: only that button fires.
+        final int core = hitTestButtons(x, y);
+        if (core >= 0) {
             releaseDPad(pointerId);
-            if (!Integer.valueOf(button).equals(mPointerButtons.get(pointerId))) {
-                releasePointer(pointerId);
-                assignPointer(pointerId, button);
-            }
+            setPointerButtonMask(pointerId, 1 << core);
             return true;
         }
 
+        // Points in the reserved margin around buttons fire every covered button, which
+        // makes overlapping margins a combined-press zone (e.g. two Tekken buttons).
+        final int margin = computeButtonMarginMask(x, y);
+        if (margin != 0) {
+            releaseDPad(pointerId);
+            setPointerButtonMask(pointerId, margin);
+            return true;
+        }
+
+        setPointerButtonMask(pointerId, 0);
+
         if (isInsideStick(x, y)) {
-            releasePointer(pointerId);
             releaseDPad(pointerId);
             mStickPointerId = pointerId;
             updateStick(x, y);
@@ -775,13 +832,11 @@ public final class TouchControlsView extends View {
         }
 
         if (isInsideDPad(x, y)) {
-            releasePointer(pointerId);
             final int mask = computeDPadMask(x, y);
             setDPadMask(pointerId, mask);
             return true;
         }
 
-        releasePointer(pointerId);
         releaseDPad(pointerId);
         return false;
     }
@@ -850,15 +905,24 @@ public final class TouchControlsView extends View {
         return Math.max(min, Math.min(max, value));
     }
 
-    private void assignPointer(int pointerId, int button) {
-        mPointerButtons.put(pointerId, button);
-        pressControl(button);
-    }
+    /** Presses/releases the buttons needed for a pointer's desired mask. */
+    private void setPointerButtonMask(int pointerId, int mask) {
+        final Integer previous = mask != 0 ? mPointerButtonMasks.put(pointerId, mask) :
+                                             mPointerButtonMasks.remove(pointerId);
+        final int oldMask = (previous != null) ? previous : 0;
+        final int changed = oldMask ^ mask;
+        if (changed == 0)
+            return;
 
-    private void releasePointer(int pointerId) {
-        final Integer button = mPointerButtons.remove(pointerId);
-        if (button != null)
-            releaseControl(button);
+        for (int i = VirtualPad.BUTTON_1; i <= VirtualPad.COIN; i++) {
+            final int bit = 1 << i;
+            if ((changed & bit) == 0)
+                continue;
+            if ((mask & bit) != 0)
+                pressControl(i);
+            else
+                releaseControl(i);
+        }
     }
 
     private void pressControl(int index) {
@@ -1022,8 +1086,34 @@ public final class TouchControlsView extends View {
         invalidate();
     }
 
-    private int hitTestButtons(float x, float y) {
-        for (int i = VirtualPad.COIN; i >= VirtualPad.BUTTON_1; i--) {
+    /** Mask of all buttons whose reserved margin covers the point, for combined presses. */
+    private int computeButtonMarginMask(float x, float y) {
+        int mask = 0;
+        for (int i = VirtualPad.BUTTON_1; i <= VirtualPad.COIN; i++) {
+            if (!mItemVisible[i] || mItemMargin[i] <= 0.0f)
+                continue;
+            if (isInsideMargin(i, x, y))
+                mask |= 1 << i;
+        }
+        return mask;
+    }
+
+    private boolean isInsideMargin(int index, float x, float y) {
+        final Control control = mControls[index];
+        final float margin = mItemMargin[index];
+        if (control.circle) {
+            final float radius = control.bounds.width() / 2.0f * (1.0f + margin);
+            final float dx = x - control.bounds.centerX();
+            final float dy = y - control.bounds.centerY();
+            return (dx * dx + dy * dy) <= (radius * radius);
+        }
+
+        final float expand = control.bounds.width() * margin * 0.5f;
+        return x >= (control.bounds.left - expand) && x <= (control.bounds.right + expand) &&
+               y >= (control.bounds.top - expand) && y <= (control.bounds.bottom + expand);
+    }
+
+    private int hitTestButtons(float x, float y) {        for (int i = VirtualPad.COIN; i >= VirtualPad.BUTTON_1; i--) {
             if (!mItemVisible[i])
                 continue;
             final Control control = mControls[i];

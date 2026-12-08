@@ -41,7 +41,8 @@
     <string name="edit_show">Show</string>
     <string name="edit_size">Size</string>
     <string name="edit_opacity">Opacity</string>
-    <string name="edit_size_label">%1$s · Size %2$d%% · Opacity %3$d%%</string>
+    <string name="edit_margin">Margin</string>
+    <string name="edit_size_label">%1$s · S%2$d%% · O%3$d%% · M%4$d%%</string>
     <string name="edit_select_hint">Tap a control to edit it</string>
     <string name="state_saved">State saved.</string>
     <string name="state_loaded">State loaded.</string>

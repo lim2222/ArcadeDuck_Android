@@ -719,9 +719,20 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                      editBarParams());
         row2.addView(editBarButton("-", false, v -> adjustEditingAlpha(-0.1f)), editBarParams());
         row2.addView(editBarButton("+", false, v -> adjustEditingAlpha(0.1f)), editBarParams());
-        row2.addView(editBarButton(getString(R.string.edit_reset), false, v -> resetEditingControls()),
-                     editBarParams());
         bar.addView(row2, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                                                       LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        // Row 3: reserved margin around the control (overlapping margins press both).
+        final LinearLayout row3 = new LinearLayout(this);
+        row3.setOrientation(LinearLayout.HORIZONTAL);
+        row3.setGravity(Gravity.CENTER_VERTICAL);
+        row3.addView(Ui.text(this, getString(R.string.edit_margin), 12.0f, Ui.TEXT_SECONDARY, true),
+                     editBarParams());
+        row3.addView(editBarButton("-", false, v -> adjustEditingMargin(-0.1f)), editBarParams());
+        row3.addView(editBarButton("+", false, v -> adjustEditingMargin(0.1f)), editBarParams());
+        row3.addView(editBarButton(getString(R.string.edit_reset), false, v -> resetEditingControls()),
+                     editBarParams());
+        bar.addView(row3, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                                                        LinearLayout.LayoutParams.WRAP_CONTENT));
         return bar;
     }
@@ -807,6 +818,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         updateEditSizeLabel();
     }
 
+    private void adjustEditingMargin(float delta) {
+        final int button = mTouchControls.getSelectedButton();
+        if (button < 0)
+            return;
+        mTouchControls.adjustControlMargin(button, delta);
+        updateEditSizeLabel();
+    }
+
     private void toggleEditingVisibility() {
         final int button = mTouchControls.getSelectedButton();
         if (button < 0)
@@ -828,7 +847,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         mEditSizeLabel.setText(getString(R.string.edit_size_label, TouchControlsView.controlName(button),
                                         Math.round(mTouchControls.getSelectedScale() * 100.0f),
-                                        Math.round(mTouchControls.getControlAlpha(button) * 100.0f)));
+                                        Math.round(mTouchControls.getControlAlpha(button) * 100.0f),
+                                        Math.round(mTouchControls.getControlMargin(button) * 100.0f)));
         mEditVisibilityButton.setEnabled(true);
         mEditVisibilityButton.setText(mTouchControls.isControlVisible(button) ? R.string.edit_hide :
                                                                                 R.string.edit_show);
