@@ -94,13 +94,22 @@ public final class Prefs {
         get(context).edit().putBoolean("haptics", value).apply();
     }
 
-    /** Touch light gun: holding the trigger switches to button two. */
-    public static boolean getLightgunLongPress(Context context) {
-        return get(context).getBoolean("lightgun_long_press", true);
+    /** Touch light gun long-press modes. */
+    public static final int LIGHTGUN_LONG_PRESS_OFF = 0;
+    public static final int LIGHTGUN_LONG_PRESS_HOLD = 1;
+    public static final int LIGHTGUN_LONG_PRESS_LATCH = 2;
+
+    public static int getLightgunLongPressMode(Context context) {
+        final SharedPreferences prefs = get(context);
+        if (prefs.contains("lightgun_long_press_mode"))
+            return prefs.getInt("lightgun_long_press_mode", LIGHTGUN_LONG_PRESS_HOLD);
+
+        // Migrate the old boolean: it was enabled and last behaved as a latch.
+        return prefs.getBoolean("lightgun_long_press", true) ? LIGHTGUN_LONG_PRESS_LATCH : LIGHTGUN_LONG_PRESS_OFF;
     }
 
-    public static void setLightgunLongPress(Context context, boolean value) {
-        get(context).edit().putBoolean("lightgun_long_press", value).apply();
+    public static void setLightgunLongPressMode(Context context, int value) {
+        get(context).edit().putInt("lightgun_long_press_mode", value).remove("lightgun_long_press").apply();
     }
 
     /** Touch light gun: aiming at the bottom of the screen reloads. */

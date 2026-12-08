@@ -915,18 +915,19 @@ public final class TouchControlsView extends View {
             if (mLightgunPointerId < 0) {
                 mLightgunPointerId = pointerId;
                 updateLightgun(x, y);
-                if (Prefs.getLightgunLongPress(getContext())) {
-                    // Tap shoots; holding switches to button two.
+                if (Prefs.getLightgunLongPressMode(getContext()) != Prefs.LIGHTGUN_LONG_PRESS_OFF) {
+                    // Tap shoots; a long press engages button two.
                     setLightgunTrigger(true);
                     mLightgunHandler.removeCallbacks(mLightgunLongPress);
                     mLightgunHandler.postDelayed(mLightgunLongPress, LIGHTGUN_LONG_PRESS_MS);
                 }
-                // Without the option the aiming finger does not shoot: a second
-                // finger on the screen fires instead.
+                // Without a long-press mode the aiming finger does not shoot:
+                // a second finger on the screen fires instead.
                 return true;
             }
 
-            if (!Prefs.getLightgunLongPress(getContext()) && mLightgunFirePointerId < 0) {
+            if (Prefs.getLightgunLongPressMode(getContext()) == Prefs.LIGHTGUN_LONG_PRESS_OFF &&
+                mLightgunFirePointerId < 0) {
                 mLightgunFirePointerId = pointerId;
                 setLightgunTrigger(true);
                 return true;
@@ -1203,8 +1204,16 @@ public final class TouchControlsView extends View {
         if (mLightgunPointerId < 0)
             return;
 
-        // Toggle button two, so a scope can stay open while aiming and shooting:
-        // a quick tap fires, another long press closes it again.
+        if (Prefs.getLightgunLongPressMode(getContext()) == Prefs.LIGHTGUN_LONG_PRESS_HOLD) {
+            // While held: button two replaces the trigger until the finger is released.
+            if (!mLightgunSecondHeld) {
+                setLightgunTrigger(false);
+                setLightgunSecond(true);
+            }
+            return;
+        }
+
+        // Latched: button two stays held after release, another long press closes it.
         if (mLightgunSecondHeld) {
             setLightgunSecond(false);
             mLightgunSecondLatched = false;

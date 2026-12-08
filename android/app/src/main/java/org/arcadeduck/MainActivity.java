@@ -85,7 +85,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView mControllerStickButton;
     private TextView mControllerDpadButton;
     private TextView mControllerLightgunButton;
-    private TextView mLightgunLongPressButton;
+    private TextView mLightgunHoldButton;
+    private TextView mLightgunLatchButton;
     private TextView mLightgunBottomReloadButton;
     private TextView mHapticsButton;
 
@@ -229,8 +230,19 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         stylePresetButton(mControllerLightgunButton, preset == TouchControlsView.CONTROLLER_LIGHTGUN);
     }
 
-    private void toggleLightgunLongPress() {
-        Prefs.setLightgunLongPress(this, !Prefs.getLightgunLongPress(this));
+    private void toggleLightgunHold() {
+        final int mode = Prefs.getLightgunLongPressMode(this);
+        Prefs.setLightgunLongPressMode(
+            this, (mode == Prefs.LIGHTGUN_LONG_PRESS_HOLD) ? Prefs.LIGHTGUN_LONG_PRESS_OFF :
+                                                             Prefs.LIGHTGUN_LONG_PRESS_HOLD);
+        updateLightgunButtons();
+    }
+
+    private void toggleLightgunLatch() {
+        final int mode = Prefs.getLightgunLongPressMode(this);
+        Prefs.setLightgunLongPressMode(
+            this, (mode == Prefs.LIGHTGUN_LONG_PRESS_LATCH) ? Prefs.LIGHTGUN_LONG_PRESS_OFF :
+                                                              Prefs.LIGHTGUN_LONG_PRESS_LATCH);
         updateLightgunButtons();
     }
 
@@ -240,10 +252,15 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void updateLightgunButtons() {
-        if (mLightgunLongPressButton != null) {
-            mLightgunLongPressButton.setText(getString(
-                R.string.lightgun_option,
-                Prefs.getLightgunLongPress(this) ? "\u2611" : "\u2610",
+        final int mode = Prefs.getLightgunLongPressMode(this);
+        if (mLightgunHoldButton != null) {
+            mLightgunHoldButton.setText(getString(
+                R.string.lightgun_option, (mode == Prefs.LIGHTGUN_LONG_PRESS_HOLD) ? "\u2611" : "\u2610",
+                getString(R.string.lightgun_long_press_hold)));
+        }
+        if (mLightgunLatchButton != null) {
+            mLightgunLatchButton.setText(getString(
+                R.string.lightgun_option, (mode == Prefs.LIGHTGUN_LONG_PRESS_LATCH) ? "\u2611" : "\u2610",
                 getString(R.string.lightgun_long_press)));
         }
         if (mLightgunBottomReloadButton != null) {
@@ -548,8 +565,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             addMenuAction(content, R.string.controller_dpad, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_DPAD));
         mControllerLightgunButton =
             addMenuAction(content, R.string.controller_lightgun, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_LIGHTGUN));
-        mLightgunLongPressButton =
-            addMenuAction(content, R.string.lightgun_long_press, false, v -> toggleLightgunLongPress());
+        mLightgunHoldButton =
+            addMenuAction(content, R.string.lightgun_long_press_hold, false, v -> toggleLightgunHold());
+        mLightgunLatchButton =
+            addMenuAction(content, R.string.lightgun_long_press, false, v -> toggleLightgunLatch());
         mLightgunBottomReloadButton =
             addMenuAction(content, R.string.lightgun_bottom_reload, false, v -> toggleLightgunBottomReload());
         updateLightgunButtons();
