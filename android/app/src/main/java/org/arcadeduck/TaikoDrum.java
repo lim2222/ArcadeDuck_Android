@@ -65,10 +65,10 @@ public final class TaikoDrum {
     private static final float GLOW_H = 0.60f * 1.1f;
     private static final float PRESS_OFFSET = 0.007f;
 
-    private static final long HAPTIC_NORMAL_MS = 35L;
-    private static final int HAPTIC_NORMAL_AMPLITUDE = 220;
-    private static final long[] HAPTIC_BIG_TIMINGS = {0, 45, 25, 70};
-    private static final int[] HAPTIC_BIG_AMPLITUDES = {0, 255, 0, 200};
+    private static final long[] HAPTIC_NORMAL_TIMINGS = {0, 28, 14, 34};
+    private static final int[] HAPTIC_NORMAL_AMPLITUDES = {0, 235, 0, 95};
+    private static final long[] HAPTIC_BIG_TIMINGS = {0, 55, 20, 45, 20, 30};
+    private static final int[] HAPTIC_BIG_AMPLITUDES = {0, 255, 0, 185, 0, 95};
 
     private final Context mContext;
     private final ButtonSink mButtonSink;
@@ -390,8 +390,10 @@ public final class TaikoDrum {
             else
                 vibrator.vibrate(VibrationEffect.createWaveform(HAPTIC_BIG_TIMINGS, -1));
         } else {
-            vibrator.vibrate(VibrationEffect.createOneShot(
-                HAPTIC_NORMAL_MS, amplitudeControl ? HAPTIC_NORMAL_AMPLITUDE : VibrationEffect.DEFAULT_AMPLITUDE));
+            if (amplitudeControl)
+                vibrator.vibrate(VibrationEffect.createWaveform(HAPTIC_NORMAL_TIMINGS, HAPTIC_NORMAL_AMPLITUDES, -1));
+            else
+                vibrator.vibrate(VibrationEffect.createWaveform(HAPTIC_NORMAL_TIMINGS, -1));
         }
     }
 
