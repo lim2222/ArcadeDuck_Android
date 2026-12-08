@@ -67,17 +67,21 @@ public final class TaikoDrum {
 
     // Continuous decaying hum: many short segments with no gaps, so the motor
     // keeps buzzing instead of rattling.
-    private static final long HAPTIC_SEGMENT_MS = 18L;
+    private static final long HAPTIC_NORMAL_SEGMENT_MS = 18L;
+    private static final long HAPTIC_BIG_SEGMENT_MS = 20L;
     private static final int[] HAPTIC_NORMAL_AMPLITUDES = {0, 220, 200, 180, 160, 140, 120, 100, 80, 60, 45, 30};
+    // A big note hits harder and rings longer, with a slower decay.
     private static final int[] HAPTIC_BIG_AMPLITUDES =
-        {0, 255, 240, 220, 200, 180, 160, 140, 120, 100, 80, 60, 40};
-    private static final long[] HAPTIC_NORMAL_TIMINGS = BuildTimings(HAPTIC_NORMAL_AMPLITUDES.length);
-    private static final long[] HAPTIC_BIG_TIMINGS = BuildTimings(HAPTIC_BIG_AMPLITUDES.length);
+        {0, 255, 246, 232, 218, 204, 190, 176, 162, 148, 134, 120, 106, 92, 78, 64, 50};
+    private static final long[] HAPTIC_NORMAL_TIMINGS =
+        BuildTimings(HAPTIC_NORMAL_AMPLITUDES.length, HAPTIC_NORMAL_SEGMENT_MS);
+    private static final long[] HAPTIC_BIG_TIMINGS =
+        BuildTimings(HAPTIC_BIG_AMPLITUDES.length, HAPTIC_BIG_SEGMENT_MS);
 
-    private static long[] BuildTimings(int count) {
+    private static long[] BuildTimings(int count, long segmentMs) {
         final long[] timings = new long[count];
         for (int i = 1; i < count; i++)
-            timings[i] = HAPTIC_SEGMENT_MS;
+            timings[i] = segmentMs;
         return timings;
     }
 
