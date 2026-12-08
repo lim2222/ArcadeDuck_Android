@@ -327,8 +327,8 @@ static void InstallDefaultSettings()
     {"Reload", "Android-0/Button5"},   {"Sensor", "Android-0/Button5"},
     {"SelectUp", "Android-0/Button0"}, {"SelectDown", "Android-0/Button1"},
     {"Enter", "Android-0/Button4"},
-    // Driving games: a physical trigger works, and so do touch buttons 1 and 2.
-    {"Accelerator", "Android-0/Button4"}, {"Brake", "Android-0/Button5"},
+    // Driving games: the stick steers on X, accelerates on Y (up) and brakes on Y (down).
+    {"Accelerator", "Android-0/-Axis1"}, {"Brake", "Android-0/+Axis1"},
     // Horn / cannon fire on button 3.
     {"Horn", "Android-0/Button6"},
   };
