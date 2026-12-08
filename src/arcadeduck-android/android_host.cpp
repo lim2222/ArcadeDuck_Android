@@ -56,6 +56,7 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#include <map>
 
 Log_SetChannel(AndroidHost);
 
@@ -326,9 +327,14 @@ static void InstallDefaultSettings()
     {"Reload", "Android-0/Button5"},   {"Sensor", "Android-0/Button5"},
     {"SelectUp", "Android-0/Button0"}, {"SelectDown", "Android-0/Button1"},
     {"Enter", "Android-0/Button4"},
+    // Driving games: a physical trigger works, and so do touch buttons 1 and 2.
+    {"Accelerator", "Android-0/Button4"}, {"Brake", "Android-0/Button5"},
   };
+  std::map<std::string, std::vector<std::string>> grouped_arcade_bindings;
   for (const auto& [key, binding] : default_arcade_bindings)
-    si.SetStringList("ArcadeControllerPort1", key, {binding});
+    grouped_arcade_bindings[key].emplace_back(binding);
+  for (const auto& [key, bindings] : grouped_arcade_bindings)
+    si.SetStringList("ArcadeControllerPort1", key.c_str(), bindings);
 
   // Light gun games: draw the built-in crosshair for the first port.
   si.SetBoolValue("ArcadeControllerPort1", "CrosshairEnabled", true);
