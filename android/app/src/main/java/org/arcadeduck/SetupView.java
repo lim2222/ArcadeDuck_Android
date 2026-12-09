@@ -133,7 +133,8 @@ public final class SetupView extends FrameLayout {
         final String selected = Prefs.getApplicationFolder(getContext());
         if (selected != null && !selected.isEmpty())
             return selected;
-        return getContext().getFilesDir().getAbsolutePath();
+        return getContext().getFilesDir().getAbsolutePath() + " " +
+               getResources().getString(R.string.setup_default_suffix);
     }
 
     private static String folderText(String folder) {

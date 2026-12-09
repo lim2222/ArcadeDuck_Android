@@ -493,6 +493,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             nativeHandler().post(() -> ArcadeDuckNative.setBiosFolder(biosFolder));
 
         Toast.makeText(this, R.string.setup_finished, Toast.LENGTH_LONG).show();
+        final String appFolder = Prefs.getApplicationFolder(this);
+        if (appFolder != null && !appFolder.isEmpty() && !appFolder.equals(getFilesDir().getAbsolutePath()))
+            Toast.makeText(this, R.string.setup_app_folder_restart, Toast.LENGTH_LONG).show();
         showLibrary();
     }
 

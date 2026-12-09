@@ -77,6 +77,8 @@
     <string name="setup_back">Back</string>
     <string name="setup_finish">Finish</string>
     <string name="setup_finished">Setup saved.</string>
+    <string name="setup_default_suffix">(default)</string>
+    <string name="setup_app_folder_restart">Application folder takes effect after restarting the app.</string>
     <string name="application_setup">Application Setup</string>
     <string name="application_setup_summary">Folders for app data, BIOS and games</string>
 
