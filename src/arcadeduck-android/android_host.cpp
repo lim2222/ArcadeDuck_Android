@@ -327,6 +327,9 @@ static void InstallDefaultSettings()
     {"Reload", "Android-0/Button5"},   {"Sensor", "Android-0/Button5"},
     {"SelectUp", "Android-0/Button0"}, {"SelectDown", "Android-0/Button1"},
     {"Enter", "Android-0/Button4"},
+    // Twin-stick games (e.g. Gacha Gachamp): the right stick drives the Select directions.
+    {"SelectUp", "Android-0/-Axis3"},   {"SelectDown", "Android-0/+Axis3"},
+    {"SelectLeft", "Android-0/-Axis2"}, {"SelectRight", "Android-0/+Axis2"},
     // Driving games: the stick steers on X, accelerates on Y (up) and brakes on Y (down).
     {"Accelerator", "Android-0/-Axis1"}, {"Brake", "Android-0/+Axis1"},
     // Horn / cannon fire on button 3.

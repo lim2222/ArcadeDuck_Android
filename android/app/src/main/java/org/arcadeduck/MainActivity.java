@@ -83,6 +83,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView mEditVisibilityButton;
     private TextView mControllerDrumButton;
     private TextView mControllerStickButton;
+    private TextView mControllerTwinStickButton;
     private TextView mControllerDpadButton;
     private TextView mControllerLightgunButton;
     private TextView mControllerWheelButton;
@@ -234,6 +235,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         final int preset = Prefs.getControllerPreset(this, sCurrentGameId);
         stylePresetButton(mControllerDrumButton, preset == TouchControlsView.CONTROLLER_DRUM);
         stylePresetButton(mControllerStickButton, preset == TouchControlsView.CONTROLLER_STICK);
+        stylePresetButton(mControllerTwinStickButton, preset == TouchControlsView.CONTROLLER_TWIN_STICK);
         stylePresetButton(mControllerDpadButton, preset == TouchControlsView.CONTROLLER_DPAD);
         stylePresetButton(mControllerLightgunButton, preset == TouchControlsView.CONTROLLER_LIGHTGUN);
         stylePresetButton(mControllerWheelButton, preset == TouchControlsView.CONTROLLER_WHEEL);
@@ -571,6 +573,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             addMenuAction(content, R.string.controller_drum, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_DRUM));
         mControllerStickButton =
             addMenuAction(content, R.string.controller_stick, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_STICK));
+        mControllerTwinStickButton =
+            addMenuAction(content, R.string.controller_twin_stick, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_TWIN_STICK));
         mControllerDpadButton =
             addMenuAction(content, R.string.controller_dpad, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_DPAD));
         mControllerLightgunButton =

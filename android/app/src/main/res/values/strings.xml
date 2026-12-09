@@ -35,6 +35,7 @@
     <string name="menu_controller">Controller</string>
     <string name="controller_drum">Drum Controller</string>
     <string name="controller_stick">Arcade Stick</string>
+    <string name="controller_twin_stick">Arcade Twin Stick</string>
     <string name="controller_dpad">D-Pad</string>
     <string name="controller_lightgun">Touch Lightgun</string>
     <string name="controller_wheel">Steering Wheel</string>

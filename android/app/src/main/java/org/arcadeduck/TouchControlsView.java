@@ -43,13 +43,14 @@ public final class TouchControlsView extends View {
         void onControlSelected(int button);
     }
 
-    private static final int NUM_CONTROLS = 18;
+    private static final int NUM_CONTROLS = 19;
     private static final int STICK = 12;
     private static final int TATACON = 13;
     private static final int LIGHTGUN = 14;
     private static final int DRIVE_STEER = 15;
     private static final int PEDAL_BRAKE = 16;
     private static final int PEDAL_ACCEL = 17;
+    private static final int STICK_RIGHT = 18;
     private static final float STEER_MAX_ROTATION_DEGREES = 90.0f;
     private static final long LIGHTGUN_LONG_PRESS_MS = 300L;
     private static final float STICK_DEADZONE = 0.12f;
@@ -107,11 +108,25 @@ public final class TouchControlsView extends View {
     private final Map<Integer, float[]> mEditPointerOffsets = new HashMap<>();
 
     // Analog stick state.
-    private int mStickPointerId = -1;
-    private float mStickKnobX;
-    private float mStickKnobY;
-    private int mStickDigitalMask;
-    private boolean mStickAtEdge;
+    // Analog sticks: slot 0 is the left stick, slot 1 the right one.
+    private static final int STICK_SLOTS = 2;
+    private final int[] mStickPointerId = {-1, -1};
+    private final float[] mStickKnobX = new float[STICK_SLOTS];
+    private final float[] mStickKnobY = new float[STICK_SLOTS];
+    private final int[] mStickDigitalMask = new int[STICK_SLOTS];
+    private final boolean[] mStickAtEdge = new boolean[STICK_SLOTS];
+
+    private static int StickControlFor(int slot) {
+        return (slot == 0) ? STICK : STICK_RIGHT;
+    }
+
+    private static int StickAxisXFor(int slot) {
+        return (slot == 0) ? VirtualPad.AXIS_LEFT_X : VirtualPad.AXIS_RIGHT_X;
+    }
+
+    private static int StickAxisYFor(int slot) {
+        return (slot == 0) ? VirtualPad.AXIS_LEFT_Y : VirtualPad.AXIS_RIGHT_Y;
+    }
 
     // Taiko drum.
     private TaikoDrum mTaikoDrum;
@@ -147,7 +162,7 @@ public final class TouchControlsView extends View {
         for (int i = 0; i < NUM_CONTROLS; i++) {
             mControls[i] = new Control(i, labelForButton(i));
             mItemScale[i] = 1.0f;
-            mItemVisible[i] = (i != LIGHTGUN && i != DRIVE_STEER && i != PEDAL_BRAKE && i != PEDAL_ACCEL);
+            mItemVisible[i] = (i != LIGHTGUN && i != DRIVE_STEER && i != PEDAL_BRAKE && i != PEDAL_ACCEL && i != STICK_RIGHT);
             mItemAlpha[i] = 1.0f;
             mItemMargin[i] = defaultMarginFor(i);
         }
@@ -242,6 +257,7 @@ public final class TouchControlsView extends View {
     public static final int CONTROLLER_DPAD = 2;
     public static final int CONTROLLER_LIGHTGUN = 3;
     public static final int CONTROLLER_WHEEL = 4;
+    public static final int CONTROLLER_TWIN_STICK = 5;
 
     /**
      * Shows only the controls of one controller type: drum (Tatacon, Start, Coin), arcade stick
@@ -258,6 +274,8 @@ public final class TouchControlsView extends View {
         mItemVisible[DRIVE_STEER] = wheel;
         mItemVisible[PEDAL_BRAKE] = wheel;
         mItemVisible[PEDAL_ACCEL] = wheel;
+        // The right stick only belongs to the twin stick preset.
+        mItemVisible[STICK_RIGHT] = (preset == CONTROLLER_TWIN_STICK);
         if (!mItemVisible[LIGHTGUN]) {
             // Drop any pending long press and held gun buttons.
             mLightgunHandler.removeCallbacks(mLightgunLongPress);
@@ -304,6 +322,13 @@ public final class TouchControlsView extends View {
                 mItemVisible[TATACON] = false;
                 break;
 
+            case CONTROLLER_TWIN_STICK:
+                // Both sticks plus buttons 1-6.
+                for (int i = VirtualPad.UP; i <= VirtualPad.RIGHT; i++)
+                    mItemVisible[editGroupOf(i)] = false;
+                mItemVisible[TATACON] = false;
+                break;
+
             default:
                 return;
         }
@@ -324,15 +349,17 @@ public final class TouchControlsView extends View {
         }
         mPointerButtonMasks.clear();
         mPointerDPadMasks.clear();
-        mStickDigitalMask = 0;
         mTaikoDrum.reset();
 
-        mStickPointerId = -1;
-        mStickKnobX = 0.0f;
-        mStickKnobY = 0.0f;
-        mStickAtEdge = false;
-        ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_X, 0.0f);
-        ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_Y, 0.0f);
+        for (int slot = 0; slot < STICK_SLOTS; slot++) {
+            mStickDigitalMask[slot] = 0;
+            mStickPointerId[slot] = -1;
+            mStickKnobX[slot] = 0.0f;
+            mStickKnobY[slot] = 0.0f;
+            mStickAtEdge[slot] = false;
+            ArcadeDuckNative.setAxis(StickAxisXFor(slot), 0.0f);
+            ArcadeDuckNative.setAxis(StickAxisYFor(slot), 0.0f);
+        }
 
         mLightgunHandler.removeCallbacks(mLightgunLongPress);
         mLightgunPointerId = -1;
@@ -404,6 +431,11 @@ public final class TouchControlsView extends View {
             case CONTROLLER_WHEEL:
                 return group == DRIVE_STEER || group == PEDAL_BRAKE || group == PEDAL_ACCEL ||
                        group == VirtualPad.START || group == VirtualPad.COIN ||
+                       (group >= VirtualPad.BUTTON_1 && group <= VirtualPad.BUTTON_6);
+
+            case CONTROLLER_TWIN_STICK:
+                return group == STICK || group == STICK_RIGHT || group == VirtualPad.START ||
+                       group == VirtualPad.COIN ||
                        (group >= VirtualPad.BUTTON_1 && group <= VirtualPad.BUTTON_6);
 
             default:
@@ -530,7 +562,7 @@ public final class TouchControlsView extends View {
             mHasCustomLayout = false;
             for (int i = 0; i < NUM_CONTROLS; i++) {
                 mItemScale[i] = 1.0f;
-                mItemVisible[i] = (i != LIGHTGUN && i != DRIVE_STEER && i != PEDAL_BRAKE && i != PEDAL_ACCEL);
+                mItemVisible[i] = (i != LIGHTGUN && i != DRIVE_STEER && i != PEDAL_BRAKE && i != PEDAL_ACCEL && i != STICK_RIGHT);
                 mItemAlpha[i] = 1.0f;
                 mItemMargin[i] = defaultMarginFor(i);
             }
@@ -648,6 +680,11 @@ public final class TouchControlsView extends View {
             mNormY[STICK] = mNormY[VirtualPad.UP] - (cell * 3.0f) / height;
             mItemScale[STICK] = 1.0f;
 
+            // Right stick mirrors it on the other side for twin-stick games.
+            mNormX[STICK_RIGHT] = 1.0f - mNormX[STICK];
+            mNormY[STICK_RIGHT] = mNormY[STICK];
+            mItemScale[STICK_RIGHT] = 1.0f;
+
             // Taiko drum in the middle of the screen.
             mNormX[TATACON] = 0.5f;
             mNormY[TATACON] = 0.5f;
@@ -717,15 +754,19 @@ public final class TouchControlsView extends View {
             control.textSize = dp(14) * scale * Math.max(itemScale, 0.5f);
         }
 
-        // Analog stick.
-        final Control stick = mControls[STICK];
-        stick.circle = true;
-        final float stickScale = mItemScale[STICK];
-        final float stickRadius = dp(52) * scale * stickScale;
-        final float stickCx = mNormX[STICK] * width;
-        final float stickCy = mNormY[STICK] * height;
-        stick.bounds.set(stickCx - stickRadius, stickCy - stickRadius, stickCx + stickRadius, stickCy + stickRadius);
-        stick.textSize = 0.0f;
+        // Analog sticks.
+        for (int slot = 0; slot < STICK_SLOTS; slot++) {
+            final int index = StickControlFor(slot);
+            final Control stick = mControls[index];
+            stick.circle = true;
+            final float stickScale = mItemScale[index];
+            final float stickRadius = dp(52) * scale * stickScale;
+            final float stickCx = mNormX[index] * width;
+            final float stickCy = mNormY[index] * height;
+            stick.bounds.set(stickCx - stickRadius, stickCy - stickRadius, stickCx + stickRadius,
+                             stickCy + stickRadius);
+            stick.textSize = 0.0f;
+        }
 
         // Taiko drum: a wide oval matching tatacon.png.
         final Control tatacon = mControls[TATACON];
@@ -815,8 +856,11 @@ public final class TouchControlsView extends View {
 
         if (isDrawn(VirtualPad.UP) && (!mEditMode || isEditable(VirtualPad.UP)))
             drawDPad(canvas);
-        if (isDrawn(STICK) && (!mEditMode || isEditable(STICK)))
-            drawStick(canvas);
+        for (int slot = 0; slot < STICK_SLOTS; slot++) {
+            final int index = StickControlFor(slot);
+            if (isDrawn(index) && (!mEditMode || isEditable(index)))
+                drawStick(canvas, slot);
+        }
 
         for (int i = VirtualPad.BUTTON_1; i <= VirtualPad.COIN; i++) {
             if (!isDrawn(i) || (mEditMode && !isEditable(i)))
@@ -1039,25 +1083,26 @@ public final class TouchControlsView extends View {
                         control.bounds.centerY() - (metrics.ascent + metrics.descent) / 2.0f, mTextPaint);
     }
 
-    private void drawStick(Canvas canvas) {
-        final Control stick = mControls[STICK];
+    private void drawStick(Canvas canvas, int slot) {
+        final int index = StickControlFor(slot);
+        final Control stick = mControls[index];
         final float cx = stick.bounds.centerX();
         final float cy = stick.bounds.centerY();
         final float radius = stick.bounds.width() / 2.0f;
         final float knobRadius = radius * 0.42f;
-        final boolean selected = mEditMode && mSelectedButton == STICK;
+        final boolean selected = mEditMode && mSelectedButton == index;
 
-        mFillPaint.setColor(withItemAlpha(0x40000000, STICK));
+        mFillPaint.setColor(withItemAlpha(0x40000000, index));
         canvas.drawCircle(cx, cy, radius, mFillPaint);
-        mStrokePaint.setColor(withItemAlpha(selected ? 0xFFFFC94A : IDLE_STROKE_COLOR, STICK));
+        mStrokePaint.setColor(withItemAlpha(selected ? 0xFFFFC94A : IDLE_STROKE_COLOR, index));
         mStrokePaint.setStrokeWidth(dp(selected ? 3 : 2));
         canvas.drawCircle(cx, cy, radius, mStrokePaint);
 
-        final float knobX = cx + mStickKnobX * (radius - knobRadius);
-        final float knobY = cy + mStickKnobY * (radius - knobRadius);
-        mFillPaint.setColor(withItemAlpha((mStickPointerId >= 0) ? 0xCCFFD24A : 0x99FFFFFF, STICK));
+        final float knobX = cx + mStickKnobX[slot] * (radius - knobRadius);
+        final float knobY = cy + mStickKnobY[slot] * (radius - knobRadius);
+        mFillPaint.setColor(withItemAlpha((mStickPointerId[slot] >= 0) ? 0xCCFFD24A : 0x99FFFFFF, index));
         canvas.drawCircle(knobX, knobY, knobRadius, mFillPaint);
-        mStrokePaint.setColor(withItemAlpha(0xFFFFFFFF, STICK));
+        mStrokePaint.setColor(withItemAlpha(0xFFFFFFFF, index));
         canvas.drawCircle(knobX, knobY, knobRadius, mStrokePaint);
     }
 
@@ -1122,7 +1167,8 @@ public final class TouchControlsView extends View {
                 final int pointerId = event.getPointerId(event.getActionIndex());
                 setPointerButtonMask(pointerId, 0);
                 releaseDPad(pointerId);
-                releaseStick(pointerId);
+                for (int slot = 0; slot < STICK_SLOTS; slot++)
+                    releaseStick(slot, pointerId);
                 releaseLightgun(pointerId);
                 releaseSteering(pointerId);
                 releasePedals(pointerId);
@@ -1140,10 +1186,12 @@ public final class TouchControlsView extends View {
 
     /** Routes one pointer to a button (or button chord), the analog stick or the D-pad. */
     private boolean handlePointer(int pointerId, float x, float y) {
-        // A pointer that is steering the stick keeps doing so until it is released.
-        if (mStickPointerId == pointerId) {
-            updateStick(x, y);
-            return true;
+        // A pointer that is steering a stick keeps doing so until it is released.
+        for (int slot = 0; slot < STICK_SLOTS; slot++) {
+            if (mStickPointerId[slot] == pointerId) {
+                updateStick(slot, x, y);
+                return true;
+            }
         }
 
         // A pointer that is aiming the light gun keeps doing so until it is released.
@@ -1201,10 +1249,12 @@ public final class TouchControlsView extends View {
 
         setPointerButtonMask(pointerId, 0);
 
-        if (isInsideStick(x, y)) {
+        for (int slot = 0; slot < STICK_SLOTS; slot++) {
+            if (!isInsideStick(slot, x, y))
+                continue;
             releaseDPad(pointerId);
-            mStickPointerId = pointerId;
-            updateStick(x, y);
+            mStickPointerId[slot] = pointerId;
+            updateStick(slot, x, y);
             return true;
         }
 
@@ -1370,19 +1420,20 @@ public final class TouchControlsView extends View {
             setDPadMask(pointerId, 0);
     }
 
-    private boolean isInsideStick(float x, float y) {
-        if (!mItemVisible[STICK])
+    private boolean isInsideStick(int slot, float x, float y) {
+        final int index = StickControlFor(slot);
+        if (!mItemVisible[index])
             return false;
 
-        final Control stick = mControls[STICK];
+        final Control stick = mControls[index];
         final float radius = stick.bounds.width() / 2.0f;
         final float dx = x - stick.bounds.centerX();
         final float dy = y - stick.bounds.centerY();
         return (dx * dx + dy * dy) <= (radius * radius);
     }
 
-    private void updateStick(float x, float y) {
-        final Control stick = mControls[STICK];
+    private void updateStick(int slot, float x, float y) {
+        final Control stick = mControls[StickControlFor(slot)];
         final float radius = stick.bounds.width() / 2.0f;
         if (radius <= 0.0f)
             return;
@@ -1396,45 +1447,48 @@ public final class TouchControlsView extends View {
             length = 1.0f;
         }
 
-        mStickKnobX = dx;
-        mStickKnobY = dy;
+        mStickKnobX[slot] = dx;
+        mStickKnobY[slot] = dy;
 
         // Tick once when the stick reaches its outer edge, and re-arm after leaving it.
         if (length >= 0.99f) {
-            if (!mStickAtEdge) {
-                mStickAtEdge = true;
+            if (!mStickAtEdge[slot]) {
+                mStickAtEdge[slot] = true;
                 Haptics.stickEdge(getContext());
             }
         } else if (length < 0.9f) {
-            mStickAtEdge = false;
+            mStickAtEdge[slot] = false;
         }
 
         // Rescale outside the deadzone so the full range is usable.
         final float magnitude =
             (length <= STICK_DEADZONE) ? 0.0f : (length - STICK_DEADZONE) / (1.0f - STICK_DEADZONE);
         final float unit = (length > 0.0f) ? (1.0f / length) : 0.0f;
-        ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_X, dx * unit * magnitude);
+        ArcadeDuckNative.setAxis(StickAxisXFor(slot), dx * unit * magnitude);
         // Positive Y is down, matching Android's MotionEvent and the physical gamepad path.
-        ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_Y, dy * unit * magnitude);
+        ArcadeDuckNative.setAxis(StickAxisYFor(slot), dy * unit * magnitude);
 
         // Also drive the digital directions, so joystick games (fighters, shooters) move too.
-        int digital = 0;
-        if (length > 0.35f) {
-            if (dy < -0.33f)
-                digital |= 1 << VirtualPad.UP;
-            if (dy > 0.33f)
-                digital |= 1 << VirtualPad.DOWN;
-            if (dx < -0.33f)
-                digital |= 1 << VirtualPad.LEFT;
-            if (dx > 0.33f)
-                digital |= 1 << VirtualPad.RIGHT;
+        // Only the first stick feeds the shared D-pad bits.
+        if (slot == 0) {
+            int digital = 0;
+            if (length > 0.35f) {
+                if (dy < -0.33f)
+                    digital |= 1 << VirtualPad.UP;
+                if (dy > 0.33f)
+                    digital |= 1 << VirtualPad.DOWN;
+                if (dx < -0.33f)
+                    digital |= 1 << VirtualPad.LEFT;
+                if (dx > 0.33f)
+                    digital |= 1 << VirtualPad.RIGHT;
+            }
+            updateStickDigitalMask(digital);
         }
-        updateStickDigitalMask(digital);
         invalidate();
     }
 
     private void updateStickDigitalMask(int mask) {
-        final int changed = mStickDigitalMask ^ mask;
+        final int changed = mStickDigitalMask[0] ^ mask;
         if (changed == 0)
             return;
 
@@ -1447,20 +1501,21 @@ public final class TouchControlsView extends View {
             else
                 releaseControl(i);
         }
-        mStickDigitalMask = mask;
+        mStickDigitalMask[0] = mask;
     }
 
-    private void releaseStick(int pointerId) {
-        if (mStickPointerId != pointerId)
+    private void releaseStick(int slot, int pointerId) {
+        if (mStickPointerId[slot] != pointerId)
             return;
 
-        mStickPointerId = -1;
-        mStickKnobX = 0.0f;
-        mStickKnobY = 0.0f;
-        mStickAtEdge = false;
-        updateStickDigitalMask(0);
-        ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_X, 0.0f);
-        ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_Y, 0.0f);
+        mStickPointerId[slot] = -1;
+        mStickKnobX[slot] = 0.0f;
+        mStickKnobY[slot] = 0.0f;
+        mStickAtEdge[slot] = false;
+        if (slot == 0)
+            updateStickDigitalMask(0);
+        ArcadeDuckNative.setAxis(StickAxisXFor(slot), 0.0f);
+        ArcadeDuckNative.setAxis(StickAxisYFor(slot), 0.0f);
         invalidate();
     }
 
@@ -1579,7 +1634,8 @@ public final class TouchControlsView extends View {
 
     /** True when a touch at this point belongs to a control other than the drum. */
     private boolean isOverControl(float x, float y) {
-        return hitTestButtons(x, y) >= 0 || isInsideStick(x, y) || isInsideDPad(x, y);
+        return hitTestButtons(x, y) >= 0 || isInsideStick(0, x, y) || isInsideStick(1, x, y) ||
+               isInsideDPad(x, y);
     }
 
     private void setPressed(Control control, boolean pressed) {
