@@ -645,6 +645,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         ArcadeDuckNative.setVolume(Prefs.getVolume(this));
         ArcadeDuckNative.setMuted(Prefs.getMuted(this));
         ArcadeDuckNative.setMemoryCardPaths(getMemoryCardPath(0), getMemoryCardPath(1));
+        final String biosFolder = Prefs.getBiosFolder(this);
+        if (biosFolder != null && !biosFolder.isEmpty())
+            ArcadeDuckNative.setBiosFolder(biosFolder);
+        final String biosImage = Prefs.getBiosImageName(this);
+        if (biosImage != null && !biosImage.isEmpty())
+            ArcadeDuckNative.setBiosImage(Prefs.getBiosImageRegion(this), biosImage);
         applyDisplayAspectRatio();
     }
 
