@@ -1636,7 +1636,7 @@ public final class TouchControlsView extends View {
         // Small controls first: the drum covers a large area and must not steal
         // touches from buttons placed on top of it.
         for (int i = mControls.length - 1; i >= 0; i--) {
-            if (i == TATACON || i == LIGHTGUN || !isEditable(i))
+            if (i == TATACON || i == LIGHTGUN || i == DRIVE_STEER || !isEditable(i))
                 continue;
 
             final Control control = mControls[i];
@@ -1650,6 +1650,10 @@ public final class TouchControlsView extends View {
                 return i;
             }
         }
+
+        // The steering is only grabbed on the drawn wheel.
+        if (isEditable(DRIVE_STEER) && isInsideSteering(x, y))
+            return DRIVE_STEER;
 
         // The drum is only grabbed on the drum itself, not on the blank corners of
         // its rectangle.
