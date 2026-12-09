@@ -2587,6 +2587,11 @@ struct RuntimeState
   std::optional<PunchPads> punch;
   std::optional<FishingIOBoard> fishing;
   std::optional<GunManiaIOBoard> gunmania;
+  // Karaoke sub-board (k573_kara): mainly its DS2401 digital ID.
+  bool kara_attached = false;
+  bool kara_identity_present = false;
+  DS2401 kara_identity;
+  u16 kara_coin_box = 0;
   // GunMania's flash and card were recognized as the set's at start-up.
   bool gunmania_set = false;
   u64 pad_sample_tick = 0;
@@ -4988,6 +4993,22 @@ static void InitializeExpansionBoards(RuntimeState& runtime)
       continue;
     }
 
+    if (board.board == SubBoard::Karaoke)
+    {
+      // The board's DS2401 is the only content of its firmware archive.
+      runtime.kara_attached = true;
+      if (board.firmware_available && !board.firmware.empty() &&
+          board.firmware.front().data.size() == DS2401_SERIAL_SIZE)
+      {
+        DS2401Serial serial;
+        std::copy_n(board.firmware.front().data.begin(), serial.size(), serial.begin());
+        runtime.kara_identity.Initialize(serial, static_cast<u64>(System::GetTicksPerSecond()),
+                                        "karaoke board DS2401");
+        runtime.kara_identity_present = true;
+      }
+      continue;
+    }
+
     if (board.board != SubBoard::DigitalIO)
       continue;
 
@@ -5126,6 +5147,8 @@ void Reset()
     s_runtime->gunmania->Reset(static_cast<u64>(System::GetGlobalTickCounter()));
     InitializeGunManiaBookkeeping(*s_runtime);
   }
+  if (s_runtime->kara_attached)
+    s_runtime->kara_identity.Reset();
   s_runtime->pad_sample_tick = 0;
   s_runtime->lamp_latch = 0;
   s_runtime->punch_matrix = {};
@@ -5446,6 +5469,28 @@ void ApplyAmplifierEnable(s32* left, s32* right)
 
 [[nodiscard]] static u32 ReadExpansionWindow(u32 width, u32 byte_offset)
 {
+  if (s_runtime->kara_attached)
+  {
+    // Karaoke sub-board (MAME k573kara). Only the parts a game polls are modelled:
+    // the DS2401 digital ID, the I/O port and the coin box.
+    const u64 now = static_cast<u64>(System::GetGlobalTickCounter());
+    switch (byte_offset & ~UINT32_C(1))
+    {
+      case 0xb0:
+        return 0;
+
+      case 0xe0:
+        return (s_runtime->kara_identity_present && s_runtime->kara_identity.ReadLine(now)) ? 1 : 0;
+
+      case 0xf8:
+        return s_runtime->kara_coin_box;
+
+      default:
+        // DUART and the video selector have no attached peripherals.
+        return 0;
+    }
+  }
+
   if (s_runtime->gunmania.has_value())
   {
     if (byte_offset >= GunManiaIOBoard::WINDOW_SIZE || width > (GunManiaIOBoard::WINDOW_SIZE - byte_offset) ||
@@ -5573,6 +5618,26 @@ static void UpdateOutputDevices(RuntimeState& runtime)
 
 static bool WriteExpansionWindow(u32 width, u32 byte_offset, u32 value)
 {
+  if (s_runtime->kara_attached)
+  {
+    const u64 now = static_cast<u64>(System::GetGlobalTickCounter());
+    switch (byte_offset & ~UINT32_C(1))
+    {
+      case 0xe0:
+        if (s_runtime->kara_identity_present)
+          s_runtime->kara_identity.SetHostDrive((value & 1) == 0, now);
+        return true;
+
+      case 0xf8:
+        s_runtime->kara_coin_box = static_cast<u16>(value);
+        return true;
+
+      default:
+        // Lamps, video selector and DUART writes are accepted without a model.
+        return true;
+    }
+  }
+
   if (s_runtime->gunmania.has_value())
   {
     if (byte_offset >= GunManiaIOBoard::WINDOW_SIZE || width > (GunManiaIOBoard::WINDOW_SIZE - byte_offset) ||
