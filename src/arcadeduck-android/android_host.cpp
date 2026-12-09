@@ -324,6 +324,8 @@ static void InstallDefaultSettings()
     // The right stick also drives the trackball, for twin-stick reels and spinners.
     {"TrackballX", "Android-0/+Axis2"},  {"TrackballY", "Android-0/+Axis3"},
     {"Button7", "Android-0/Button18"},  {"Button8", "Android-0/Button19"},
+    // beatmania IIDX panel keys.
+    {"Effect", "Android-0/Button19"},  {"VEFX", "Android-0/Button21"},
     {"Steering", "Android-0/+Axis0"},  {"Accelerator", "Android-0/+Axis4"},
     {"Brake", "Android-0/+Axis5"},     {"GunX", "Android-0/+Axis0"},
     {"GunY", "Android-0/+Axis1"},      {"Trigger", "Android-0/Button4"},
