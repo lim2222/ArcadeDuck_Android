@@ -43,7 +43,7 @@ public final class TouchControlsView extends View {
         void onControlSelected(int button);
     }
 
-    private static final int NUM_CONTROLS = 19;
+    private static final int NUM_CONTROLS = 21;
     private static final int STICK = 12;
     private static final int TATACON = 13;
     private static final int LIGHTGUN = 14;
@@ -51,6 +51,8 @@ public final class TouchControlsView extends View {
     private static final int PEDAL_BRAKE = 16;
     private static final int PEDAL_ACCEL = 17;
     private static final int STICK_RIGHT = 18;
+    private static final int TEST = 19;
+    private static final int SERVICE = 20;
     private static final float STEER_MAX_ROTATION_DEGREES = 90.0f;
     private static final long LIGHTGUN_LONG_PRESS_MS = 300L;
     private static final float STICK_DEADZONE = 0.12f;
@@ -215,6 +217,10 @@ public final class TouchControlsView extends View {
                 return "BRAKE";
             case PEDAL_ACCEL:
                 return "GAS";
+            case TEST:
+                return "TEST";
+            case SERVICE:
+                return "SERVICE";
             default:
                 return Integer.toString(button - VirtualPad.BUTTON_1 + 1);
         }
@@ -242,6 +248,10 @@ public final class TouchControlsView extends View {
                 return "Brake pedal";
             case PEDAL_ACCEL:
                 return "Throttle pedal";
+            case TEST:
+                return "Test switch";
+            case SERVICE:
+                return "Service switch";
             default:
                 return "Button " + (button - VirtualPad.BUTTON_1 + 1);
         }
@@ -412,6 +422,10 @@ public final class TouchControlsView extends View {
     /** True if a control can be selected and edited with the current preset. */
     private boolean isEditable(int index) {
         final int group = editGroupOf(index);
+        // Operator switches are part of every controller layout.
+        if (group == TEST || group == SERVICE)
+            return true;
+
         switch (mEditPreset) {
             case CONTROLLER_DRUM:
                 return group == TATACON || group == VirtualPad.START || group == VirtualPad.COIN;
@@ -675,6 +689,14 @@ public final class TouchControlsView extends View {
             mItemScale[VirtualPad.START] = 1.0f;
             mItemScale[VirtualPad.COIN] = 1.0f;
 
+            // Operator switches, top-left.
+            mNormX[TEST] = 0.10f;
+            mNormY[TEST] = 0.035f;
+            mItemScale[TEST] = 1.0f;
+            mNormX[SERVICE] = 0.25f;
+            mNormY[SERVICE] = 0.035f;
+            mItemScale[SERVICE] = 1.0f;
+
             // Analog stick above the D-pad by default.
             mNormX[STICK] = mNormX[VirtualPad.UP];
             mNormY[STICK] = mNormY[VirtualPad.UP] - (cell * 3.0f) / height;
@@ -752,6 +774,20 @@ public final class TouchControlsView extends View {
             control.bounds.set(cx - halfW, cy - halfH, cx + halfW, cy + halfH);
             control.cornerRadius = Math.min(control.bounds.height() / 2.0f, dp(10) * scale * itemScale);
             control.textSize = dp(14) * scale * Math.max(itemScale, 0.5f);
+        }
+
+        // Operator switch pills (Test / Service).
+        for (int i = TEST; i <= SERVICE; i++) {
+            final Control control = mControls[i];
+            control.circle = false;
+            final float itemScale = mItemScale[i];
+            final float cx = mNormX[i] * width;
+            final float cy = mNormY[i] * height;
+            final float halfW = dp(34) * scale * itemScale;
+            final float halfH = dp(18) * scale * itemScale;
+            control.bounds.set(cx - halfW, cy - halfH, cx + halfW, cy + halfH);
+            control.cornerRadius = halfH;
+            control.textSize = dp(11) * scale * Math.max(itemScale, 0.5f);
         }
 
         // Analog sticks.
@@ -892,6 +928,26 @@ public final class TouchControlsView extends View {
 
             drawControlLabel(canvas, control, control.pressed ? Color.BLACK : Color.WHITE);
             drawMarginOutline(canvas, i);
+        }
+
+        // Operator switches (Test / Service) are pills like Start and Coin.
+        for (int i = TEST; i <= SERVICE; i++) {
+            if (!isShown(i))
+                continue;
+
+            final Control control = mControls[i];
+            final boolean selected = mEditMode && control.button == mSelectedButton;
+            mFillPaint.setColor(
+                withItemAlpha(selected ? 0x66FFC94A : (control.pressed ? PRESSED_FILL_COLOR : IDLE_FILL_COLOR), i));
+            mStrokePaint.setColor(
+                withItemAlpha(selected ? 0xFFFFC94A :
+                                       (mEditMode ? 0xCCFFFFFF :
+                                                    (control.pressed ? PRESSED_STROKE_COLOR : IDLE_STROKE_COLOR)),
+                              i));
+            mStrokePaint.setStrokeWidth(dp(selected ? 3 : 2));
+            canvas.drawRoundRect(control.bounds, control.cornerRadius, control.cornerRadius, mFillPaint);
+            canvas.drawRoundRect(control.bounds, control.cornerRadius, control.cornerRadius, mStrokePaint);
+            drawControlLabel(canvas, control, control.pressed ? Color.BLACK : Color.WHITE);
         }
 
         if (isShown(DRIVE_STEER))
@@ -1675,7 +1731,8 @@ public final class TouchControlsView extends View {
                y >= (control.bounds.top - expand) && y <= (control.bounds.bottom + expand);
     }
 
-    private int hitTestButtons(float x, float y) {        for (int i = VirtualPad.COIN; i >= VirtualPad.BUTTON_1; i--) {
+    private int hitTestButtons(float x, float y) {
+        for (int i = VirtualPad.COIN; i >= VirtualPad.BUTTON_1; i--) {
             if (!mItemVisible[i])
                 continue;
             final Control control = mControls[i];
@@ -1688,6 +1745,11 @@ public final class TouchControlsView extends View {
             } else if (control.bounds.contains(x, y)) {
                 return i;
             }
+        }
+
+        for (int i = SERVICE; i >= TEST; i--) {
+            if (mItemVisible[i] && mControls[i].bounds.contains(x, y))
+                return i;
         }
         return -1;
     }
