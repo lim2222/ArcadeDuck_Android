@@ -959,8 +959,19 @@ public final class TouchControlsView extends View {
         drawControlLabel(canvas, control, Color.WHITE);
     }
 
-    private void updateSteering(float x) {
+    /** The steering is grabbed on the drawn wheel, not across its whole wide strip. */
+    private boolean isInsideSteering(float x, float y) {
         final Control control = mControls[DRIVE_STEER];
+        final float radius = Math.min(control.bounds.height(), control.bounds.width()) * 0.5f;
+        if (radius <= 0.0f)
+            return false;
+
+        final float dx = x - control.bounds.centerX();
+        final float dy = y - control.bounds.centerY();
+        return (dx * dx + dy * dy) <= (radius * radius);
+    }
+
+    private void updateSteering(float x) {        final Control control = mControls[DRIVE_STEER];
         // The range follows the drawn wheel: its centre to its edge is full lock,
         // regardless of how wide the touch strip is.
         final float diameter = Math.min(control.bounds.height(), control.bounds.width());
@@ -1164,17 +1175,18 @@ public final class TouchControlsView extends View {
         }
 
         // Driving controls take priority over other controls' reserved margins.
-        if (mItemVisible[DRIVE_STEER] && mControls[DRIVE_STEER].bounds.contains(x, y)) {
-            setPointerButtonMask(pointerId, 0);
-            mSteerPointerId = pointerId;
-            updateSteering(x);
-            return true;
-        }
+        // Pedals are checked first: they are small and may sit over the steering strip.
         for (int i = PEDAL_BRAKE; i <= PEDAL_ACCEL; i++) {
             if (!mItemVisible[i] || !mControls[i].bounds.contains(x, y))
                 continue;
             setPointerButtonMask(pointerId, 0);
             pressPedal(i - PEDAL_BRAKE, pointerId, y);
+            return true;
+        }
+        if (mItemVisible[DRIVE_STEER] && isInsideSteering(x, y)) {
+            setPointerButtonMask(pointerId, 0);
+            mSteerPointerId = pointerId;
+            updateSteering(x);
             return true;
         }
 
