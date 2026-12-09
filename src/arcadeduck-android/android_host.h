@@ -84,6 +84,18 @@ void SetBiosImage(s32 region, const std::string& filename);
 /// Sets the GPU resolution scale used by the next boot (1-16).
 void SetResolutionScale(s32 scale);
 
+/// Sets the memory card image used in each controller port for the next boot. Empty ejects.
+void SetMemoryCardPaths(const std::string& slot1, const std::string& slot2);
+
+/// Creates a formatted 128 KiB memory card image at the given path.
+bool CreateMemoryCardFile(const std::string& path);
+
+/// Validates a raw memory card image and copies it to the destination.
+bool ImportMemoryCardFile(const std::string& source, const std::string& destination);
+
+/// Checks that a file is a valid raw memory card image.
+bool ValidateMemoryCardFile(const std::string& path);
+
 /// Starts the emulation thread and performs process-wide startup.
 bool Initialize();
 

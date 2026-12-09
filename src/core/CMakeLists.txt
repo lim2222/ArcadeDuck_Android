@@ -361,6 +361,8 @@ add_library(core
   legacy_pad_state.h
   mdec.cpp
   mdec.h
+  memory_card.cpp
+  memory_card.h
   mips_encoder.h
   pad.h
   save_state_version.h
@@ -369,6 +371,8 @@ add_library(core
   shader_cache_version.h
   sio.cpp
   sio.h
+  sio0.cpp
+  sio0.h
   spu.cpp
   spu.h
   system.cpp

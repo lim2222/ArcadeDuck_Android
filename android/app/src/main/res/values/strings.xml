@@ -92,6 +92,7 @@
     <string name="section_audio">Audio</string>
     <string name="section_display">Display</string>
     <string name="section_emulation">Emulation</string>
+    <string name="section_memory_cards">Memory cards</string>
     <string name="section_storage">Storage</string>
     <string name="section_about">About</string>
     <string name="volume">Volume</string>
@@ -112,5 +113,22 @@
     <string name="clear_imported_roms">Clear imported ROMs</string>
     <string name="clear_imported_roms_summary">Delete ROM and CHD copies from app storage</string>
     <string name="cleared_imported_roms">Removed %1$s of imported ROMs</string>
+    <string name="memory_card_slot">Slot %1$d</string>
+    <string name="memory_card_none">No card</string>
+    <string name="memory_card_create">Create</string>
+    <string name="memory_card_import">Import</string>
+    <string name="memory_card_erase">Erase</string>
+    <string name="memory_card_name_title">Name the memory card</string>
+    <string name="memory_card_name_hint">Memory card name</string>
+    <string name="memory_card_erase_title">Erase memory card</string>
+    <string name="memory_card_erase_message">Erase %1$s? The card file is deleted.</string>
+    <string name="memory_card_created">Created %1$s.</string>
+    <string name="memory_card_imported">Imported %1$s.</string>
+    <string name="memory_card_erased">Erased %1$s.</string>
+    <string name="memory_card_create_failed">Could not create the memory card: %1$s</string>
+    <string name="memory_card_import_failed">Could not import the memory card: %1$s</string>
+    <string name="memory_card_invalid">That file is not a valid memory card image.</string>
+    <string name="memory_card_exists">A memory card with that name already exists.</string>
+    <string name="memory_card_pick">Select a memory card image</string>
     <string name="about_text">ArcadeDuck for Android\nNative arm64 arcade emulator frontend.</string>
 </resources>

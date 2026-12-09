@@ -350,12 +350,14 @@
     <ClCompile Include="arcade\systems\namco\system12\namco_system12.cpp" />
     <ClCompile Include="legacy_pad_state.cpp" />
     <ClCompile Include="mdec.cpp" />
+    <ClCompile Include="memory_card.cpp" />
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="cpu_pgxp.cpp" />
     <ClCompile Include="settings.cpp" />
     <ClCompile Include="sio.cpp" />
+    <ClCompile Include="sio0.cpp" />
     <ClCompile Include="spu.cpp" />
     <ClCompile Include="system.cpp" />
     <ClCompile Include="texture_replacements.cpp" />
@@ -563,6 +565,7 @@
     <ClInclude Include="arcade\devices\jvs\namco_empri101.h" />
     <ClInclude Include="arcade\systems\namco\system12\namco_system12.h" />
     <ClInclude Include="legacy_pad_state.h" />
+    <ClInclude Include="memory_card.h" />
     <ClInclude Include="mdec.h" />
     <ClInclude Include="pad.h" />
     <ClInclude Include="pch.h" />
@@ -571,6 +574,7 @@
     <ClInclude Include="settings.h" />
     <ClInclude Include="shader_cache_version.h" />
     <ClInclude Include="sio.h" />
+    <ClInclude Include="sio0.h" />
     <ClInclude Include="spu.h" />
     <ClInclude Include="system.h" />
     <ClInclude Include="texture_replacements.h" />

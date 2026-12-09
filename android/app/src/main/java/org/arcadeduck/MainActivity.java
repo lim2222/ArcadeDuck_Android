@@ -19,6 +19,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.text.format.Formatter;
 import android.util.Log;
@@ -42,6 +43,10 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -58,6 +63,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static final int REQUEST_SETUP_BIOS_FOLDER = 4;
     private static final int REQUEST_SETUP_ARCADE_FOLDER = 5;
     private static final int REQUEST_SETUP_PS1_FOLDER = 6;
+    private static final int REQUEST_IMPORT_MEMORY_CARD = 7;
     private static final int QUICK_STATE_SLOT = 1;
     /** Developer/automation hook: boot this path (in app storage) at startup. */
     private static final String EXTRA_ROM_PATH = "rom_path";
@@ -106,6 +112,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private int mSurfaceGeneration;
     private int mHatX;
     private int mHatY;
+    private int mPendingMemoryCardSlot = -1;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -393,6 +400,21 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             public void onOpenSetup() {
                 showSetup();
             }
+
+            @Override
+            public void onCreateMemoryCard(int slot, String name) {
+                createMemoryCard(slot, name);
+            }
+
+            @Override
+            public void onImportMemoryCard(int slot) {
+                importMemoryCard(slot);
+            }
+
+            @Override
+            public void onEraseMemoryCard(int slot) {
+                eraseMemoryCard(slot);
+            }
         });
         mSettingsView.setVisibility(View.GONE);
         root.addView(mSettingsView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
@@ -596,10 +618,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         finishAndRemoveTask();
     }
 
-    private void initializeNative() {
+    /** The application data root passed to the native layer. */
+    private String getDataRoot() {
         final String appFolder = Prefs.getApplicationFolder(this);
-        final String dataRoot =
-            (appFolder != null && !appFolder.isEmpty()) ? appFolder : getFilesDir().getAbsolutePath();
+        return (appFolder != null && !appFolder.isEmpty()) ? appFolder : getFilesDir().getAbsolutePath();
+    }
+
+    private void initializeNative() {
+        final String dataRoot = getDataRoot();
         final boolean ok = ArcadeDuckNative.initWithAssets(dataRoot, new File(dataRoot, "resources").getAbsolutePath(),
                                                           getAssets());
         sInitialized = ok;
@@ -618,6 +644,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         ArcadeDuckNative.setResolutionScale(Prefs.getResolutionScale(this));
         ArcadeDuckNative.setVolume(Prefs.getVolume(this));
         ArcadeDuckNative.setMuted(Prefs.getMuted(this));
+        ArcadeDuckNative.setMemoryCardPaths(getMemoryCardPath(0), getMemoryCardPath(1));
         applyDisplayAspectRatio();
     }
 
@@ -1164,6 +1191,16 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             return;
         }
 
+        if (requestCode == REQUEST_IMPORT_MEMORY_CARD) {
+            final int slot = mPendingMemoryCardSlot;
+            mPendingMemoryCardSlot = -1;
+            if (slot < 0 || resultCode != RESULT_OK || data == null || data.getData() == null)
+                return;
+
+            importMemoryCardFromUri(slot, data.getData());
+            return;
+        }
+
         if (requestCode != REQUEST_OPEN_ROM_FOLDER || resultCode != RESULT_OK || data == null)
             return;
 
@@ -1226,6 +1263,137 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void refreshLibraryFromSource() {
         Toast.makeText(this, R.string.refreshing_roms, Toast.LENGTH_SHORT).show();
         refreshLibrary();
+    }
+
+    // --- Memory cards ---
+
+    private File getMemoryCardDirectory() {
+        final File directory = new File(getDataRoot(), "memcards");
+        if (!directory.isDirectory()) {
+            //noinspection ResultOfMethodCallIgnored
+            directory.mkdirs();
+        }
+        return directory;
+    }
+
+    private String getMemoryCardPath(int slot) {
+        final String name = Prefs.getMemoryCard(this, slot);
+        return (name == null || name.isEmpty()) ? "" : new File(getMemoryCardDirectory(), name).getAbsolutePath();
+    }
+
+    private void applyMemoryCardPathsToNative() {
+        nativeHandler().post(
+            () -> ArcadeDuckNative.setMemoryCardPaths(getMemoryCardPath(0), getMemoryCardPath(1)));
+    }
+
+    private static String sanitizeMemoryCardName(String rawName) {
+        String name = rawName.trim().replace('/', '_').replace('\\', '_');
+        if (!name.isEmpty() && name.indexOf('.') < 0)
+            name += ".mcd";
+        return name;
+    }
+
+    private void createMemoryCard(int slot, String rawName) {
+        final String name = sanitizeMemoryCardName(rawName);
+        if (name.isEmpty())
+            return;
+
+        final File file = new File(getMemoryCardDirectory(), name);
+        if (file.exists()) {
+            Toast.makeText(this, R.string.memory_card_exists, Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        if (!ArcadeDuckNative.createMemoryCard(file.getAbsolutePath())) {
+            Toast.makeText(this, getString(R.string.memory_card_create_failed, ArcadeDuckNative.getLastError()),
+                           Toast.LENGTH_LONG)
+                .show();
+            return;
+        }
+
+        Prefs.setMemoryCard(this, slot, name);
+        mSettingsView.refreshMemoryCards();
+        applyMemoryCardPathsToNative();
+        Toast.makeText(this, getString(R.string.memory_card_created, name), Toast.LENGTH_SHORT).show();
+    }
+
+    private void importMemoryCard(int slot) {
+        mPendingMemoryCardSlot = slot;
+        final Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        startActivityForResult(intent, REQUEST_IMPORT_MEMORY_CARD);
+    }
+
+    private void importMemoryCardFromUri(int slot, Uri uri) {
+        final String displayName = queryDisplayName(uri);
+        final String baseName = sanitizeMemoryCardName(displayName != null ? displayName : "imported.mcd");
+        final File directory = getMemoryCardDirectory();
+        File destination = new File(directory, baseName);
+        for (int suffix = 2; destination.exists(); suffix++) {
+            final int dot = baseName.lastIndexOf('.');
+            final String base = dot > 0 ? baseName.substring(0, dot) : baseName;
+            final String extension = dot > 0 ? baseName.substring(dot) : "";
+            destination = new File(directory, base + " (" + suffix + ")" + extension);
+        }
+
+        final File temporary = new File(getCacheDir(), "memory-card-import.tmp");
+        try (InputStream input = getContentResolver().openInputStream(uri);
+             OutputStream output = new FileOutputStream(temporary)) {
+            if (input == null)
+                throw new IOException("No stream");
+
+            final byte[] buffer = new byte[16 * 1024];
+            int count;
+            while ((count = input.read(buffer)) > 0)
+                output.write(buffer, 0, count);
+        } catch (IOException e) {
+            Toast.makeText(this, getString(R.string.memory_card_import_failed, e.getMessage()), Toast.LENGTH_LONG)
+                .show();
+            return;
+        }
+
+        final boolean imported = ArcadeDuckNative.importMemoryCard(
+            temporary.getAbsolutePath(), destination.getAbsolutePath());
+        //noinspection ResultOfMethodCallIgnored
+        temporary.delete();
+        if (!imported) {
+            Toast.makeText(this, getString(R.string.memory_card_import_failed, ArcadeDuckNative.getLastError()),
+                           Toast.LENGTH_LONG)
+                .show();
+            return;
+        }
+
+        Prefs.setMemoryCard(this, slot, destination.getName());
+        mSettingsView.refreshMemoryCards();
+        applyMemoryCardPathsToNative();
+        Toast.makeText(this, getString(R.string.memory_card_imported, destination.getName()), Toast.LENGTH_SHORT)
+            .show();
+    }
+
+    private String queryDisplayName(Uri uri) {
+        try (android.database.Cursor cursor = getContentResolver().query(uri, null, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                final int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (index >= 0)
+                    return cursor.getString(index);
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return null;
+    }
+
+    private void eraseMemoryCard(int slot) {
+        final String name = Prefs.getMemoryCard(this, slot);
+        if (name == null || name.isEmpty())
+            return;
+
+        //noinspection ResultOfMethodCallIgnored
+        new File(getMemoryCardDirectory(), name).delete();
+        Prefs.setMemoryCard(this, slot, null);
+        mSettingsView.refreshMemoryCards();
+        applyMemoryCardPathsToNative();
+        Toast.makeText(this, getString(R.string.memory_card_erased, name), Toast.LENGTH_SHORT).show();
     }
 
     /** Deletes the ROM/CHD copies made by older importing builds. */

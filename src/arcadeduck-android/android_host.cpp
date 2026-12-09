@@ -18,6 +18,7 @@
 #include "core/game_list.h"
 #include "core/gpu.h"
 #include "core/host.h"
+#include "core/memory_card.h"
 #include "core/settings.h"
 #include "core/system.h"
 #include "core/timing_event.h"
@@ -677,6 +678,55 @@ void SetResolutionScale(s32 scale)
 
   scale = std::clamp<s32>(scale, 1, 16);
   RunTask([scale]() { s_base_settings_interface->SetIntValue("GPU", "ResolutionScale", scale); }, true);
+}
+
+void SetMemoryCardPaths(const std::string& slot1, const std::string& slot2)
+{
+  if (!s_thread_started.load() || s_thread_exit.load() || !s_base_settings_interface)
+    return;
+
+  RunTask(
+    [slot1, slot2]() {
+      s_base_settings_interface->SetStringValue("MemoryCard", "Slot1", slot1.c_str());
+      s_base_settings_interface->SetStringValue("MemoryCard", "Slot2", slot2.c_str());
+    },
+    true);
+}
+
+bool CreateMemoryCardFile(const std::string& path)
+{
+  Error error;
+  if (!MemoryCard::CreateBlankFile(path, &error))
+  {
+    SetError(error.GetDescription());
+    return false;
+  }
+
+  return true;
+}
+
+bool ImportMemoryCardFile(const std::string& source, const std::string& destination)
+{
+  Error error;
+  if (!MemoryCard::ImportFile(source, destination, &error))
+  {
+    SetError(error.GetDescription());
+    return false;
+  }
+
+  return true;
+}
+
+bool ValidateMemoryCardFile(const std::string& path)
+{
+  Error error;
+  if (!MemoryCard::ValidateFile(path, &error))
+  {
+    SetError(error.GetDescription());
+    return false;
+  }
+
+  return true;
 }
 
 void SetDisplayAlignment(bool top)

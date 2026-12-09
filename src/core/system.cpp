@@ -37,11 +37,13 @@
 #include "core/arcade/systems/namco/system12/namco_system12.h"
 #include "core/arcade/systems/sony/zn/sony_zn.h"
 #include "legacy_pad_state.h"
+#include "memory_card.h"
 #include "mame_cheat_package.h"
 #include "mame_cheat_runtime.h"
 #include "mdec.h"
 #include "save_state_version.h"
 #include "sio.h"
+#include "sio0.h"
 #include "spu.h"
 #include "texture_replacements.h"
 #include "timers.h"
@@ -2096,6 +2098,11 @@ bool System::BootSystem(SystemBootParameters parameters, Error* error)
     return false;
   }
 
+  // The controller ports of a plain PlayStation carry the user's memory cards. Arcade boards
+  // drive SIO0 themselves (or use a JVS card reader), so cards are only attached here.
+  if (parameters.boot_classification == SystemBootClassification::Standard)
+    MemoryCard::Initialize();
+
   if (arcade_machine_handler)
   {
     DebugAssert(arcade_boot_context.has_value());
@@ -2276,6 +2283,7 @@ bool System::Initialize(bool force_software_renderer, u32 ram_size, Error* error
   SPU::Initialize();
   MDEC::Initialize();
   SIO::Initialize();
+  SIO0::Initialize();
   PostProcessing::Initialize();
 
   s_cpu_thread_handle = Threading::ThreadHandle::GetForCallingThread();
@@ -2328,6 +2336,8 @@ void System::DestroySystem()
   Arcade::Output::ClearValues();
   Arcade::Output::Shutdown();
 
+  MemoryCard::Shutdown();
+  SIO0::Shutdown();
   SIO::Shutdown();
   MDEC::Shutdown();
   SPU::Shutdown();
@@ -2931,6 +2941,21 @@ bool System::DoState(StateWrapper& sw, GPUTexture** host_texture, bool update_di
   if (!sw.DoMarker("Pad") || !LegacyPadState::DoState(sw))
     return false;
 
+  // Controller port and memory card state was added in version 78.
+  if (sw.GetVersion() >= 78)
+  {
+    if (!sw.DoMarker("ControllerPort") || !SIO0::DoState(sw))
+      return false;
+
+    if (!sw.DoMarker("MemoryCard") || !MemoryCard::DoState(sw))
+      return false;
+  }
+  else if (sw.IsReading())
+  {
+    // Older states have no port state; drop any transfer left over from the running game.
+    SIO0::Reset();
+  }
+
   if (!sw.DoMarker("Timers") || !Timers::DoState(sw))
     return false;
 
@@ -3045,6 +3070,8 @@ void System::InternalReset()
   SPU::Reset();
   MDEC::Reset();
   SIO::Reset();
+  SIO0::Reset();
+  MemoryCard::Reset();
   Achievements::ResetClient();
   s_frame_number = 1;
   s_internal_frame_number = 0;

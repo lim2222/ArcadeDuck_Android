@@ -198,6 +198,35 @@ extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setBiosIm
   AndroidHost::SetBiosImage(region, JStringToStdString(env, filename));
 }
 
+extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setMemoryCardPaths(JNIEnv* env, jclass clazz,
+                                                                                          jstring slot1,
+                                                                                          jstring slot2)
+{
+  AndroidHost::SetMemoryCardPaths(JStringToStdString(env, slot1), JStringToStdString(env, slot2));
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_createMemoryCard(JNIEnv* env, jclass clazz,
+                                                                                            jstring path)
+{
+  return AndroidHost::CreateMemoryCardFile(JStringToStdString(env, path)) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_importMemoryCard(JNIEnv* env, jclass clazz,
+                                                                                            jstring source,
+                                                                                            jstring destination)
+{
+  return AndroidHost::ImportMemoryCardFile(JStringToStdString(env, source),
+                                           JStringToStdString(env, destination)) ?
+           JNI_TRUE :
+           JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_validateMemoryCard(JNIEnv* env, jclass clazz,
+                                                                                              jstring path)
+{
+  return AndroidHost::ValidateMemoryCardFile(JStringToStdString(env, path)) ? JNI_TRUE : JNI_FALSE;
+}
+
 extern "C" JNIEXPORT jobjectArray JNICALL Java_org_arcadeduck_ArcadeDuckNative_getGameLibrary(
   JNIEnv* env, jclass clazz, jstring roms_directory)
 {

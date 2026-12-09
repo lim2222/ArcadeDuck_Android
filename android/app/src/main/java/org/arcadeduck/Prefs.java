@@ -179,6 +179,20 @@ public final class Prefs {
         get(context).edit().putString("bios_image_name", name).putInt("bios_image_region", region).apply();
     }
 
+    /** Memory card image file name for controller slot 1 or 2, or null if the slot is empty. */
+    public static String getMemoryCard(Context context, int slot) {
+        return get(context).getString("memory_card_" + slot, null);
+    }
+
+    public static void setMemoryCard(Context context, int slot, String value) {
+        final SharedPreferences.Editor editor = get(context).edit();
+        if (value == null || value.isEmpty())
+            editor.remove("memory_card_" + slot);
+        else
+            editor.putString("memory_card_" + slot, value);
+        editor.apply();
+    }
+
     /** Second game folder, for PS1 games. */
     public static String getPs1Folder(Context context) {
         return get(context).getString("ps1_folder", null);

@@ -131,6 +131,7 @@
     <ClCompile Include="timers.cpp" />
     <ClCompile Include="spu.cpp" />
     <ClCompile Include="mdec.cpp" />
+    <ClCompile Include="memory_card.cpp" />
     <ClCompile Include="settings.cpp" />
     <ClCompile Include="gpu_commands.cpp" />
     <ClCompile Include="gpu_sw.cpp" />
@@ -144,6 +145,7 @@
     <ClCompile Include="cpu_types.cpp" />
     <ClCompile Include="cpu_recompiler_code_generator_aarch64.cpp" />
     <ClCompile Include="sio.cpp" />
+    <ClCompile Include="sio0.cpp" />
     <ClCompile Include="timing_event.cpp" />
     <ClCompile Include="cdrom_async_reader.cpp" />
     <ClCompile Include="host_interface_progress_callback.cpp" />
@@ -326,6 +328,7 @@
     <ClInclude Include="cpu_recompiler_thunks.h" />
     <ClInclude Include="cpu_recompiler_code_generator.h" />
     <ClInclude Include="sio.h" />
+    <ClInclude Include="sio0.h" />
     <ClInclude Include="timing_event.h" />
     <ClInclude Include="cdrom_async_reader.h" />
     <ClInclude Include="host_interface_progress_callback.h" />
@@ -360,6 +363,7 @@
     <ClInclude Include="cpu_newrec_compiler_aarch32.h" />
     <ClInclude Include="achievements_private.h" />
     <ClInclude Include="legacy_pad_state.h" />
+    <ClInclude Include="memory_card.h" />
     <ClInclude Include="gdb_server.h" />
   </ItemGroup>
   <ItemGroup>

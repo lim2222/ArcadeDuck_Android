@@ -3,10 +3,13 @@
 
 package org.arcadeduck;
 
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.view.Gravity;
 import android.view.View;
+import android.view.View.OnClickListener;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -25,6 +28,12 @@ public final class SettingsView extends FrameLayout {
         void onClearImportedRoms();
 
         void onOpenSetup();
+
+        void onCreateMemoryCard(int slot, String name);
+
+        void onImportMemoryCard(int slot);
+
+        void onEraseMemoryCard(int slot);
     }
 
     private interface IntConsumer {
@@ -36,6 +45,7 @@ public final class SettingsView extends FrameLayout {
     }
 
     private final Listener mListener;
+    private final TextView[] mMemoryCardLabels = new TextView[2];
 
     public SettingsView(Context context, Listener listener) {
         super(context);
@@ -114,6 +124,13 @@ public final class SettingsView extends FrameLayout {
                      getResources().getString(R.string.pause_on_background_summary),
                      Prefs.getPauseOnBackground(context), checked -> Prefs.setPauseOnBackground(context, checked));
 
+        // Memory cards.
+        addSection(content, getResources().getString(R.string.section_memory_cards));
+        final LinearLayout memoryCardsCard = addCard(content);
+        addMemoryCardRow(memoryCardsCard, 0);
+        addDivider(memoryCardsCard);
+        addMemoryCardRow(memoryCardsCard, 1);
+
         // Storage.
         addSection(content, getResources().getString(R.string.section_storage));
         final LinearLayout storageCard = addCard(content);
@@ -131,6 +148,98 @@ public final class SettingsView extends FrameLayout {
                                        Ui.TEXT_SECONDARY, false);
         about.setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 10));
         aboutCard.addView(about);
+    }
+
+    /** Re-reads the configured cards, e.g. after a create, import or erase. */
+    public void refreshMemoryCards() {
+        for (int slot = 0; slot < mMemoryCardLabels.length; slot++)
+            refreshMemoryCardLabel(slot);
+    }
+
+    private void refreshMemoryCardLabel(int slot) {
+        final TextView label = mMemoryCardLabels[slot];
+        if (label == null)
+            return;
+
+        final String name = Prefs.getMemoryCard(getContext(), slot);
+        label.setText((name == null || name.isEmpty()) ? getResources().getString(R.string.memory_card_none) : name);
+    }
+
+    private void addMemoryCardRow(LinearLayout card, int slot) {
+        final Context context = getContext();
+        final LinearLayout block = new LinearLayout(context);
+        block.setOrientation(LinearLayout.VERTICAL);
+        block.setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 10));
+
+        final LinearLayout header = new LinearLayout(context);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(Ui.text(context, getResources().getString(R.string.memory_card_slot, slot + 1), 15.0f,
+                               Ui.TEXT, false),
+                       new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f));
+        final TextView label = Ui.text(context, "", 13.0f, Ui.TEXT_SECONDARY, false);
+        mMemoryCardLabels[slot] = label;
+        header.addView(label);
+        block.addView(header);
+
+        final LinearLayout buttons = new LinearLayout(context);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        buttons.setPadding(0, Ui.dp(context, 8), 0, 0);
+        buttons.addView(memoryCardButton(context, R.string.memory_card_create,
+                                         v -> showCreateMemoryCardDialog(slot)));
+        buttons.addView(memoryCardButton(context, R.string.memory_card_import,
+                                         v -> mListener.onImportMemoryCard(slot)));
+        buttons.addView(memoryCardButton(context, R.string.memory_card_erase,
+                                         v -> showEraseMemoryCardDialog(slot)));
+        block.addView(buttons);
+
+        card.addView(block);
+        refreshMemoryCardLabel(slot);
+    }
+
+    private TextView memoryCardButton(Context context, int textRes, OnClickListener listener) {
+        final TextView button = Ui.text(context, getResources().getString(textRes), 14.0f, Ui.TEXT, true);
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(Ui.dp(context, 14), Ui.dp(context, 8), Ui.dp(context, 14), Ui.dp(context, 8));
+        button.setBackground(Ui.ripple(Ui.RIPPLE,
+                                      Ui.roundedStroke(context, Ui.SURFACE_RAISED, Ui.DIVIDER, 20.0f, 1.0f)));
+        button.setClickable(true);
+        button.setFocusable(true);
+        button.setOnClickListener(listener);
+
+        final LinearLayout.LayoutParams params =
+            new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f);
+        params.rightMargin = Ui.dp(context, 8);
+        button.setLayoutParams(params);
+        return button;
+    }
+
+    private void showCreateMemoryCardDialog(int slot) {
+        final EditText input = new EditText(getContext());
+        input.setHint(R.string.memory_card_name_hint);
+        new AlertDialog.Builder(getContext())
+            .setTitle(R.string.memory_card_name_title)
+            .setView(input)
+            .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                final String name = input.getText().toString().trim();
+                if (!name.isEmpty())
+                    mListener.onCreateMemoryCard(slot, name);
+            })
+            .setNegativeButton(android.R.string.cancel, null)
+            .show();
+    }
+
+    private void showEraseMemoryCardDialog(int slot) {
+        final String name = Prefs.getMemoryCard(getContext(), slot);
+        if (name == null || name.isEmpty())
+            return;
+
+        new AlertDialog.Builder(getContext())
+            .setTitle(R.string.memory_card_erase_title)
+            .setMessage(getResources().getString(R.string.memory_card_erase_message, name))
+            .setPositiveButton(android.R.string.ok, (dialog, which) -> mListener.onEraseMemoryCard(slot))
+            .setNegativeButton(android.R.string.cancel, null)
+            .show();
     }
 
     private void addSection(LinearLayout parent, String title) {

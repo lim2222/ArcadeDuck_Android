@@ -116,6 +116,18 @@ public final class ArcadeDuckNative {
     /** Forces a BIOS image (file name inside the BIOS folder) for a console region. */
     public static native void setBiosImage(int region, String filename);
 
+    /** Sets the memory card image used in each controller port for the next boot. Empty ejects. */
+    public static native void setMemoryCardPaths(String slot1, String slot2);
+
+    /** Creates a formatted 128 KiB memory card image at the given path. */
+    public static native boolean createMemoryCard(String path);
+
+    /** Validates a raw memory card image and copies it to the destination. */
+    public static native boolean importMemoryCard(String source, String destination);
+
+    /** Checks that a file is a valid raw memory card image. */
+    public static native boolean validateMemoryCard(String path);
+
     /**
      * Scans a directory for recognized ROM archives. Each record is tab-separated:
      * path, id, title, system, manufacturer, year, genre, status.

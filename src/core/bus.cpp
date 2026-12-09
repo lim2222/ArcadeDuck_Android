@@ -31,6 +31,7 @@
 #include "mdec.h"
 #include "settings.h"
 #include "sio.h"
+#include "sio0.h"
 #include "spu.h"
 #include "system.h"
 #include "timers.h"
@@ -2029,27 +2030,26 @@ void Bus::HWHandlers::MemCtrl2Write(PhysicalMemoryAddress address, u32 value)
 template<MemoryAccessSize size>
 u32 Bus::HWHandlers::PADRead(PhysicalMemoryAddress address)
 {
-  if (SonyZN::IsActive())
-  {
-    const u32 offset = address & PAD_MASK;
-    u32 value = SonyZN::ReadSIO0Register(FIXUP_HALFWORD_OFFSET(size, offset));
-    value = FIXUP_HALFWORD_READ_VALUE(size, offset, value);
-    BUS_CYCLES(2);
-    return value;
-  }
-
+  const u32 offset = address & PAD_MASK;
+  u32 value = SonyZN::IsActive() ? SonyZN::ReadSIO0Register(FIXUP_HALFWORD_OFFSET(size, offset)) :
+                                  SIO0::ReadRegister(FIXUP_HALFWORD_OFFSET(size, offset));
+  value = FIXUP_HALFWORD_READ_VALUE(size, offset, value);
   BUS_CYCLES(2);
-  return static_cast<u32>(-1);
+  return value;
 }
 
 template<MemoryAccessSize size>
 void Bus::HWHandlers::PADWrite(PhysicalMemoryAddress address, u32 value)
 {
+  const u32 offset = address & PAD_MASK;
   if (SonyZN::IsActive())
   {
-    const u32 offset = address & PAD_MASK;
     SonyZN::WriteSIO0Register(FIXUP_HALFWORD_OFFSET(size, offset),
                               FIXUP_HALFWORD_WRITE_VALUE(size, offset, value));
+  }
+  else
+  {
+    SIO0::WriteRegister(FIXUP_HALFWORD_OFFSET(size, offset), FIXUP_HALFWORD_WRITE_VALUE(size, offset, value));
   }
 }
 
