@@ -50,7 +50,7 @@ public final class TouchControlsView extends View {
     private static final int DRIVE_STEER = 15;
     private static final int PEDAL_BRAKE = 16;
     private static final int PEDAL_ACCEL = 17;
-    private static final float STEER_MAX_ROTATION_DEGREES = 135.0f;
+    private static final float STEER_MAX_ROTATION_DEGREES = 90.0f;
     private static final long LIGHTGUN_LONG_PRESS_MS = 300L;
     private static final float STICK_DEADZONE = 0.12f;
     private static final float TATACON_ASPECT = 1900.0f / 1216.0f;
@@ -961,11 +961,12 @@ public final class TouchControlsView extends View {
 
     private void updateSteering(float x) {
         final Control control = mControls[DRIVE_STEER];
-        final float halfWidth = control.bounds.width() * 0.5f;
-        if (halfWidth <= 0.0f)
-            return;
+        // The range follows the drawn wheel: its centre to its edge is full lock,
+        // regardless of how wide the touch strip is.
+        final float diameter = Math.min(control.bounds.height(), control.bounds.width());
+        final float half = Math.max(1.0f, diameter * 0.5f);
 
-        mSteerValue = clamp((x - control.bounds.centerX()) / halfWidth, -1.0f, 1.0f);
+        mSteerValue = clamp((x - control.bounds.centerX()) / half, -1.0f, 1.0f);
         ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_X, mSteerValue);
         invalidate();
     }
