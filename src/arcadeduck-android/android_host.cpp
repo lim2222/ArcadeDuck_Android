@@ -343,6 +343,10 @@ static void InstallDefaultSettings()
   for (const auto& [key, bindings] : grouped_arcade_bindings)
     si.SetStringList("ArcadeControllerPort1", key.c_str(), bindings);
 
+  // Operator switches live in their own section; every controller shows their pills.
+  si.SetStringList("ArcadeOperator", "Test", {"Android-0/Button16"});
+  si.SetStringList("ArcadeOperator", "Service", {"Android-0/Button17"});
+
   // Light gun games: draw the built-in crosshair for the first port.
   si.SetBoolValue("ArcadeControllerPort1", "CrosshairEnabled", true);
 
