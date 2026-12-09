@@ -689,6 +689,19 @@ void SetPointerPosition(float x, float y)
   ArcadeInput::SetPointerAbsolutePosition(0, x, y);
 }
 
+void SetBiosFolder(const std::string& path)
+{
+  if (!s_thread_started.load() || s_thread_exit.load() || path.empty())
+    return;
+
+  RunTask(
+    [path]() {
+      EmuFolders::Bios = path;
+      s_base_settings_interface->SetStringValue("BIOS", "SearchDirectory", path.c_str());
+    },
+    true);
+}
+
 void SetDisplayAspectRatio(s32 index)
 {
   if (!s_thread_started.load() || s_thread_exit.load())

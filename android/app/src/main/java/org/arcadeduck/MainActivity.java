@@ -54,6 +54,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static final String TAG = "ArcadeDuck";
     private static final int REQUEST_OPEN_ROM_FOLDER = 1;
     private static final int REQUEST_STORAGE_PERMISSION = 2;
+    private static final int REQUEST_SETUP_APP_FOLDER = 3;
+    private static final int REQUEST_SETUP_BIOS_FOLDER = 4;
+    private static final int REQUEST_SETUP_ARCADE_FOLDER = 5;
+    private static final int REQUEST_SETUP_PS1_FOLDER = 6;
     private static final int QUICK_STATE_SLOT = 1;
     /** Developer/automation hook: boot this path (in app storage) at startup. */
     private static final String EXTRA_ROM_PATH = "rom_path";
@@ -78,6 +82,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView mMuteButton;
     private LibraryView mLibraryView;
     private SettingsView mSettingsView;
+    private SetupView mSetupView;
     private LinearLayout mEditBar;
     private TextView mEditSizeLabel;
     private TextView mEditVisibilityButton;
@@ -97,6 +102,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private boolean mMuted;
     private boolean mPausedForBackground;
     private boolean mPendingFolderPick;
+    private int mSetupStep;
     private int mSurfaceGeneration;
     private int mHatX;
     private int mHatY;
@@ -120,6 +126,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (sBooted) {
             enterGame();
             applyTouchLayout();
+        } else if (!Prefs.isSetupCompleted(this) && Prefs.getRomFolder(this) == null) {
+            // First run: existing installs (already have a ROM folder) are not interrupted.
+            showSetup();
         }
     }
 
@@ -379,10 +388,42 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             public void onClearImportedRoms() {
                 clearImportedRoms();
             }
+
+            @Override
+            public void onOpenSetup() {
+                showSetup();
+            }
         });
         mSettingsView.setVisibility(View.GONE);
         root.addView(mSettingsView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                                                                 FrameLayout.LayoutParams.MATCH_PARENT));
+
+        mSetupView = new SetupView(this, new SetupView.Listener() {
+            @Override
+            public void onChooseFolder(int step) {
+                chooseSetupFolder(step);
+            }
+
+            @Override
+            public void onNext() {
+                mSetupStep = Math.min(2, mSetupStep + 1);
+                mSetupView.setStep(mSetupStep);
+            }
+
+            @Override
+            public void onBack() {
+                mSetupStep = Math.max(0, mSetupStep - 1);
+                mSetupView.setStep(mSetupStep);
+            }
+
+            @Override
+            public void onFinish() {
+                finishSetup();
+            }
+        });
+        mSetupView.setVisibility(View.GONE);
+        root.addView(mSetupView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                                                             FrameLayout.LayoutParams.MATCH_PARENT));
 
         mMenuOverlay = buildMenuOverlay();
         root.addView(mMenuOverlay, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
@@ -394,6 +435,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void showLibrary() {
         mLibraryView.setVisibility(View.VISIBLE);
         mSettingsView.setVisibility(View.GONE);
+        if (mSetupView != null)
+            mSetupView.setVisibility(View.GONE);
         mTouchControls.setVisibility(View.GONE);
         mEdgeSwipeZone.setVisibility(View.GONE);
         mMenuOverlay.setVisibility(View.GONE);
@@ -407,6 +450,50 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void showSettings() {
         mLibraryView.setVisibility(View.GONE);
         mSettingsView.setVisibility(View.VISIBLE);
+    }
+
+    private void showSetup() {
+        mLibraryView.setVisibility(View.GONE);
+        mSettingsView.setVisibility(View.GONE);
+        mSetupView.setVisibility(View.VISIBLE);
+        mSetupStep = 0;
+        mSetupView.setStep(0);
+    }
+
+    private void chooseSetupFolder(int step) {
+        final int request;
+        switch (step) {
+            case 0:
+                request = REQUEST_SETUP_APP_FOLDER;
+                break;
+            case 1:
+                request = REQUEST_SETUP_BIOS_FOLDER;
+                break;
+            case 2:
+                request = REQUEST_SETUP_ARCADE_FOLDER;
+                break;
+            default:
+                request = REQUEST_SETUP_PS1_FOLDER;
+                break;
+        }
+
+        final Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivityForResult(intent, request);
+    }
+
+    private void finishSetup() {
+        Prefs.setSetupCompleted(this, true);
+        mSetupView.setVisibility(View.GONE);
+
+        // The BIOS folder can be applied right away; the application folder takes effect
+        // on the next launch (it is the data root passed to the native layer).
+        final String biosFolder = Prefs.getBiosFolder(this);
+        if (biosFolder != null && !biosFolder.isEmpty())
+            nativeHandler().post(() -> ArcadeDuckNative.setBiosFolder(biosFolder));
+
+        Toast.makeText(this, R.string.setup_finished, Toast.LENGTH_LONG).show();
+        showLibrary();
     }
 
     private void enterGame() {
@@ -493,8 +580,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void initializeNative() {
-        final boolean ok = ArcadeDuckNative.initWithAssets(getFilesDir().getAbsolutePath(),
-                                                          new File(getFilesDir(), "resources").getAbsolutePath(),
+        final String appFolder = Prefs.getApplicationFolder(this);
+        final String dataRoot =
+            (appFolder != null && !appFolder.isEmpty()) ? appFolder : getFilesDir().getAbsolutePath();
+        final boolean ok = ArcadeDuckNative.initWithAssets(dataRoot, new File(dataRoot, "resources").getAbsolutePath(),
                                                           getAssets());
         sInitialized = ok;
         if (ok) {
@@ -1029,6 +1118,34 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @SuppressWarnings("deprecation")
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+
+        if (requestCode >= REQUEST_SETUP_APP_FOLDER && requestCode <= REQUEST_SETUP_PS1_FOLDER) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null)
+                return;
+
+            final String path = treeUriToPath(data.getData());
+            if (path == null) {
+                Toast.makeText(this, R.string.rom_folder_unsupported, Toast.LENGTH_LONG).show();
+                return;
+            }
+
+            switch (requestCode) {
+                case REQUEST_SETUP_APP_FOLDER:
+                    Prefs.setApplicationFolder(this, path);
+                    break;
+                case REQUEST_SETUP_BIOS_FOLDER:
+                    Prefs.setBiosFolder(this, path);
+                    break;
+                case REQUEST_SETUP_ARCADE_FOLDER:
+                    Prefs.setRomFolder(this, path);
+                    break;
+                default:
+                    Prefs.setPs1Folder(this, path);
+                    break;
+            }
+            mSetupView.setStep(mSetupStep);
+            return;
+        }
 
         if (requestCode != REQUEST_OPEN_ROM_FOLDER || resultCode != RESULT_OK || data == null)
             return;

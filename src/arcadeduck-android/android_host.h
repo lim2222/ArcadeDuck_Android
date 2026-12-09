@@ -72,6 +72,9 @@ void SetDisplayAspectRatio(s32 index);
 /// Sets the absolute light gun aim position, normalized to the game window.
 void SetPointerPosition(float x, float y);
 
+/// Changes the BIOS search directory (PS1 BIOS and arcade firmware archives).
+void SetBiosFolder(const std::string& path);
+
 /// Sets the GPU resolution scale used by the next boot (1-16).
 void SetResolutionScale(s32 scale);
 

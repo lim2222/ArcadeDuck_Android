@@ -59,6 +59,27 @@
     <string name="state_save_failed">Save failed: %1$s</string>
     <string name="state_load_failed">Load failed: %1$s</string>
 
+    <!-- Setup -->
+    <string name="setup_title">Setup</string>
+    <string name="setup_step">Step %1$d of %2$d</string>
+    <string name="setup_application_title">Application folder</string>
+    <string name="setup_application_description">Where ArcadeDuck keeps its data. The default is Android/data/org.arcadeduck/files. A different folder takes effect on the next launch and starts without your saved data.</string>
+    <string name="setup_bios_title">BIOS folder</string>
+    <string name="setup_bios_description">Folder containing the PlayStation BIOS images and the arcade BIOS archives.</string>
+    <string name="setup_games_title">Game folders</string>
+    <string name="setup_games_description">Choose the folder with your arcade ROMs, and optionally a second folder for PS1 games.</string>
+    <string name="setup_application_folder">Application folder</string>
+    <string name="setup_bios_folder">BIOS folder</string>
+    <string name="setup_arcade_folder">Arcade games folder</string>
+    <string name="setup_ps1_folder">PS1 games folder</string>
+    <string name="setup_choose">Choose</string>
+    <string name="setup_next">Next</string>
+    <string name="setup_back">Back</string>
+    <string name="setup_finish">Finish</string>
+    <string name="setup_finished">Setup saved.</string>
+    <string name="application_setup">Application Setup</string>
+    <string name="application_setup_summary">Folders for app data, BIOS and games</string>
+
     <!-- Settings -->
     <string name="settings_title">Settings</string>
     <string name="done">Done</string>

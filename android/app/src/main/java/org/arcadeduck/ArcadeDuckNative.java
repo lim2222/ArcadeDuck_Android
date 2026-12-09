@@ -107,6 +107,9 @@ public final class ArcadeDuckNative {
     /** Sets the picture aspect: 0 = 4:3, 1 = 16:9, 2 = fill the window. */
     public static native void setDisplayAspectRatio(int index);
 
+    /** Changes the BIOS search directory (PS1 BIOS and arcade firmware archives). */
+    public static native void setBiosFolder(String path);
+
     /**
      * Scans a directory for recognized ROM archives. Each record is tab-separated:
      * path, id, title, system, manufacturer, year, genre, status.

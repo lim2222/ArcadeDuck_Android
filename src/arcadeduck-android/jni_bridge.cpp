@@ -167,6 +167,12 @@ extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setDispla
   AndroidHost::SetDisplayAspectRatio(index);
 }
 
+extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setBiosFolder(JNIEnv* env, jclass clazz,
+                                                                                    jstring path)
+{
+  AndroidHost::SetBiosFolder(JStringToStdString(env, path));
+}
+
 extern "C" JNIEXPORT jobjectArray JNICALL Java_org_arcadeduck_ArcadeDuckNative_getGameLibrary(
   JNIEnv* env, jclass clazz, jstring roms_directory)
 {

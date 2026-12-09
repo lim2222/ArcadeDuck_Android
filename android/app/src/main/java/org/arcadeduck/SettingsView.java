@@ -23,6 +23,8 @@ public final class SettingsView extends FrameLayout {
         void onClose();
 
         void onClearImportedRoms();
+
+        void onOpenSetup();
     }
 
     private interface IntConsumer {
@@ -115,6 +117,9 @@ public final class SettingsView extends FrameLayout {
         // Storage.
         addSection(content, getResources().getString(R.string.section_storage));
         final LinearLayout storageCard = addCard(content);
+        addActionRow(storageCard, getResources().getString(R.string.application_setup),
+                     getResources().getString(R.string.application_setup_summary), mListener::onOpenSetup);
+        addDivider(storageCard);
         addActionRow(storageCard, getResources().getString(R.string.clear_imported_roms),
                      getResources().getString(R.string.clear_imported_roms_summary),
                      mListener::onClearImportedRoms);

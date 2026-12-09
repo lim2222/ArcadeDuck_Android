@@ -139,6 +139,42 @@ public final class Prefs {
         get(context).edit().putString("rom_folder", value).remove("rom_tree").apply();
     }
 
+    /** First-run setup state. */
+    public static boolean isSetupCompleted(Context context) {
+        return get(context).getBoolean("setup_completed", false);
+    }
+
+    public static void setSetupCompleted(Context context, boolean value) {
+        get(context).edit().putBoolean("setup_completed", value).apply();
+    }
+
+    /** Application data folder; null means the app's default files directory. */
+    public static String getApplicationFolder(Context context) {
+        return get(context).getString("application_folder", null);
+    }
+
+    public static void setApplicationFolder(Context context, String value) {
+        get(context).edit().putString("application_folder", value).apply();
+    }
+
+    /** Folder holding the PS1 BIOS images (also used as the arcade BIOS folder). */
+    public static String getBiosFolder(Context context) {
+        return get(context).getString("bios_folder", null);
+    }
+
+    public static void setBiosFolder(Context context, String value) {
+        get(context).edit().putString("bios_folder", value).apply();
+    }
+
+    /** Second game folder, for PS1 games. */
+    public static String getPs1Folder(Context context) {
+        return get(context).getString("ps1_folder", null);
+    }
+
+    public static void setPs1Folder(Context context, String value) {
+        get(context).edit().putString("ps1_folder", value).apply();
+    }
+
     /** Tree URI saved by older builds, migrated to a plain folder path. */
     public static String getLegacyRomTree(Context context) {
         return get(context).getString("rom_tree", null);
