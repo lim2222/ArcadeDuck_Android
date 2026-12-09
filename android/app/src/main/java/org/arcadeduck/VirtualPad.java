@@ -29,6 +29,10 @@ public final class VirtualPad {
     public static final int R3 = 15;
     public static final int TEST = 16;
     public static final int SERVICE = 17;
+    public static final int BUTTON_7 = 18;
+    public static final int BUTTON_8 = 19;
+    public static final int START2 = 20;
+    public static final int COIN2 = 21;
 
     // Axes.
     public static final int AXIS_LEFT_X = 0;

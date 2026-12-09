@@ -347,6 +347,12 @@ static void InstallDefaultSettings()
   si.SetStringList("ArcadeOperator", "Test", {"Android-0/Button16"});
   si.SetStringList("ArcadeOperator", "Service", {"Android-0/Button17"});
 
+  // Player 2 start/coin, used to leave some test menus.
+  si.SetStringList("ArcadeControllerPort1", "Button7", {"Android-0/Button18"});
+  si.SetStringList("ArcadeControllerPort1", "Button8", {"Android-0/Button19"});
+  si.SetStringList("ArcadeControllerPort2", "Start", {"Android-0/Button20"});
+  si.SetStringList("ArcadeControllerPort2", "Coin", {"Android-0/Button21"});
+
   // Light gun games: draw the built-in crosshair for the first port.
   si.SetBoolValue("ArcadeControllerPort1", "CrosshairEnabled", true);
 

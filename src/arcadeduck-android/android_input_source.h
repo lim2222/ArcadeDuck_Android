@@ -35,7 +35,11 @@ enum : u32
   BUTTON_R3 = 15,
   BUTTON_TEST = 16,
   BUTTON_SERVICE = 17,
-  NUM_BUTTONS = 18,
+  BUTTON_7 = 18,
+  BUTTON_8 = 19,
+  START_2 = 20,
+  COIN_2 = 21,
+  NUM_BUTTONS = 22,
 };
 
 /// Virtual pad axis indices shared with the Java frontend.

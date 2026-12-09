@@ -43,7 +43,7 @@ public final class TouchControlsView extends View {
         void onControlSelected(int button);
     }
 
-    private static final int NUM_CONTROLS = 21;
+    private static final int NUM_CONTROLS = 25;
     private static final int STICK = 12;
     private static final int TATACON = 13;
     private static final int LIGHTGUN = 14;
@@ -53,6 +53,10 @@ public final class TouchControlsView extends View {
     private static final int STICK_RIGHT = 18;
     private static final int TEST = 19;
     private static final int SERVICE = 20;
+    private static final int EXTRA_BUTTON_7 = 21;
+    private static final int EXTRA_BUTTON_8 = 22;
+    private static final int START2 = 23;
+    private static final int COIN2 = 24;
     private static final float STEER_MAX_ROTATION_DEGREES = 90.0f;
     private static final long LIGHTGUN_LONG_PRESS_MS = 300L;
     private static final float STICK_DEADZONE = 0.12f;
@@ -202,9 +206,9 @@ public final class TouchControlsView extends View {
             case VirtualPad.RIGHT:
                 return "\u25B6";
             case VirtualPad.START:
-                return "START";
+                return "P1 START";
             case VirtualPad.COIN:
-                return "COIN";
+                return "P1 COIN";
             case STICK:
                 return "";
             case TATACON:
@@ -221,6 +225,14 @@ public final class TouchControlsView extends View {
                 return "TEST";
             case SERVICE:
                 return "SERVICE";
+            case EXTRA_BUTTON_7:
+                return "7";
+            case EXTRA_BUTTON_8:
+                return "8";
+            case START2:
+                return "P2 START";
+            case COIN2:
+                return "P2 COIN";
             default:
                 return Integer.toString(button - VirtualPad.BUTTON_1 + 1);
         }
@@ -252,6 +264,14 @@ public final class TouchControlsView extends View {
                 return "Test switch";
             case SERVICE:
                 return "Service switch";
+            case EXTRA_BUTTON_7:
+                return "Button 7";
+            case EXTRA_BUTTON_8:
+                return "Button 8";
+            case START2:
+                return "Start (P2)";
+            case COIN2:
+                return "Coin (P2)";
             default:
                 return "Button " + (button - VirtualPad.BUTTON_1 + 1);
         }
@@ -286,6 +306,11 @@ public final class TouchControlsView extends View {
         mItemVisible[PEDAL_ACCEL] = wheel;
         // The right stick only belongs to the twin stick preset.
         mItemVisible[STICK_RIGHT] = (preset == CONTROLLER_TWIN_STICK);
+        // Buttons 7/8 only on the full button panels; P2 start/coin are always available.
+        final boolean fullPad = (preset == CONTROLLER_STICK || preset == CONTROLLER_TWIN_STICK ||
+                                 preset == CONTROLLER_DPAD || preset == CONTROLLER_WHEEL);
+        mItemVisible[EXTRA_BUTTON_7] = fullPad;
+        mItemVisible[EXTRA_BUTTON_8] = fullPad;
         if (!mItemVisible[LIGHTGUN]) {
             // Drop any pending long press and held gun buttons.
             mLightgunHandler.removeCallbacks(mLightgunLongPress);
@@ -422,8 +447,11 @@ public final class TouchControlsView extends View {
     /** True if a control can be selected and edited with the current preset. */
     private boolean isEditable(int index) {
         final int group = editGroupOf(index);
-        // Operator switches are part of every controller layout.
-        if (group == TEST || group == SERVICE)
+        // Operator switches and player 2 start/coin are part of every controller layout.
+        if (group == TEST || group == SERVICE || group == START2 || group == COIN2)
+            return true;
+        if ((group == EXTRA_BUTTON_7 || group == EXTRA_BUTTON_8) && mEditPreset != CONTROLLER_DRUM &&
+            mEditPreset != CONTROLLER_LIGHTGUN)
             return true;
 
         switch (mEditPreset) {
@@ -697,6 +725,20 @@ public final class TouchControlsView extends View {
             mNormY[SERVICE] = 0.035f;
             mItemScale[SERVICE] = 1.0f;
 
+            // Extra buttons and player 2 start/coin.
+            mNormX[EXTRA_BUTTON_7] = 0.63f;
+            mNormY[EXTRA_BUTTON_7] = 0.94f;
+            mItemScale[EXTRA_BUTTON_7] = 1.0f;
+            mNormX[EXTRA_BUTTON_8] = 0.63f;
+            mNormY[EXTRA_BUTTON_8] = 0.86f;
+            mItemScale[EXTRA_BUTTON_8] = 1.0f;
+            mNormX[START2] = mNormX[VirtualPad.START] - 0.12f;
+            mNormY[START2] = mNormY[VirtualPad.START];
+            mItemScale[START2] = 1.0f;
+            mNormX[COIN2] = mNormX[VirtualPad.COIN] + 0.12f;
+            mNormY[COIN2] = mNormY[VirtualPad.COIN];
+            mItemScale[COIN2] = 1.0f;
+
             // Analog stick above the D-pad by default.
             mNormX[STICK] = mNormX[VirtualPad.UP];
             mNormY[STICK] = mNormY[VirtualPad.UP] - (cell * 3.0f) / height;
@@ -776,18 +818,26 @@ public final class TouchControlsView extends View {
             control.textSize = dp(14) * scale * Math.max(itemScale, 0.5f);
         }
 
-        // Operator switch pills (Test / Service).
-        for (int i = TEST; i <= SERVICE; i++) {
+        // Operator switches, extra buttons and P2 start/coin.
+        for (int i : EXTRA_CONTROLS) {
             final Control control = mControls[i];
-            control.circle = false;
             final float itemScale = mItemScale[i];
             final float cx = mNormX[i] * width;
             final float cy = mNormY[i] * height;
-            final float halfW = dp(34) * scale * itemScale;
-            final float halfH = dp(18) * scale * itemScale;
-            control.bounds.set(cx - halfW, cy - halfH, cx + halfW, cy + halfH);
-            control.cornerRadius = halfH;
-            control.textSize = dp(11) * scale * Math.max(itemScale, 0.5f);
+            if (i == EXTRA_BUTTON_7 || i == EXTRA_BUTTON_8) {
+                control.circle = true;
+                final float circleRadius = dp(30) * scale * itemScale;
+                control.bounds.set(cx - circleRadius, cy - circleRadius, cx + circleRadius, cy + circleRadius);
+                control.cornerRadius = 0.0f;
+                control.textSize = dp(18) * scale * Math.max(itemScale, 0.5f);
+            } else {
+                control.circle = false;
+                final float halfW = ((i == START2 || i == COIN2) ? dp(46) : dp(34)) * scale * itemScale;
+                final float halfH = ((i == START2 || i == COIN2) ? dp(20) : dp(18)) * scale * itemScale;
+                control.bounds.set(cx - halfW, cy - halfH, cx + halfW, cy + halfH);
+                control.cornerRadius = halfH;
+                control.textSize = dp(11) * scale * Math.max(itemScale, 0.5f);
+            }
         }
 
         // Analog sticks.
@@ -930,8 +980,8 @@ public final class TouchControlsView extends View {
             drawMarginOutline(canvas, i);
         }
 
-        // Operator switches (Test / Service) are pills like Start and Coin.
-        for (int i = TEST; i <= SERVICE; i++) {
+        // Operator switches, extra buttons and P2 start/coin.
+        for (int i : EXTRA_CONTROLS) {
             if (!isShown(i))
                 continue;
 
@@ -945,8 +995,14 @@ public final class TouchControlsView extends View {
                                                     (control.pressed ? PRESSED_STROKE_COLOR : IDLE_STROKE_COLOR)),
                               i));
             mStrokePaint.setStrokeWidth(dp(selected ? 3 : 2));
-            canvas.drawRoundRect(control.bounds, control.cornerRadius, control.cornerRadius, mFillPaint);
-            canvas.drawRoundRect(control.bounds, control.cornerRadius, control.cornerRadius, mStrokePaint);
+            if (control.circle) {
+                final float radius = control.bounds.width() / 2.0f;
+                canvas.drawCircle(control.bounds.centerX(), control.bounds.centerY(), radius, mFillPaint);
+                canvas.drawCircle(control.bounds.centerX(), control.bounds.centerY(), radius, mStrokePaint);
+            } else {
+                canvas.drawRoundRect(control.bounds, control.cornerRadius, control.cornerRadius, mFillPaint);
+                canvas.drawRoundRect(control.bounds, control.cornerRadius, control.cornerRadius, mStrokePaint);
+            }
             drawControlLabel(canvas, control, control.pressed ? Color.BLACK : Color.WHITE);
         }
 
@@ -1418,11 +1474,15 @@ public final class TouchControlsView extends View {
         return Math.max(min, Math.min(max, value));
     }
 
+    /** Controls drawn after the main button row (operator switches, extra buttons, P2 start/coin). */
+    private static final int[] EXTRA_CONTROLS = {TEST, SERVICE, EXTRA_BUTTON_7, EXTRA_BUTTON_8, START2, COIN2};
+
     /** Controls that hold a plain virtual-pad button, including the operator switches. */
     private static final int[] BUTTON_CONTROLS = {
         VirtualPad.BUTTON_1, VirtualPad.BUTTON_2, VirtualPad.BUTTON_3, VirtualPad.BUTTON_4,
         VirtualPad.BUTTON_5, VirtualPad.BUTTON_6, VirtualPad.START,   VirtualPad.COIN,
-        TEST,                SERVICE,
+        TEST,                SERVICE,             EXTRA_BUTTON_7,      EXTRA_BUTTON_8,
+        START2,              COIN2,
     };
 
     /** Presses/releases the buttons needed for a pointer's desired mask. */
@@ -1713,11 +1773,22 @@ public final class TouchControlsView extends View {
 
     /** The virtual-pad button index for a control; the operator switches sit at the end. */
     private static int nativeButtonFor(int controlIndex) {
-        if (controlIndex == TEST)
-            return VirtualPad.TEST;
-        if (controlIndex == SERVICE)
-            return VirtualPad.SERVICE;
-        return controlIndex;
+        switch (controlIndex) {
+            case TEST:
+                return VirtualPad.TEST;
+            case SERVICE:
+                return VirtualPad.SERVICE;
+            case EXTRA_BUTTON_7:
+                return VirtualPad.BUTTON_7;
+            case EXTRA_BUTTON_8:
+                return VirtualPad.BUTTON_8;
+            case START2:
+                return VirtualPad.START2;
+            case COIN2:
+                return VirtualPad.COIN2;
+            default:
+                return controlIndex;
+        }
     }
 
     /** Mask of all buttons whose reserved margin covers the point, for combined presses. */
@@ -1763,9 +1834,10 @@ public final class TouchControlsView extends View {
             }
         }
 
-        for (int i = SERVICE; i >= TEST; i--) {
-            if (mItemVisible[i] && mControls[i].bounds.contains(x, y))
-                return i;
+        for (int i = EXTRA_CONTROLS.length - 1; i >= 0; i--) {
+            final int index = EXTRA_CONTROLS[i];
+            if (mItemVisible[index] && mControls[index].bounds.contains(x, y))
+                return index;
         }
         return -1;
     }
