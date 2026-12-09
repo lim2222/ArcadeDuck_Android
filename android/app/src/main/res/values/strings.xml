@@ -37,6 +37,7 @@
     <string name="controller_stick">Arcade Stick</string>
     <string name="controller_twin_stick">Arcade Twin Stick</string>
     <string name="controller_dpad">D-Pad</string>
+    <string name="controller_dance_pad">Dance Pad</string>
     <string name="controller_lightgun">Touch Lightgun</string>
     <string name="controller_wheel">Steering Wheel</string>
     <string name="lightgun_long_press">Long press = Button 2</string>

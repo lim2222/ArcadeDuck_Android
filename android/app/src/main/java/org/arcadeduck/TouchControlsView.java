@@ -43,7 +43,7 @@ public final class TouchControlsView extends View {
         void onControlSelected(int button);
     }
 
-    private static final int NUM_CONTROLS = 25;
+    private static final int NUM_CONTROLS = 29;
     private static final int STICK = 12;
     private static final int TATACON = 13;
     private static final int LIGHTGUN = 14;
@@ -57,6 +57,10 @@ public final class TouchControlsView extends View {
     private static final int EXTRA_BUTTON_8 = 22;
     private static final int START2 = 23;
     private static final int COIN2 = 24;
+    private static final int DANCE_LEFT = 25;
+    private static final int DANCE_DOWN = 26;
+    private static final int DANCE_UP = 27;
+    private static final int DANCE_RIGHT = 28;
     private static final float STEER_MAX_ROTATION_DEGREES = 90.0f;
     private static final long LIGHTGUN_LONG_PRESS_MS = 300L;
     private static final float STICK_DEADZONE = 0.12f;
@@ -168,7 +172,9 @@ public final class TouchControlsView extends View {
         for (int i = 0; i < NUM_CONTROLS; i++) {
             mControls[i] = new Control(i, labelForButton(i));
             mItemScale[i] = 1.0f;
-            mItemVisible[i] = (i != LIGHTGUN && i != DRIVE_STEER && i != PEDAL_BRAKE && i != PEDAL_ACCEL && i != STICK_RIGHT);
+            mItemVisible[i] = (i != LIGHTGUN && i != DRIVE_STEER && i != PEDAL_BRAKE && i != PEDAL_ACCEL &&
+                               i != STICK_RIGHT && i != DANCE_LEFT && i != DANCE_DOWN && i != DANCE_UP &&
+                               i != DANCE_RIGHT);
             mItemAlpha[i] = 1.0f;
             mItemMargin[i] = defaultMarginFor(i);
         }
@@ -233,6 +239,14 @@ public final class TouchControlsView extends View {
                 return "P2 START";
             case COIN2:
                 return "P2 COIN";
+            case DANCE_LEFT:
+                return "\u25C0";
+            case DANCE_DOWN:
+                return "\u25BC";
+            case DANCE_UP:
+                return "\u25B2";
+            case DANCE_RIGHT:
+                return "\u25B6";
             default:
                 return Integer.toString(button - VirtualPad.BUTTON_1 + 1);
         }
@@ -272,6 +286,14 @@ public final class TouchControlsView extends View {
                 return "Start (P2)";
             case COIN2:
                 return "Coin (P2)";
+            case DANCE_LEFT:
+                return "Dance pad left";
+            case DANCE_DOWN:
+                return "Dance pad down";
+            case DANCE_UP:
+                return "Dance pad up";
+            case DANCE_RIGHT:
+                return "Dance pad right";
             default:
                 return "Button " + (button - VirtualPad.BUTTON_1 + 1);
         }
@@ -288,6 +310,7 @@ public final class TouchControlsView extends View {
     public static final int CONTROLLER_LIGHTGUN = 3;
     public static final int CONTROLLER_WHEEL = 4;
     public static final int CONTROLLER_TWIN_STICK = 5;
+    public static final int CONTROLLER_DANCE_PAD = 6;
 
     /**
      * Shows only the controls of one controller type: drum (Tatacon, Start, Coin), arcade stick
@@ -311,6 +334,10 @@ public final class TouchControlsView extends View {
                                  preset == CONTROLLER_DPAD || preset == CONTROLLER_WHEEL);
         mItemVisible[EXTRA_BUTTON_7] = fullPad;
         mItemVisible[EXTRA_BUTTON_8] = fullPad;
+        // Dance pad arrows only belong to the dance pad preset.
+        final boolean dance = (preset == CONTROLLER_DANCE_PAD);
+        for (int i = DANCE_LEFT; i <= DANCE_RIGHT; i++)
+            mItemVisible[i] = dance;
         if (!mItemVisible[LIGHTGUN]) {
             // Drop any pending long press and held gun buttons.
             mLightgunHandler.removeCallbacks(mLightgunLongPress);
@@ -361,6 +388,14 @@ public final class TouchControlsView extends View {
                 // Both sticks plus buttons 1-6.
                 for (int i = VirtualPad.UP; i <= VirtualPad.RIGHT; i++)
                     mItemVisible[editGroupOf(i)] = false;
+                mItemVisible[TATACON] = false;
+                break;
+
+            case CONTROLLER_DANCE_PAD:
+                // Four separate arrows plus Start and Coin.
+                for (int i = VirtualPad.UP; i <= VirtualPad.RIGHT; i++)
+                    mItemVisible[editGroupOf(i)] = false;
+                mItemVisible[STICK] = false;
                 mItemVisible[TATACON] = false;
                 break;
 
@@ -479,6 +514,10 @@ public final class TouchControlsView extends View {
                 return group == STICK || group == STICK_RIGHT || group == VirtualPad.START ||
                        group == VirtualPad.COIN ||
                        (group >= VirtualPad.BUTTON_1 && group <= VirtualPad.BUTTON_6);
+
+            case CONTROLLER_DANCE_PAD:
+                return (group >= DANCE_LEFT && group <= DANCE_RIGHT) || group == VirtualPad.START ||
+                       group == VirtualPad.COIN;
 
             default:
                 return true;
@@ -604,7 +643,9 @@ public final class TouchControlsView extends View {
             mHasCustomLayout = false;
             for (int i = 0; i < NUM_CONTROLS; i++) {
                 mItemScale[i] = 1.0f;
-                mItemVisible[i] = (i != LIGHTGUN && i != DRIVE_STEER && i != PEDAL_BRAKE && i != PEDAL_ACCEL && i != STICK_RIGHT);
+                mItemVisible[i] = (i != LIGHTGUN && i != DRIVE_STEER && i != PEDAL_BRAKE && i != PEDAL_ACCEL &&
+                               i != STICK_RIGHT && i != DANCE_LEFT && i != DANCE_DOWN && i != DANCE_UP &&
+                               i != DANCE_RIGHT);
                 mItemAlpha[i] = 1.0f;
                 mItemMargin[i] = defaultMarginFor(i);
             }
@@ -739,6 +780,13 @@ public final class TouchControlsView extends View {
             mNormY[COIN2] = mNormY[VirtualPad.COIN];
             mItemScale[COIN2] = 1.0f;
 
+            // Dance pad arrows in a row.
+            for (int i = DANCE_LEFT; i <= DANCE_RIGHT; i++) {
+                mNormX[i] = 0.30f + (i - DANCE_LEFT) * 0.13f;
+                mNormY[i] = 0.80f;
+                mItemScale[i] = 1.0f;
+            }
+
             // Analog stick above the D-pad by default.
             mNormX[STICK] = mNormX[VirtualPad.UP];
             mNormY[STICK] = mNormY[VirtualPad.UP] - (cell * 3.0f) / height;
@@ -830,6 +878,13 @@ public final class TouchControlsView extends View {
                 control.bounds.set(cx - circleRadius, cy - circleRadius, cx + circleRadius, cy + circleRadius);
                 control.cornerRadius = 0.0f;
                 control.textSize = dp(18) * scale * Math.max(itemScale, 0.5f);
+            } else if (i >= DANCE_LEFT && i <= DANCE_RIGHT) {
+                control.circle = false;
+                final float halfW = dp(36) * scale * itemScale;
+                final float halfH = dp(36) * scale * itemScale;
+                control.bounds.set(cx - halfW, cy - halfH, cx + halfW, cy + halfH);
+                control.cornerRadius = dp(10) * scale * itemScale;
+                control.textSize = dp(20) * scale * Math.max(itemScale, 0.5f);
             } else {
                 control.circle = false;
                 final float halfW = ((i == START2 || i == COIN2) ? dp(46) : dp(34)) * scale * itemScale;
@@ -1475,14 +1530,17 @@ public final class TouchControlsView extends View {
     }
 
     /** Controls drawn after the main button row (operator switches, extra buttons, P2 start/coin). */
-    private static final int[] EXTRA_CONTROLS = {TEST, SERVICE, EXTRA_BUTTON_7, EXTRA_BUTTON_8, START2, COIN2};
+    private static final int[] EXTRA_CONTROLS = {TEST,          SERVICE,   EXTRA_BUTTON_7, EXTRA_BUTTON_8,
+                                                 START2,        COIN2,     DANCE_LEFT,    DANCE_DOWN,
+                                                 DANCE_UP,      DANCE_RIGHT};
 
     /** Controls that hold a plain virtual-pad button, including the operator switches. */
     private static final int[] BUTTON_CONTROLS = {
         VirtualPad.BUTTON_1, VirtualPad.BUTTON_2, VirtualPad.BUTTON_3, VirtualPad.BUTTON_4,
         VirtualPad.BUTTON_5, VirtualPad.BUTTON_6, VirtualPad.START,   VirtualPad.COIN,
         TEST,                SERVICE,             EXTRA_BUTTON_7,      EXTRA_BUTTON_8,
-        START2,              COIN2,
+        START2,              COIN2,               DANCE_LEFT,          DANCE_DOWN,
+        DANCE_UP,            DANCE_RIGHT,
     };
 
     /** Presses/releases the buttons needed for a pointer's desired mask. */
@@ -1786,6 +1844,14 @@ public final class TouchControlsView extends View {
                 return VirtualPad.START2;
             case COIN2:
                 return VirtualPad.COIN2;
+            case DANCE_LEFT:
+                return VirtualPad.LEFT;
+            case DANCE_DOWN:
+                return VirtualPad.DOWN;
+            case DANCE_UP:
+                return VirtualPad.UP;
+            case DANCE_RIGHT:
+                return VirtualPad.RIGHT;
             default:
                 return controlIndex;
         }
