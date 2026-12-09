@@ -517,7 +517,8 @@ public final class TouchControlsView extends View {
 
             case CONTROLLER_DANCE_PAD:
                 return (group >= DANCE_LEFT && group <= DANCE_RIGHT) || group == VirtualPad.START ||
-                       group == VirtualPad.COIN;
+                       group == VirtualPad.COIN ||
+                       (group >= VirtualPad.BUTTON_1 && group <= VirtualPad.BUTTON_6);
 
             default:
                 return true;
