@@ -1418,6 +1418,13 @@ public final class TouchControlsView extends View {
         return Math.max(min, Math.min(max, value));
     }
 
+    /** Controls that hold a plain virtual-pad button, including the operator switches. */
+    private static final int[] BUTTON_CONTROLS = {
+        VirtualPad.BUTTON_1, VirtualPad.BUTTON_2, VirtualPad.BUTTON_3, VirtualPad.BUTTON_4,
+        VirtualPad.BUTTON_5, VirtualPad.BUTTON_6, VirtualPad.START,   VirtualPad.COIN,
+        TEST,                SERVICE,
+    };
+
     /** Presses/releases the buttons needed for a pointer's desired mask. */
     private void setPointerButtonMask(int pointerId, int mask) {
         final Integer previous = mask != 0 ? mPointerButtonMasks.put(pointerId, mask) :
@@ -1427,7 +1434,7 @@ public final class TouchControlsView extends View {
         if (changed == 0)
             return;
 
-        for (int i = VirtualPad.BUTTON_1; i <= VirtualPad.COIN; i++) {
+        for (int i : BUTTON_CONTROLS) {
             final int bit = 1 << i;
             if ((changed & bit) == 0)
                 continue;
@@ -1700,8 +1707,17 @@ public final class TouchControlsView extends View {
 
     private void setPressed(Control control, boolean pressed) {
         control.pressed = pressed;
-        ArcadeDuckNative.setButton(control.button, pressed);
+        ArcadeDuckNative.setButton(nativeButtonFor(control.button), pressed);
         invalidate();
+    }
+
+    /** The virtual-pad button index for a control; the operator switches sit at the end. */
+    private static int nativeButtonFor(int controlIndex) {
+        if (controlIndex == TEST)
+            return VirtualPad.TEST;
+        if (controlIndex == SERVICE)
+            return VirtualPad.SERVICE;
+        return controlIndex;
     }
 
     /** Mask of all buttons whose reserved margin covers the point, for combined presses. */
