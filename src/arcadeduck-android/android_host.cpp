@@ -12,6 +12,7 @@
 #include "core/achievements.h"
 #include "core/arcade/arcade_input.h"
 #include "core/arcade/arcade_save_state.h"
+#include "core/bios.h"
 #include "core/cpu_code_cache.h"
 #include "core/fullscreen_ui.h"
 #include "core/game_list.h"
@@ -698,6 +699,38 @@ void SetBiosFolder(const std::string& path)
     [path]() {
       EmuFolders::Bios = path;
       s_base_settings_interface->SetStringValue("BIOS", "SearchDirectory", path.c_str());
+    },
+    true);
+}
+
+std::vector<std::string> ListBiosImages(const std::string& folder)
+{
+  std::vector<std::string> images;
+  if (folder.empty())
+    return images;
+
+  for (const auto& [path, info] : BIOS::FindBIOSImagesInDirectory(folder.c_str()))
+  {
+    if (info)
+    {
+      images.push_back(
+        fmt::format("{}\t{}\t{}", Path::GetFileName(path), static_cast<int>(info->region), info->description));
+    }
+  }
+  return images;
+}
+
+void SetBiosImage(s32 region, const std::string& filename)
+{
+  if (!s_thread_started.load() || s_thread_exit.load() || filename.empty())
+    return;
+
+  const char* key = (region == static_cast<s32>(ConsoleRegion::NTSC_J)) ? "PathNTSCJ" :
+                    (region == static_cast<s32>(ConsoleRegion::PAL))   ? "PathPAL" :
+                                                                         "PathNTSCU";
+  RunTask(
+    [key = std::string(key), filename]() {
+      s_base_settings_interface->SetStringValue("BIOS", key.c_str(), filename.c_str());
     },
     true);
 }

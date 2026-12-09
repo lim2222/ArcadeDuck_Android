@@ -75,6 +75,12 @@ void SetPointerPosition(float x, float y);
 /// Changes the BIOS search directory (PS1 BIOS and arcade firmware archives).
 void SetBiosFolder(const std::string& path);
 
+/// Lists the PS1 BIOS images in a folder as "filename\tregion\tdescription".
+std::vector<std::string> ListBiosImages(const std::string& folder);
+
+/// Forces a BIOS image (file name inside the BIOS folder) for a console region.
+void SetBiosImage(s32 region, const std::string& filename);
+
 /// Sets the GPU resolution scale used by the next boot (1-16).
 void SetResolutionScale(s32 scale);
 

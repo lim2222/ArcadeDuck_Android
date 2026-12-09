@@ -173,6 +173,31 @@ extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setBiosFo
   AndroidHost::SetBiosFolder(JStringToStdString(env, path));
 }
 
+extern "C" JNIEXPORT jobjectArray JNICALL Java_org_arcadeduck_ArcadeDuckNative_listBiosImages(JNIEnv* env,
+                                                                                              jclass clazz,
+                                                                                              jstring folder)
+{
+  const std::vector<std::string> images = AndroidHost::ListBiosImages(JStringToStdString(env, folder));
+
+  jclass string_class = env->FindClass("java/lang/String");
+  jobjectArray result = env->NewObjectArray(static_cast<jsize>(images.size()), string_class, nullptr);
+  for (jsize i = 0; i < static_cast<jsize>(images.size()); i++)
+  {
+    jstring value = env->NewStringUTF(images[static_cast<size_t>(i)].c_str());
+    env->SetObjectArrayElement(result, i, value);
+    env->DeleteLocalRef(value);
+  }
+  env->DeleteLocalRef(string_class);
+  return result;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setBiosImage(JNIEnv* env, jclass clazz,
+                                                                                   jint region,
+                                                                                   jstring filename)
+{
+  AndroidHost::SetBiosImage(region, JStringToStdString(env, filename));
+}
+
 extern "C" JNIEXPORT jobjectArray JNICALL Java_org_arcadeduck_ArcadeDuckNative_getGameLibrary(
   JNIEnv* env, jclass clazz, jstring roms_directory)
 {

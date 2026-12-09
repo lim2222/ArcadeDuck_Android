@@ -110,6 +110,12 @@ public final class ArcadeDuckNative {
     /** Changes the BIOS search directory (PS1 BIOS and arcade firmware archives). */
     public static native void setBiosFolder(String path);
 
+    /** Lists PS1 BIOS images in a folder as "filename\tregion\tdescription". */
+    public static native String[] listBiosImages(String folder);
+
+    /** Forces a BIOS image (file name inside the BIOS folder) for a console region. */
+    public static native void setBiosImage(int region, String filename);
+
     /**
      * Scans a directory for recognized ROM archives. Each record is tab-separated:
      * path, id, title, system, manufacturer, year, genre, status.

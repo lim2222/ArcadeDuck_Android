@@ -104,6 +104,7 @@ public final class SetupView extends FrameLayout {
 
             case 1:
                 addFolderRow(R.string.setup_bios_folder, folderText(Prefs.getBiosFolder(context)), 1);
+                addBiosList(Prefs.getBiosFolder(context));
                 break;
 
             default:
@@ -127,6 +128,88 @@ public final class SetupView extends FrameLayout {
                                          mListener.onNext();
                                  }));
         mContent.addView(actions);
+    }
+
+    private int addBiosListGeneration;
+
+    private void addBiosList(String folder) {
+        if (folder == null || folder.isEmpty()) {
+            mContent.addView(Ui.text(getContext(), getResources().getString(R.string.setup_bios_none), 13.0f,
+                                     Ui.TEXT_SECONDARY, false));
+            return;
+        }
+
+        final int generation = ++addBiosListGeneration;
+        new Thread(() -> {
+            final String[] images = ArcadeDuckNative.listBiosImages(folder);
+            post(() -> {
+                if (generation == addBiosListGeneration)
+                    showBiosImages(images);
+            });
+        }).start();
+    }
+
+    private void showBiosImages(String[] images) {
+        final Context context = getContext();
+        if (images == null || images.length == 0) {
+            mContent.addView(Ui.text(context, getResources().getString(R.string.setup_bios_none), 13.0f,
+                                     Ui.TEXT_SECONDARY, false));
+            return;
+        }
+
+        String selected = Prefs.getBiosImageName(context);
+        int selectedRegion = Prefs.getBiosImageRegion(context);
+        if (selected == null) {
+            // Auto-select the first US image, otherwise the first one.
+            for (String entry : images) {
+                final String[] fields = entry.split("\t");
+                if (fields.length >= 2 && Integer.parseInt(fields[1]) == 2) {
+                    selected = fields[0];
+                    selectedRegion = 2;
+                    break;
+                }
+            }
+            if (selected == null) {
+                final String[] fields = images[0].split("\t");
+                selected = fields[0];
+                selectedRegion = (fields.length >= 2) ? Integer.parseInt(fields[1]) : 2;
+            }
+            Prefs.setBiosImage(context, selected, selectedRegion);
+        }
+
+        for (String entry : images) {
+            final String[] fields = entry.split("\t");
+            if (fields.length < 2)
+                continue;
+
+            final String name = fields[0];
+            final int region = Integer.parseInt(fields[1]);
+            final String description = (fields.length >= 3) ? fields[2] : name;
+            final boolean isSelected = name.equals(selected);
+            final TextView row = Ui.text(
+                context, (isSelected ? "\u2611 " : "\u2610 ") + description + " (" + regionName(region) + ")",
+                13.0f, isSelected ? Ui.PRIMARY : Ui.TEXT, isSelected);
+            row.setPadding(0, Ui.dp(context, 6), 0, Ui.dp(context, 6));
+            row.setClickable(true);
+            row.setOnClickListener(v -> {
+                Prefs.setBiosImage(context, name, region);
+                rebuild();
+            });
+            mContent.addView(row);
+        }
+    }
+
+    private static String regionName(int region) {
+        switch (region) {
+            case 1:
+                return "Japan";
+            case 2:
+                return "US";
+            case 3:
+                return "Europe";
+            default:
+                return "Any";
+        }
     }
 
     private String getApplicationFolderText() {

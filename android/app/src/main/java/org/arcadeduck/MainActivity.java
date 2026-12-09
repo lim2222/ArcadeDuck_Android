@@ -491,6 +491,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         final String biosFolder = Prefs.getBiosFolder(this);
         if (biosFolder != null && !biosFolder.isEmpty())
             nativeHandler().post(() -> ArcadeDuckNative.setBiosFolder(biosFolder));
+        final String biosImage = Prefs.getBiosImageName(this);
+        if (biosImage != null && !biosImage.isEmpty())
+        {
+            final int region = Prefs.getBiosImageRegion(this);
+            nativeHandler().post(() -> ArcadeDuckNative.setBiosImage(region, biosImage));
+        }
 
         Toast.makeText(this, R.string.setup_finished, Toast.LENGTH_LONG).show();
         final String appFolder = Prefs.getApplicationFolder(this);

@@ -166,6 +166,19 @@ public final class Prefs {
         get(context).edit().putString("bios_folder", value).apply();
     }
 
+    /** Selected PS1 BIOS image (file name inside the BIOS folder) and its console region. */
+    public static String getBiosImageName(Context context) {
+        return get(context).getString("bios_image_name", null);
+    }
+
+    public static int getBiosImageRegion(Context context) {
+        return get(context).getInt("bios_image_region", 2);
+    }
+
+    public static void setBiosImage(Context context, String name, int region) {
+        get(context).edit().putString("bios_image_name", name).putInt("bios_image_region", region).apply();
+    }
+
     /** Second game folder, for PS1 games. */
     public static String getPs1Folder(Context context) {
         return get(context).getString("ps1_folder", null);

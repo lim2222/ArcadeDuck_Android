@@ -70,6 +70,7 @@
     <string name="setup_games_description">Choose the folder with your arcade ROMs, and optionally a second folder for PS1 games.</string>
     <string name="setup_application_folder">Application folder</string>
     <string name="setup_bios_folder">BIOS folder</string>
+    <string name="setup_bios_none">No BIOS images found in this folder.</string>
     <string name="setup_arcade_folder">Arcade games folder</string>
     <string name="setup_ps1_folder">PS1 games folder</string>
     <string name="setup_choose">Choose</string>
