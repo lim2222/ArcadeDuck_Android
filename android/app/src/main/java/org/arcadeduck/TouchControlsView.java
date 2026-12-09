@@ -840,6 +840,11 @@ public final class TouchControlsView extends View {
         return mEditMode || mItemVisible[editGroupOf(index)];
     }
 
+    /** Whether a control is drawn: visible in play, or editable while editing. */
+    private boolean isShown(int index) {
+        return isDrawn(index) && (!mEditMode || isEditable(index));
+    }
+
     private void setBounds(int button, float left, float top, float right, float bottom) {
         mControls[button].bounds.set(left, top, right, bottom);
     }
@@ -849,21 +854,20 @@ public final class TouchControlsView extends View {
         super.onDraw(canvas);
 
         // The drum sits behind the other controls.
-        if (mTaikoDrum.isEnabled() && isDrawn(TATACON) && (!mEditMode || isEditable(TATACON))) {
+        if (mTaikoDrum.isEnabled() && isShown(TATACON)) {
             mTaikoDrum.setAlpha(mControlAlpha * getDrawnAlpha(TATACON));
             mTaikoDrum.draw(canvas);
         }
 
-        if (isDrawn(VirtualPad.UP) && (!mEditMode || isEditable(VirtualPad.UP)))
+        if (isShown(VirtualPad.UP))
             drawDPad(canvas);
         for (int slot = 0; slot < STICK_SLOTS; slot++) {
-            final int index = StickControlFor(slot);
-            if (isDrawn(index) && (!mEditMode || isEditable(index)))
+            if (isShown(StickControlFor(slot)))
                 drawStick(canvas, slot);
         }
 
         for (int i = VirtualPad.BUTTON_1; i <= VirtualPad.COIN; i++) {
-            if (!isDrawn(i) || (mEditMode && !isEditable(i)))
+            if (!isShown(i))
                 continue;
 
             final Control control = mControls[i];
@@ -890,11 +894,11 @@ public final class TouchControlsView extends View {
             drawMarginOutline(canvas, i);
         }
 
-        if (isDrawn(DRIVE_STEER))
+        if (isShown(DRIVE_STEER))
             drawSteering(canvas);
-        if (isDrawn(PEDAL_BRAKE))
+        if (isShown(PEDAL_BRAKE))
             drawPedal(canvas, PEDAL_BRAKE);
-        if (isDrawn(PEDAL_ACCEL))
+        if (isShown(PEDAL_ACCEL))
             drawPedal(canvas, PEDAL_ACCEL);
 
         // The aiming surface is invisible during play; outline it while editing.
