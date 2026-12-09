@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-FileCopyrightText: 2026 lim2222 -->
 <!-- SPDX-License-Identifier: GPL-3.0 -->
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">ArcadeDuck</string>
 
     <!-- Library -->
@@ -10,6 +10,9 @@
     <string name="exit">Exit</string>
     <string name="no_games">No games yet</string>
     <string name="no_games_hint">Tap + to choose your ROM folder</string>
+    <string name="filter_all">All</string>
+    <string name="filter_arcade">Arcade</string>
+    <string name="filter_ps1" tools:ignore="Typos">PS1</string>
 
     <!-- Status messages -->
     <string name="status_booting">Booting %1$s…</string>

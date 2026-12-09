@@ -492,6 +492,14 @@ static void CPUThreadMain()
   System::Internal::CPUThreadShutdown();
 }
 
+static bool IsDiscImagePath(const std::string& path)
+{
+  const std::string_view extension = Path::GetExtension(path);
+  return StringUtil::EqualNoCase(extension, "cue") || StringUtil::EqualNoCase(extension, "chd") ||
+         StringUtil::EqualNoCase(extension, "iso") || StringUtil::EqualNoCase(extension, "pbp") ||
+         StringUtil::EqualNoCase(extension, "m3u");
+}
+
 bool BootArcade(const std::string& rom_path)
 {
   if (!s_thread_started.load())
@@ -514,7 +522,9 @@ bool BootArcade(const std::string& rom_path)
     [&booted, &boot_error, rom_path]() {
       SystemBootParameters params;
       params.filename = rom_path;
-      params.boot_intent = SystemBootIntent::PublicArcade;
+      // Disc images boot as regular PlayStation games; archives use the arcade database.
+      if (!IsDiscImagePath(rom_path))
+        params.boot_intent = SystemBootIntent::PublicArcade;
       booted = System::BootSystem(std::move(params), &boot_error);
     },
     true);

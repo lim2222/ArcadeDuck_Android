@@ -521,23 +521,31 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void refreshLibrary() {
         final String romFolder = Prefs.getRomFolder(this);
-        if (romFolder == null || romFolder.isEmpty()) {
+        final String ps1Folder = Prefs.getPs1Folder(this);
+        if ((romFolder == null || romFolder.isEmpty()) && (ps1Folder == null || ps1Folder.isEmpty())) {
             mLibraryView.setGames(Collections.emptyList());
             return;
         }
 
         nativeHandler().post(() -> {
-            final String[] records = ArcadeDuckNative.getGameLibrary(romFolder);
             final List<GameInfo> games = new ArrayList<>();
-            if (records != null) {
-                for (String record : records) {
-                    final GameInfo game = GameInfo.parse(record);
-                    if (game != null)
-                        games.add(game);
-                }
-            }
+            if (romFolder != null && !romFolder.isEmpty())
+                addLibraryRecords(games, ArcadeDuckNative.getGameLibrary(romFolder));
+            if (ps1Folder != null && !ps1Folder.isEmpty())
+                addLibraryRecords(games, ArcadeDuckNative.getPS1Library(ps1Folder));
             runOnUiThread(() -> mLibraryView.setGames(games));
         });
+    }
+
+    private static void addLibraryRecords(List<GameInfo> games, String[] records) {
+        if (records == null)
+            return;
+
+        for (String record : records) {
+            final GameInfo game = GameInfo.parse(record);
+            if (game != null)
+                games.add(game);
+        }
     }
 
     // --- Game lifecycle ---

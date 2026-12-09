@@ -65,4 +65,9 @@ public final class GameInfo {
         final int slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
         return (slash >= 0) ? path.substring(slash + 1) : path;
     }
+
+    /** True for PlayStation disc images listed from the PS1 games folder. */
+    public boolean isPS1() {
+        return id.startsWith("ps1:") || "PlayStation".equals(system);
+    }
 }

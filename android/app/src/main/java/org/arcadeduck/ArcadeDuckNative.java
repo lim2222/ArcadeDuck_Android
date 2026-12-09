@@ -122,6 +122,9 @@ public final class ArcadeDuckNative {
      */
     public static native String[] getGameLibrary(String romsDirectory);
 
+    /** Scans a folder tree for PlayStation disc images, same record format as getGameLibrary(). */
+    public static native String[] getPS1Library(String gamesDirectory);
+
     /** Returns true if the database recognizes this archive file name (e.g. "tekken.zip"). */
     public static native boolean isKnownRomFile(String fileName);
 

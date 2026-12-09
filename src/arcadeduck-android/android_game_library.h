@@ -12,6 +12,10 @@ namespace AndroidGameLibrary {
 /// Each record is tab-separated: path, id, title, system, manufacturer, year, genre, status.
 std::vector<std::string> Scan(const std::string& roms_directory);
 
+/// Scans a directory tree for PlayStation disc images.
+/// Each record is tab-separated: path, id, title, system, manufacturer, year, genre, status.
+std::vector<std::string> ScanPS1(const std::string& games_directory);
+
 /// Returns true if the database recognizes this archive file name (e.g. "tekken.zip").
 bool IsKnownArchive(std::string_view file_name);
 

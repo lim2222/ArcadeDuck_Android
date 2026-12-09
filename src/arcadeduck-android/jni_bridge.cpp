@@ -216,6 +216,23 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_org_arcadeduck_ArcadeDuckNative_g
   return result;
 }
 
+extern "C" JNIEXPORT jobjectArray JNICALL Java_org_arcadeduck_ArcadeDuckNative_getPS1Library(
+  JNIEnv* env, jclass clazz, jstring games_directory)
+{
+  const std::vector<std::string> records = AndroidGameLibrary::ScanPS1(JStringToStdString(env, games_directory));
+
+  jclass string_class = env->FindClass("java/lang/String");
+  jobjectArray result = env->NewObjectArray(static_cast<jsize>(records.size()), string_class, nullptr);
+  for (jsize i = 0; i < static_cast<jsize>(records.size()); i++)
+  {
+    jstring record = env->NewStringUTF(records[static_cast<size_t>(i)].c_str());
+    env->SetObjectArrayElement(result, i, record);
+    env->DeleteLocalRef(record);
+  }
+  env->DeleteLocalRef(string_class);
+  return result;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_isKnownRomFile(JNIEnv* env,
                                                                                         jclass clazz,
                                                                                         jstring file_name)

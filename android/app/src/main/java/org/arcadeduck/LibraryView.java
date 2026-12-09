@@ -37,7 +37,14 @@ public final class LibraryView extends FrameLayout {
     private final Listener mListener;
     private final LinearLayout mGrid;
     private final List<GameInfo> mGames = new ArrayList<>();
+    private final List<GameInfo> mAllGames = new ArrayList<>();
+    private final TextView[] mFilterButtons = new TextView[3];
+    private int mFilter = FILTER_ALL;
     private int mColumns;
+
+    private static final int FILTER_ALL = 0;
+    private static final int FILTER_ARCADE = 1;
+    private static final int FILTER_PS1 = 2;
 
     public LibraryView(Context context, Listener listener) {
         super(context);
@@ -104,6 +111,31 @@ public final class LibraryView extends FrameLayout {
         root.addView(bar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                                                         LinearLayout.LayoutParams.WRAP_CONTENT));
 
+        // Arcade / PS1 / All filter.
+        final LinearLayout filterRow = new LinearLayout(context);
+        filterRow.setOrientation(LinearLayout.HORIZONTAL);
+        filterRow.setPadding(barPadding, 0, barPadding, Ui.dp(context, 8));
+        final int[] filterLabels = {R.string.filter_all, R.string.filter_arcade, R.string.filter_ps1};
+        for (int i = 0; i < filterLabels.length; i++) {
+            final int filter = i;
+            final TextView chip = Ui.text(context, getResources().getString(filterLabels[i]), 13.0f, Ui.TEXT, true);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(Ui.dp(context, 16), Ui.dp(context, 6), Ui.dp(context, 16), Ui.dp(context, 6));
+            chip.setClickable(true);
+            chip.setFocusable(true);
+            chip.setOnClickListener(v -> setFilter(filter));
+            final LinearLayout.LayoutParams params =
+                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                                              LinearLayout.LayoutParams.WRAP_CONTENT);
+            if (i > 0)
+                params.leftMargin = Ui.dp(context, 8);
+            filterRow.addView(chip, params);
+            mFilterButtons[i] = chip;
+        }
+        root.addView(filterRow, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                                                             LinearLayout.LayoutParams.WRAP_CONTENT));
+        updateFilterButtons();
+
         // Scrollable grid.
         final ScrollView scroll = new ScrollView(context);
         scroll.setClipToPadding(false);
@@ -132,10 +164,41 @@ public final class LibraryView extends FrameLayout {
     }
 
     public void setGames(List<GameInfo> games) {
+        mAllGames.clear();
+        mAllGames.addAll(games);
+        applyFilter();
+    }
+
+    private void setFilter(int filter) {
+        mFilter = filter;
+        updateFilterButtons();
+        applyFilter();
+    }
+
+    private void applyFilter() {
         mGames.clear();
-        mGames.addAll(games);
+        for (GameInfo game : mAllGames) {
+            if (mFilter == FILTER_ARCADE && game.isPS1())
+                continue;
+            if (mFilter == FILTER_PS1 && !game.isPS1())
+                continue;
+            mGames.add(game);
+        }
         Collections.sort(mGames, (a, b) -> a.sortKey().compareTo(b.sortKey()));
         rebuildGrid();
+    }
+
+    private void updateFilterButtons() {
+        for (int i = 0; i < mFilterButtons.length; i++) {
+            final TextView chip = mFilterButtons[i];
+            if (chip == null)
+                continue;
+
+            final boolean selected = (i == mFilter);
+            chip.setTextColor(selected ? Ui.ON_PRIMARY : Ui.TEXT);
+            chip.setBackground(selected ? Ui.rounded(getContext(), Ui.PRIMARY, 16.0f) :
+                                          Ui.roundedStroke(getContext(), Ui.SURFACE_RAISED, Ui.DIVIDER, 16.0f, 1.0f));
+        }
     }
 
     public int getGameCount() {

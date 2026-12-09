@@ -42,6 +42,13 @@ bool IsArchiveExtension(std::string_view extension)
   return StringUtil::EqualNoCase(extension, "zip") || StringUtil::EqualNoCase(extension, "7z");
 }
 
+bool IsDiscImageExtension(std::string_view extension)
+{
+  return StringUtil::EqualNoCase(extension, "cue") || StringUtil::EqualNoCase(extension, "chd") ||
+         StringUtil::EqualNoCase(extension, "iso") || StringUtil::EqualNoCase(extension, "pbp") ||
+         StringUtil::EqualNoCase(extension, "m3u");
+}
+
 /// Returns false when required ROM members or companion media are missing, so the
 /// library does not offer games that cannot boot.
 bool IsGameComplete(const std::string& archive_path, const Arcade::Database::GameDefinition& game)
@@ -157,6 +164,36 @@ void ScanDirectory(const std::string& directory, u32 depth, std::vector<std::str
   }
 }
 
+void ScanPS1Directory(const std::string& directory, u32 depth, std::vector<std::string>& records)
+{
+  if (depth > MAX_SCAN_DEPTH)
+    return;
+
+  FileSystem::FindResultsArray files;
+  if (FileSystem::FindFiles(directory.c_str(), "*",
+                            FILESYSTEM_FIND_FILES | FILESYSTEM_FIND_HIDDEN_FILES | FILESYSTEM_FIND_SORT_BY_NAME,
+                            &files))
+  {
+    for (const FILESYSTEM_FIND_DATA& entry : files)
+    {
+      if (!IsDiscImageExtension(Path::GetExtension(entry.FileName)))
+        continue;
+
+      const std::string title(Path::GetFileTitle(entry.FileName));
+      records.push_back(fmt::format("{}\tps1:{}\t{}\tPlayStation\t\t0\t\tworking", Sanitize(entry.FileName),
+                                    Sanitize(title), Sanitize(title)));
+    }
+  }
+
+  FileSystem::FindResultsArray folders;
+  if (FileSystem::FindFiles(directory.c_str(), "*", FILESYSTEM_FIND_FOLDERS | FILESYSTEM_FIND_SORT_BY_NAME,
+                            &folders))
+  {
+    for (const FILESYSTEM_FIND_DATA& entry : folders)
+      ScanPS1Directory(entry.FileName, depth + 1, records);
+  }
+}
+
 } // namespace
 
 std::vector<std::string> AndroidGameLibrary::Scan(const std::string& roms_directory)
@@ -176,6 +213,16 @@ std::vector<std::string> AndroidGameLibrary::Scan(const std::string& roms_direct
   }
 
   ScanDirectory(roms_directory, 0, records, firmware_archives);
+  return records;
+}
+
+std::vector<std::string> AndroidGameLibrary::ScanPS1(const std::string& games_directory)
+{
+  std::vector<std::string> records;
+  if (games_directory.empty())
+    return records;
+
+  ScanPS1Directory(games_directory, 0, records);
   return records;
 }
 
