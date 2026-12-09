@@ -146,6 +146,7 @@
     <ClCompile Include="cpu_recompiler_code_generator_aarch64.cpp" />
     <ClCompile Include="sio.cpp" />
     <ClCompile Include="sio0.cpp" />
+    <ClCompile Include="ps1_pad.cpp" />
     <ClCompile Include="timing_event.cpp" />
     <ClCompile Include="cdrom_async_reader.cpp" />
     <ClCompile Include="host_interface_progress_callback.cpp" />
@@ -329,6 +330,7 @@
     <ClInclude Include="cpu_recompiler_code_generator.h" />
     <ClInclude Include="sio.h" />
     <ClInclude Include="sio0.h" />
+    <ClInclude Include="ps1_pad.h" />
     <ClInclude Include="timing_event.h" />
     <ClInclude Include="cdrom_async_reader.h" />
     <ClInclude Include="host_interface_progress_callback.h" />

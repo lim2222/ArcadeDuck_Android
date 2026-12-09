@@ -41,6 +41,7 @@
 #include "mame_cheat_package.h"
 #include "mame_cheat_runtime.h"
 #include "mdec.h"
+#include "ps1_pad.h"
 #include "save_state_version.h"
 #include "sio.h"
 #include "sio0.h"
@@ -2101,7 +2102,10 @@ bool System::BootSystem(SystemBootParameters parameters, Error* error)
   // The controller ports of a plain PlayStation carry the user's memory cards. Arcade boards
   // drive SIO0 themselves (or use a JVS card reader), so cards are only attached here.
   if (parameters.boot_classification == SystemBootClassification::Standard)
+  {
     MemoryCard::Initialize();
+    PS1Pad::Initialize();
+  }
 
   if (arcade_machine_handler)
   {
@@ -2336,6 +2340,7 @@ void System::DestroySystem()
   Arcade::Output::ClearValues();
   Arcade::Output::Shutdown();
 
+  PS1Pad::Shutdown();
   MemoryCard::Shutdown();
   SIO0::Shutdown();
   SIO::Shutdown();
@@ -2949,6 +2954,16 @@ bool System::DoState(StateWrapper& sw, GPUTexture** host_texture, bool update_di
 
     if (!sw.DoMarker("MemoryCard") || !MemoryCard::DoState(sw))
       return false;
+
+    if (sw.GetVersion() >= 79)
+    {
+      if (!sw.DoMarker("PS1Pad") || !PS1Pad::DoState(sw))
+        return false;
+    }
+    else if (sw.IsReading())
+    {
+      PS1Pad::ResetTransferState();
+    }
   }
   else if (sw.IsReading())
   {

@@ -365,6 +365,8 @@ add_library(core
   memory_card.h
   mips_encoder.h
   pad.h
+  ps1_pad.cpp
+  ps1_pad.h
   save_state_version.h
   settings.cpp
   settings.h
