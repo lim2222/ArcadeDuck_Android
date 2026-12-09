@@ -8,10 +8,13 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.DashPathEffect;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
 import android.os.Handler;
 import android.os.Looper;
@@ -47,8 +50,7 @@ public final class TouchControlsView extends View {
     private static final int DRIVE_STEER = 15;
     private static final int PEDAL_BRAKE = 16;
     private static final int PEDAL_ACCEL = 17;
-    private static final long PEDAL_TICK_MS = 16L;
-    private static final float PEDAL_STEP = 0.02f;
+    private static final float STEER_MAX_ROTATION_DEGREES = 135.0f;
     private static final long LIGHTGUN_LONG_PRESS_MS = 300L;
     private static final float STICK_DEADZONE = 0.12f;
     private static final float TATACON_ASPECT = 1900.0f / 1216.0f;
@@ -128,8 +130,10 @@ public final class TouchControlsView extends View {
     private float mSteerValue;
     private final int[] mPedalPointer = {-1, -1};
     private final float[] mPedalValue = {0.0f, 0.0f};
-    private final Handler mPedalHandler = new Handler(Looper.getMainLooper());
-    private final Runnable mPedalTick = this::onPedalTick;
+    private Bitmap mSteeringImage;
+    private boolean mSteeringImageLoaded;
+    private final Matrix mSteeringMatrix = new Matrix();
+    private final Paint mSteeringPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
 
     private float mControlScale = 1.0f;
     private float mControlAlpha = 1.0f;
@@ -343,7 +347,6 @@ public final class TouchControlsView extends View {
         mPedalPointer[1] = -1;
         mPedalValue[0] = 0.0f;
         mPedalValue[1] = 0.0f;
-        mPedalHandler.removeCallbacks(mPedalTick);
         pushPedalAxes();
 
         invalidate();
@@ -750,12 +753,12 @@ public final class TouchControlsView extends View {
                             lightgunCx + lightgunHalfWidth, lightgunCy + lightgunHalfHeight);
         lightgun.textSize = 0.0f;
 
-        // Steering strip.
+        // Steering strip: the wheel image is drawn inside it.
         final Control steer = mControls[DRIVE_STEER];
         steer.circle = false;
         final float steerScale = mItemScale[DRIVE_STEER];
         final float steerHalfWidth = width * 0.45f * steerScale;
-        final float steerHalfHeight = dp(32) * scale * steerScale;
+        final float steerHalfHeight = dp(70) * scale * steerScale;
         final float steerCx = mNormX[DRIVE_STEER] * width;
         final float steerCy = mNormY[DRIVE_STEER] * height;
         steer.bounds.set(steerCx - steerHalfWidth, steerCy - steerHalfHeight, steerCx + steerHalfWidth,
@@ -763,13 +766,13 @@ public final class TouchControlsView extends View {
         steer.cornerRadius = steerHalfHeight;
         steer.textSize = 0.0f;
 
-        // Pedals.
+        // Pedals: the brake is a wide pad, the throttle a tall one.
         for (int i = PEDAL_BRAKE; i <= PEDAL_ACCEL; i++) {
             final Control pedal = mControls[i];
             pedal.circle = false;
             final float pedalScale = mItemScale[i];
-            final float pedalHalfWidth = width * 0.17f * pedalScale;
-            final float pedalHalfHeight = dp(40) * scale * pedalScale;
+            final float pedalHalfWidth = ((i == PEDAL_ACCEL) ? dp(34) * scale : width * 0.17f) * pedalScale;
+            final float pedalHalfHeight = ((i == PEDAL_ACCEL) ? dp(80) * scale : dp(40) * scale) * pedalScale;
             final float pedalCx = mNormX[i] * width;
             final float pedalCy = mNormY[i] * height;
             pedal.bounds.set(pedalCx - pedalHalfWidth, pedalCy - pedalHalfHeight, pedalCx + pedalHalfWidth,
@@ -910,27 +913,26 @@ public final class TouchControlsView extends View {
 
     private void drawSteering(Canvas canvas) {
         final Control control = mControls[DRIVE_STEER];
+        final float cx = control.bounds.centerX();
         final float cy = control.bounds.centerY();
-        final float trackHeight = control.bounds.height() * 0.55f;
-        final float trackTop = cy - trackHeight * 0.5f;
 
-        mFillPaint.setColor(withItemAlpha(0x40000000, DRIVE_STEER));
-        canvas.drawRoundRect(control.bounds.left, trackTop, control.bounds.right, trackTop + trackHeight,
-                             trackHeight * 0.5f, trackHeight * 0.5f, mFillPaint);
-        mStrokePaint.setColor(withItemAlpha(IDLE_STROKE_COLOR, DRIVE_STEER));
-        mStrokePaint.setStrokeWidth(dp(2));
-        canvas.drawRoundRect(control.bounds, control.cornerRadius, control.cornerRadius, mStrokePaint);
+        if (!mSteeringImageLoaded) {
+            mSteeringImageLoaded = true;
+            mSteeringImage = BitmapFactory.decodeResource(getResources(), R.drawable.steering);
+        }
+        if (mSteeringImage == null)
+            return;
 
-        // Centre mark and knob.
-        mFillPaint.setColor(withItemAlpha(0x66FFFFFF, DRIVE_STEER));
-        canvas.drawRect(control.bounds.centerX() - dp(1), trackTop, control.bounds.centerX() + dp(1),
-                        trackTop + trackHeight, mFillPaint);
-
-        final float knobX = control.bounds.centerX() + mSteerValue * (control.bounds.width() * 0.5f);
-        mFillPaint.setColor(withItemAlpha((mSteerPointerId >= 0) ? 0xCCFFD24A : 0x99FFFFFF, DRIVE_STEER));
-        canvas.drawCircle(knobX, cy, trackHeight * 0.8f, mFillPaint);
-        mStrokePaint.setColor(withItemAlpha(0xFFFFFFFF, DRIVE_STEER));
-        canvas.drawCircle(knobX, cy, trackHeight * 0.8f, mStrokePaint);
+        // Rotate the wheel image with the steering value.
+        final float diameter = Math.min(control.bounds.height(), control.bounds.width());
+        final float scale = diameter / mSteeringImage.getWidth();
+        mSteeringMatrix.reset();
+        mSteeringMatrix.postTranslate(-mSteeringImage.getWidth() * 0.5f, -mSteeringImage.getHeight() * 0.5f);
+        mSteeringMatrix.postRotate(mSteerValue * STEER_MAX_ROTATION_DEGREES);
+        mSteeringMatrix.postScale(scale, scale);
+        mSteeringMatrix.postTranslate(cx, cy);
+        mSteeringPaint.setAlpha(Math.round(255.0f * mControlAlpha * getDrawnAlpha(DRIVE_STEER)));
+        canvas.drawBitmap(mSteeringImage, mSteeringMatrix, mSteeringPaint);
     }
 
     private void drawPedal(Canvas canvas, int index) {
@@ -978,26 +980,21 @@ public final class TouchControlsView extends View {
         invalidate();
     }
 
-    private void pressPedal(int slot, int pointerId) {
+    private void pressPedal(int slot, int pointerId, float y) {
         mPedalPointer[slot] = pointerId;
-        mPedalHandler.removeCallbacks(mPedalTick);
-        mPedalHandler.post(mPedalTick);
+        updatePedal(slot, y);
     }
 
-    private void onPedalTick() {
-        boolean active = false;
-        for (int i = 0; i < 2; i++) {
-            if (mPedalPointer[i] < 0)
-                continue;
-            mPedalValue[i] = Math.min(1.0f, mPedalValue[i] + PEDAL_STEP);
-            active = true;
-        }
+    /** Pedals are absolute: the bottom of the box is 0%, the top is 100%. */
+    private void updatePedal(int slot, float y) {
+        final Control control = mControls[PEDAL_BRAKE + slot];
+        final float height = control.bounds.height();
+        if (height <= 0.0f)
+            return;
 
+        mPedalValue[slot] = clamp((control.bounds.bottom - y) / height, 0.0f, 1.0f);
         pushPedalAxes();
         invalidate();
-
-        if (active)
-            mPedalHandler.postDelayed(mPedalTick, PEDAL_TICK_MS);
     }
 
     private void pushPedalAxes() {
@@ -1018,8 +1015,6 @@ public final class TouchControlsView extends View {
         if (!changed)
             return;
 
-        if (mPedalPointer[0] < 0 && mPedalPointer[1] < 0)
-            mPedalHandler.removeCallbacks(mPedalTick);
         pushPedalAxes();
         invalidate();
     }
@@ -1153,8 +1148,10 @@ public final class TouchControlsView extends View {
             return true;
         }
         for (int i = 0; i < 2; i++) {
-            if (mPedalPointer[i] == pointerId)
+            if (mPedalPointer[i] == pointerId) {
+                updatePedal(i, y);
                 return true;
+            }
         }
 
         // A point inside a button's own shape is exclusive: only that button fires.
@@ -1176,7 +1173,7 @@ public final class TouchControlsView extends View {
             if (!mItemVisible[i] || !mControls[i].bounds.contains(x, y))
                 continue;
             setPointerButtonMask(pointerId, 0);
-            pressPedal(i - PEDAL_BRAKE, pointerId);
+            pressPedal(i - PEDAL_BRAKE, pointerId, y);
             return true;
         }
 
