@@ -321,6 +321,9 @@ static void InstallDefaultSettings()
     {"Button5", "Android-0/Button8"},  {"Button6", "Android-0/Button9"},
     {"Start", "Android-0/Button10"},   {"Coin", "Android-0/Button11"},
     {"TrackballX", "Android-0/+Axis0"}, {"TrackballY", "Android-0/+Axis1"},
+    // The right stick also drives the trackball, for twin-stick reels and spinners.
+    {"TrackballX", "Android-0/+Axis2"},  {"TrackballY", "Android-0/+Axis3"},
+    {"Button7", "Android-0/Button18"},  {"Button8", "Android-0/Button19"},
     {"Steering", "Android-0/+Axis0"},  {"Accelerator", "Android-0/+Axis4"},
     {"Brake", "Android-0/+Axis5"},     {"GunX", "Android-0/+Axis0"},
     {"GunY", "Android-0/+Axis1"},      {"Trigger", "Android-0/Button4"},
