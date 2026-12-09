@@ -85,6 +85,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView mControllerStickButton;
     private TextView mControllerDpadButton;
     private TextView mControllerLightgunButton;
+    private TextView mControllerWheelButton;
     private TextView mLightgunHoldButton;
     private TextView mLightgunLatchButton;
     private TextView mLightgunBottomReloadButton;
@@ -235,6 +236,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         stylePresetButton(mControllerStickButton, preset == TouchControlsView.CONTROLLER_STICK);
         stylePresetButton(mControllerDpadButton, preset == TouchControlsView.CONTROLLER_DPAD);
         stylePresetButton(mControllerLightgunButton, preset == TouchControlsView.CONTROLLER_LIGHTGUN);
+        stylePresetButton(mControllerWheelButton, preset == TouchControlsView.CONTROLLER_WHEEL);
     }
 
     private void toggleLightgunHold() {
@@ -573,6 +575,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             addMenuAction(content, R.string.controller_dpad, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_DPAD));
         mControllerLightgunButton =
             addMenuAction(content, R.string.controller_lightgun, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_LIGHTGUN));
+        mControllerWheelButton =
+            addMenuAction(content, R.string.controller_wheel, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_WHEEL));
         mLightgunHoldButton =
             addMenuAction(content, R.string.lightgun_long_press_hold, false, v -> toggleLightgunHold());
         mLightgunLatchButton =

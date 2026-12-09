@@ -40,10 +40,15 @@ public final class TouchControlsView extends View {
         void onControlSelected(int button);
     }
 
-    private static final int NUM_CONTROLS = 15;
+    private static final int NUM_CONTROLS = 18;
     private static final int STICK = 12;
     private static final int TATACON = 13;
     private static final int LIGHTGUN = 14;
+    private static final int DRIVE_STEER = 15;
+    private static final int PEDAL_BRAKE = 16;
+    private static final int PEDAL_ACCEL = 17;
+    private static final long PEDAL_TICK_MS = 16L;
+    private static final float PEDAL_STEP = 0.02f;
     private static final long LIGHTGUN_LONG_PRESS_MS = 300L;
     private static final float STICK_DEADZONE = 0.12f;
     private static final float TATACON_ASPECT = 1900.0f / 1216.0f;
@@ -118,6 +123,14 @@ public final class TouchControlsView extends View {
     private final Handler mLightgunHandler = new Handler(Looper.getMainLooper());
     private final Runnable mLightgunLongPress = this::onLightgunLongPress;
 
+    // Steering wheel and pedals.
+    private int mSteerPointerId = -1;
+    private float mSteerValue;
+    private final int[] mPedalPointer = {-1, -1};
+    private final float[] mPedalValue = {0.0f, 0.0f};
+    private final Handler mPedalHandler = new Handler(Looper.getMainLooper());
+    private final Runnable mPedalTick = this::onPedalTick;
+
     private float mControlScale = 1.0f;
     private float mControlAlpha = 1.0f;
 
@@ -130,7 +143,7 @@ public final class TouchControlsView extends View {
         for (int i = 0; i < NUM_CONTROLS; i++) {
             mControls[i] = new Control(i, labelForButton(i));
             mItemScale[i] = 1.0f;
-            mItemVisible[i] = (i != LIGHTGUN);
+            mItemVisible[i] = (i != LIGHTGUN && i != DRIVE_STEER && i != PEDAL_BRAKE && i != PEDAL_ACCEL);
             mItemAlpha[i] = 1.0f;
             mItemMargin[i] = defaultMarginFor(i);
         }
@@ -177,6 +190,12 @@ public final class TouchControlsView extends View {
                 return "";
             case LIGHTGUN:
                 return "";
+            case DRIVE_STEER:
+                return "STEER";
+            case PEDAL_BRAKE:
+                return "BRAKE";
+            case PEDAL_ACCEL:
+                return "GAS";
             default:
                 return Integer.toString(button - VirtualPad.BUTTON_1 + 1);
         }
@@ -198,6 +217,12 @@ public final class TouchControlsView extends View {
                 return "Taiko drum";
             case LIGHTGUN:
                 return "Touch lightgun";
+            case DRIVE_STEER:
+                return "Steering";
+            case PEDAL_BRAKE:
+                return "Brake pedal";
+            case PEDAL_ACCEL:
+                return "Throttle pedal";
             default:
                 return "Button " + (button - VirtualPad.BUTTON_1 + 1);
         }
@@ -212,6 +237,7 @@ public final class TouchControlsView extends View {
     public static final int CONTROLLER_STICK = 1;
     public static final int CONTROLLER_DPAD = 2;
     public static final int CONTROLLER_LIGHTGUN = 3;
+    public static final int CONTROLLER_WHEEL = 4;
 
     /**
      * Shows only the controls of one controller type: drum (Tatacon, Start, Coin), arcade stick
@@ -223,6 +249,11 @@ public final class TouchControlsView extends View {
 
         // The aiming surface only belongs to the light gun preset.
         mItemVisible[LIGHTGUN] = (preset == CONTROLLER_LIGHTGUN);
+        // The driving controls only belong to the steering wheel preset.
+        final boolean wheel = (preset == CONTROLLER_WHEEL);
+        mItemVisible[DRIVE_STEER] = wheel;
+        mItemVisible[PEDAL_BRAKE] = wheel;
+        mItemVisible[PEDAL_ACCEL] = wheel;
         if (!mItemVisible[LIGHTGUN]) {
             // Drop any pending long press and held gun buttons.
             mLightgunHandler.removeCallbacks(mLightgunLongPress);
@@ -256,6 +287,14 @@ public final class TouchControlsView extends View {
             case CONTROLLER_LIGHTGUN:
                 // Only the aiming surface (invisible) plus Start and Coin.
                 for (int i = VirtualPad.UP; i <= VirtualPad.BUTTON_6; i++)
+                    mItemVisible[editGroupOf(i)] = false;
+                mItemVisible[STICK] = false;
+                mItemVisible[TATACON] = false;
+                break;
+
+            case CONTROLLER_WHEEL:
+                // Steering strip and pedals, with buttons 1-6 as spare inputs.
+                for (int i = VirtualPad.UP; i <= VirtualPad.RIGHT; i++)
                     mItemVisible[editGroupOf(i)] = false;
                 mItemVisible[STICK] = false;
                 mItemVisible[TATACON] = false;
@@ -297,6 +336,15 @@ public final class TouchControlsView extends View {
         mLightgunTriggerHeld = false;
         mLightgunSecondHeld = false;
         mLightgunSecondLatched = false;
+
+        mSteerPointerId = -1;
+        mSteerValue = 0.0f;
+        mPedalPointer[0] = -1;
+        mPedalPointer[1] = -1;
+        mPedalValue[0] = 0.0f;
+        mPedalValue[1] = 0.0f;
+        mPedalHandler.removeCallbacks(mPedalTick);
+        pushPedalAxes();
 
         invalidate();
     }
@@ -349,6 +397,11 @@ public final class TouchControlsView extends View {
             case CONTROLLER_LIGHTGUN:
                 // The aiming surface must not be moved, or the crosshair would be off.
                 return group == VirtualPad.START || group == VirtualPad.COIN;
+
+            case CONTROLLER_WHEEL:
+                return group == DRIVE_STEER || group == PEDAL_BRAKE || group == PEDAL_ACCEL ||
+                       group == VirtualPad.START || group == VirtualPad.COIN ||
+                       (group >= VirtualPad.BUTTON_1 && group <= VirtualPad.BUTTON_6);
 
             default:
                 return true;
@@ -474,7 +527,7 @@ public final class TouchControlsView extends View {
             mHasCustomLayout = false;
             for (int i = 0; i < NUM_CONTROLS; i++) {
                 mItemScale[i] = 1.0f;
-                mItemVisible[i] = (i != LIGHTGUN);
+                mItemVisible[i] = (i != LIGHTGUN && i != DRIVE_STEER && i != PEDAL_BRAKE && i != PEDAL_ACCEL);
                 mItemAlpha[i] = 1.0f;
                 mItemMargin[i] = defaultMarginFor(i);
             }
@@ -601,6 +654,17 @@ public final class TouchControlsView extends View {
             mNormX[LIGHTGUN] = 0.5f;
             mNormY[LIGHTGUN] = 0.5f;
             mItemScale[LIGHTGUN] = 1.0f;
+
+            // Steering wheel: steer strip at the bottom, pedals above it.
+            mNormX[DRIVE_STEER] = 0.5f;
+            mNormY[DRIVE_STEER] = 0.90f;
+            mItemScale[DRIVE_STEER] = 1.0f;
+            mNormX[PEDAL_BRAKE] = 0.27f;
+            mNormY[PEDAL_BRAKE] = 0.72f;
+            mItemScale[PEDAL_BRAKE] = 1.0f;
+            mNormX[PEDAL_ACCEL] = 0.73f;
+            mNormY[PEDAL_ACCEL] = 0.72f;
+            mItemScale[PEDAL_ACCEL] = 1.0f;
         }
 
         // D-pad: the four arms are laid out around one shared center and scale.
@@ -685,6 +749,34 @@ public final class TouchControlsView extends View {
         lightgun.bounds.set(lightgunCx - lightgunHalfWidth, lightgunCy - lightgunHalfHeight,
                             lightgunCx + lightgunHalfWidth, lightgunCy + lightgunHalfHeight);
         lightgun.textSize = 0.0f;
+
+        // Steering strip.
+        final Control steer = mControls[DRIVE_STEER];
+        steer.circle = false;
+        final float steerScale = mItemScale[DRIVE_STEER];
+        final float steerHalfWidth = width * 0.45f * steerScale;
+        final float steerHalfHeight = dp(32) * scale * steerScale;
+        final float steerCx = mNormX[DRIVE_STEER] * width;
+        final float steerCy = mNormY[DRIVE_STEER] * height;
+        steer.bounds.set(steerCx - steerHalfWidth, steerCy - steerHalfHeight, steerCx + steerHalfWidth,
+                         steerCy + steerHalfHeight);
+        steer.cornerRadius = steerHalfHeight;
+        steer.textSize = 0.0f;
+
+        // Pedals.
+        for (int i = PEDAL_BRAKE; i <= PEDAL_ACCEL; i++) {
+            final Control pedal = mControls[i];
+            pedal.circle = false;
+            final float pedalScale = mItemScale[i];
+            final float pedalHalfWidth = width * 0.17f * pedalScale;
+            final float pedalHalfHeight = dp(40) * scale * pedalScale;
+            final float pedalCx = mNormX[i] * width;
+            final float pedalCy = mNormY[i] * height;
+            pedal.bounds.set(pedalCx - pedalHalfWidth, pedalCy - pedalHalfHeight, pedalCx + pedalHalfWidth,
+                             pedalCy + pedalHalfHeight);
+            pedal.cornerRadius = dp(14) * scale * pedalScale;
+            pedal.textSize = dp(16) * scale * Math.max(pedalScale, 0.5f);
+        }
     }
 
     private int withItemAlpha(int color, int index) {
@@ -751,6 +843,13 @@ public final class TouchControlsView extends View {
             drawMarginOutline(canvas, i);
         }
 
+        if (isDrawn(DRIVE_STEER))
+            drawSteering(canvas);
+        if (isDrawn(PEDAL_BRAKE))
+            drawPedal(canvas, PEDAL_BRAKE);
+        if (isDrawn(PEDAL_ACCEL))
+            drawPedal(canvas, PEDAL_ACCEL);
+
         // The aiming surface is invisible during play; outline it while editing.
         if (mEditMode) {
             final Control lightgun = mControls[LIGHTGUN];
@@ -805,6 +904,124 @@ public final class TouchControlsView extends View {
 
         for (int i = VirtualPad.UP; i <= VirtualPad.RIGHT; i++)
             drawControlLabel(canvas, mControls[i], Color.WHITE);
+    }
+
+    // --- Steering wheel and pedals ---
+
+    private void drawSteering(Canvas canvas) {
+        final Control control = mControls[DRIVE_STEER];
+        final float cy = control.bounds.centerY();
+        final float trackHeight = control.bounds.height() * 0.55f;
+        final float trackTop = cy - trackHeight * 0.5f;
+
+        mFillPaint.setColor(withItemAlpha(0x40000000, DRIVE_STEER));
+        canvas.drawRoundRect(control.bounds.left, trackTop, control.bounds.right, trackTop + trackHeight,
+                             trackHeight * 0.5f, trackHeight * 0.5f, mFillPaint);
+        mStrokePaint.setColor(withItemAlpha(IDLE_STROKE_COLOR, DRIVE_STEER));
+        mStrokePaint.setStrokeWidth(dp(2));
+        canvas.drawRoundRect(control.bounds, control.cornerRadius, control.cornerRadius, mStrokePaint);
+
+        // Centre mark and knob.
+        mFillPaint.setColor(withItemAlpha(0x66FFFFFF, DRIVE_STEER));
+        canvas.drawRect(control.bounds.centerX() - dp(1), trackTop, control.bounds.centerX() + dp(1),
+                        trackTop + trackHeight, mFillPaint);
+
+        final float knobX = control.bounds.centerX() + mSteerValue * (control.bounds.width() * 0.5f);
+        mFillPaint.setColor(withItemAlpha((mSteerPointerId >= 0) ? 0xCCFFD24A : 0x99FFFFFF, DRIVE_STEER));
+        canvas.drawCircle(knobX, cy, trackHeight * 0.8f, mFillPaint);
+        mStrokePaint.setColor(withItemAlpha(0xFFFFFFFF, DRIVE_STEER));
+        canvas.drawCircle(knobX, cy, trackHeight * 0.8f, mStrokePaint);
+    }
+
+    private void drawPedal(Canvas canvas, int index) {
+        final Control control = mControls[index];
+        final float level = mPedalValue[index - PEDAL_BRAKE];
+
+        mFillPaint.setColor(withItemAlpha(0x40000000, index));
+        canvas.drawRoundRect(control.bounds, control.cornerRadius, control.cornerRadius, mFillPaint);
+
+        if (level > 0.0f) {
+            mPath.reset();
+            mPath.addRoundRect(control.bounds, control.cornerRadius, control.cornerRadius, Path.Direction.CW);
+            canvas.save();
+            canvas.clipPath(mPath);
+            mFillPaint.setColor(withItemAlpha(0x99FFD24A, index));
+            final float top = control.bounds.bottom - control.bounds.height() * level;
+            canvas.drawRect(control.bounds.left, top, control.bounds.right, control.bounds.bottom, mFillPaint);
+            canvas.restore();
+        }
+
+        mStrokePaint.setColor(withItemAlpha(IDLE_STROKE_COLOR, index));
+        mStrokePaint.setStrokeWidth(dp(2));
+        canvas.drawRoundRect(control.bounds, control.cornerRadius, control.cornerRadius, mStrokePaint);
+        drawControlLabel(canvas, control, Color.WHITE);
+    }
+
+    private void updateSteering(float x) {
+        final Control control = mControls[DRIVE_STEER];
+        final float halfWidth = control.bounds.width() * 0.5f;
+        if (halfWidth <= 0.0f)
+            return;
+
+        mSteerValue = clamp((x - control.bounds.centerX()) / halfWidth, -1.0f, 1.0f);
+        ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_X, mSteerValue);
+        invalidate();
+    }
+
+    private void releaseSteering(int pointerId) {
+        if (mSteerPointerId != pointerId)
+            return;
+
+        mSteerPointerId = -1;
+        mSteerValue = 0.0f;
+        ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_X, 0.0f);
+        invalidate();
+    }
+
+    private void pressPedal(int slot, int pointerId) {
+        mPedalPointer[slot] = pointerId;
+        mPedalHandler.removeCallbacks(mPedalTick);
+        mPedalHandler.post(mPedalTick);
+    }
+
+    private void onPedalTick() {
+        boolean active = false;
+        for (int i = 0; i < 2; i++) {
+            if (mPedalPointer[i] < 0)
+                continue;
+            mPedalValue[i] = Math.min(1.0f, mPedalValue[i] + PEDAL_STEP);
+            active = true;
+        }
+
+        pushPedalAxes();
+        invalidate();
+
+        if (active)
+            mPedalHandler.postDelayed(mPedalTick, PEDAL_TICK_MS);
+    }
+
+    private void pushPedalAxes() {
+        ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_TRIGGER, mPedalValue[1]);  // throttle
+        ArcadeDuckNative.setAxis(VirtualPad.AXIS_RIGHT_TRIGGER, mPedalValue[0]); // brake
+    }
+
+    private void releasePedals(int pointerId) {
+        boolean changed = false;
+        for (int i = 0; i < 2; i++) {
+            if (mPedalPointer[i] != pointerId)
+                continue;
+            mPedalPointer[i] = -1;
+            mPedalValue[i] = 0.0f;
+            changed = true;
+        }
+
+        if (!changed)
+            return;
+
+        if (mPedalPointer[0] < 0 && mPedalPointer[1] < 0)
+            mPedalHandler.removeCallbacks(mPedalTick);
+        pushPedalAxes();
+        invalidate();
     }
 
     private void drawControlLabel(Canvas canvas, Control control, int color) {
@@ -900,6 +1117,8 @@ public final class TouchControlsView extends View {
                 releaseDPad(pointerId);
                 releaseStick(pointerId);
                 releaseLightgun(pointerId);
+                releaseSteering(pointerId);
+                releasePedals(pointerId);
                 return true;
             }
 
@@ -928,11 +1147,36 @@ public final class TouchControlsView extends View {
         if (mLightgunFirePointerId == pointerId)
             return true;
 
+        // A pointer that is steering or pressing a pedal keeps doing so until released.
+        if (mSteerPointerId == pointerId) {
+            updateSteering(x);
+            return true;
+        }
+        for (int i = 0; i < 2; i++) {
+            if (mPedalPointer[i] == pointerId)
+                return true;
+        }
+
         // A point inside a button's own shape is exclusive: only that button fires.
         final int core = hitTestButtons(x, y);
         if (core >= 0) {
             releaseDPad(pointerId);
             setPointerButtonMask(pointerId, 1 << core);
+            return true;
+        }
+
+        // Driving controls take priority over other controls' reserved margins.
+        if (mItemVisible[DRIVE_STEER] && mControls[DRIVE_STEER].bounds.contains(x, y)) {
+            setPointerButtonMask(pointerId, 0);
+            mSteerPointerId = pointerId;
+            updateSteering(x);
+            return true;
+        }
+        for (int i = PEDAL_BRAKE; i <= PEDAL_ACCEL; i++) {
+            if (!mItemVisible[i] || !mControls[i].bounds.contains(x, y))
+                continue;
+            setPointerButtonMask(pointerId, 0);
+            pressPedal(i - PEDAL_BRAKE, pointerId);
             return true;
         }
 
