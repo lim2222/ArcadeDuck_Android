@@ -1221,16 +1221,33 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         for (int i = 0; i < targets.size(); i++)
             names[i] = targets.get(i).name;
 
-        new AlertDialog.Builder(this)
-            .setTitle(getString(R.string.edit_map_title, TouchControlsView.controlName(control)))
-            .setItems(names, (dialog, which) -> {
-                final MapTarget target = targets.get(which);
-                mTouchControls.setControlMapping(control, target.type, target.index, target.name);
-                updateEditSizeLabel();
-            })
-            .setNegativeButton(android.R.string.cancel, null)
-            .setOnDismissListener(dialog -> updateEditSizeLabel())
-            .show();
+        final int[] selected = {-1};
+        final AlertDialog dialog =
+            new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.edit_map_title, TouchControlsView.controlName(control)))
+                .setSingleChoiceItems(names, -1, (d, which) -> {
+                    selected[0] = which;
+                    ((AlertDialog) d).getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+                })
+                .setPositiveButton(android.R.string.ok, (d, which) -> {
+                    if (selected[0] < 0)
+                        return;
+
+                    final MapTarget target = targets.get(selected[0]);
+                    mTouchControls.setControlMapping(control, target.type, target.index, target.name);
+                    updateEditSizeLabel();
+                    Toast.makeText(this,
+                                   getString(R.string.edit_map_done, TouchControlsView.controlName(control),
+                                             target.name),
+                                   Toast.LENGTH_SHORT)
+                        .show();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .setOnDismissListener(d -> updateEditSizeLabel())
+                .create();
+        dialog.show();
+        // Nothing is mapped until an entry is highlighted and confirmed.
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
     }
 
     private static final class MapTarget {

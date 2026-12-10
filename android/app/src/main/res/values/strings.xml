@@ -48,6 +48,7 @@
     <string name="edit_map">Map</string>
     <string name="edit_map_hint">Tap a control to map it</string>
     <string name="edit_map_title">Map %1$s</string>
+    <string name="edit_map_done">%1$s mapped as %2$s</string>
     <string name="pad_mode_auto">Pad: Auto</string>
     <string name="pad_mode_digital">Digital Pad (0x41)</string>
     <string name="pad_mode_analog">Analog DualShock (0x73)</string>
