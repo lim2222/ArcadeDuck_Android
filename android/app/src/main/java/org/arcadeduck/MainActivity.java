@@ -580,10 +580,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         Toast.makeText(this, getString(R.string.status_booting, romFile.getName()), Toast.LENGTH_SHORT).show();
 
         nativeHandler().post(() -> {
-            // Each game has its own touch layout, per orientation.
-            final String gameId = ArcadeDuckNative.getGameId(romFile.getAbsolutePath());
+            // Each game has its own touch layout, per orientation. PS1 discs are not in the
+            // arcade database, so use the same ps1:<filename> identity as the library.
+            String gameId = ArcadeDuckNative.getGameId(romFile.getAbsolutePath());
+            if ((gameId == null || gameId.isEmpty()) && isDiscImagePath(romFile.getName()))
+                gameId = "ps1:" + romFile.getName();
+            final String resolvedGameId = gameId;
             runOnUiThread(() -> {
-                sCurrentGameId = gameId;
+                sCurrentGameId = resolvedGameId;
                 applyTouchLayout();
             });
 
@@ -604,6 +608,16 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 });
             }
         });
+    }
+
+    private static boolean isDiscImagePath(String path) {
+        final int dot = path.lastIndexOf('.');
+        if (dot < 0)
+            return false;
+
+        final String extension = path.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+        return extension.equals("cue") || extension.equals("chd") || extension.equals("iso") ||
+               extension.equals("pbp") || extension.equals("m3u");
     }
 
     private void exitGame() {
