@@ -99,6 +99,10 @@ bool ImportMemoryCardFile(const std::string& source, const std::string& destinat
 /// Checks that a file is a valid raw memory card image.
 bool ValidateMemoryCardFile(const std::string& path);
 
+/// Arcade control names from the driver, resolved to the virtual button each one currently uses.
+/// Records are "display name\tb\tbutton index".
+std::vector<std::string> GetArcadeInputTargets();
+
 /// Starts the emulation thread and performs process-wide startup.
 bool Initialize();
 

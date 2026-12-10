@@ -6,6 +6,7 @@ package org.arcadeduck;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -92,6 +93,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private LinearLayout mEditBar;
     private TextView mEditSizeLabel;
     private TextView mEditVisibilityButton;
+    private TextView mEditMapButton;
     private TextView mControllerDrumButton;
     private TextView mControllerStickButton;
     private TextView mControllerTwinStickButton;
@@ -100,6 +102,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView mControllerLightgunButton;
     private TextView mControllerWheelButton;
     private TextView mControllerDsButton;
+    private TextView mControllerCustomButton;
     private TextView mPadModeAutoButton;
     private TextView mPadModeDigitalButton;
     private TextView mPadModeAnalogButton;
@@ -295,6 +298,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         stylePresetButton(mControllerLightgunButton, preset == TouchControlsView.CONTROLLER_LIGHTGUN);
         stylePresetButton(mControllerWheelButton, preset == TouchControlsView.CONTROLLER_WHEEL);
         stylePresetButton(mControllerDsButton, preset == TouchControlsView.CONTROLLER_DUALSHOCK);
+        stylePresetButton(mControllerCustomButton, preset == TouchControlsView.CONTROLLER_CUSTOM);
     }
 
     private void toggleLightgunHold() {
@@ -364,7 +368,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         mTouchControls = new TouchControlsView(this);
         mTouchControls.setVisibility(View.GONE);
-        mTouchControls.setEditListener(button -> updateEditSizeLabel());
+        mTouchControls.setEditListener(new TouchControlsView.EditListener() {
+            @Override
+            public void onControlSelected(int button) {
+                updateEditSizeLabel();
+            }
+
+            @Override
+            public void onControlSelectedForMapping(int button) {
+                MainActivity.this.onControlSelectedForMapping(button);
+            }
+        });
         mTouchControls.setLayout(Prefs.getTouchLayout(this, null, isLandscape()));
         root.addView(mTouchControls, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                                                                   FrameLayout.LayoutParams.MATCH_PARENT));
@@ -799,6 +813,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             addMenuAction(content, R.string.controller_wheel, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_WHEEL));
         mControllerDsButton =
             addMenuAction(content, R.string.controller_ds, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_DUALSHOCK));
+        mControllerCustomButton =
+            addMenuAction(content, R.string.controller_custom, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_CUSTOM));
         mPadModeAutoButton = addMenuAction(content, R.string.pad_mode_auto, false, v -> setPadMode(Prefs.PAD_MODE_AUTO));
         mPadModeDigitalButton =
             addMenuAction(content, R.string.pad_mode_digital, false, v -> setPadMode(Prefs.PAD_MODE_DIGITAL));
@@ -1007,6 +1023,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         mEditVisibilityButton = editBarButton(getString(R.string.edit_hide), false, v -> toggleEditingVisibility());
         row1.addView(mEditVisibilityButton, editBarParams());
+        mEditMapButton = editBarButton(getString(R.string.edit_map), false, v -> toggleMappingMode());
+        row1.addView(mEditMapButton, editBarParams());
         row1.addView(editBarButton(getString(R.string.done), true, v -> finishEditingControls()), editBarParams());
         bar.addView(row1, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                                                        LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -1091,6 +1109,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mTouchControls.setVisibility(View.VISIBLE);
         // Only the controls of the current controller preset are editable.
         mTouchControls.setEditPreset(Prefs.getControllerPreset(this, sCurrentGameId));
+        mTouchControls.setMappingMode(false);
+        stylePresetButton(mEditMapButton, false);
         mTouchControls.setEditMode(true);
         mEditBar.setVisibility(View.VISIBLE);
         updateEditSizeLabel();
@@ -1158,6 +1178,89 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mEditVisibilityButton.setText(mTouchControls.isControlVisible(button) ? R.string.edit_hide :
                                                                                 R.string.edit_show);
     }
+
+    private void toggleMappingMode() {
+        final boolean enable = !mTouchControls.isMappingMode();
+        mTouchControls.setMappingMode(enable);
+        stylePresetButton(mEditMapButton, enable);
+        if (enable)
+            mEditSizeLabel.setText(R.string.edit_map_hint);
+        else
+            updateEditSizeLabel();
+    }
+
+    private void onControlSelectedForMapping(int control) {
+        mTouchControls.setMappingMode(false);
+        stylePresetButton(mEditMapButton, false);
+
+        final List<MapTarget> targets = buildMapTargets();
+        final String[] names = new String[targets.size()];
+        for (int i = 0; i < targets.size(); i++)
+            names[i] = targets.get(i).name;
+
+        new AlertDialog.Builder(this)
+            .setTitle(getString(R.string.edit_map_title, TouchControlsView.controlName(control)))
+            .setItems(names, (dialog, which) -> {
+                final MapTarget target = targets.get(which);
+                mTouchControls.setControlMapping(control, target.type, target.index, target.name);
+                updateEditSizeLabel();
+            })
+            .setNegativeButton(android.R.string.cancel, null)
+            .setOnDismissListener(dialog -> updateEditSizeLabel())
+            .show();
+    }
+
+    private static final class MapTarget {
+        final String name;
+        final int type;
+        final int index;
+
+        MapTarget(String name, int type, int index) {
+            this.name = name;
+            this.type = type;
+            this.index = index;
+        }
+    }
+
+    private List<MapTarget> buildMapTargets() {
+        final List<MapTarget> targets = new ArrayList<>();
+
+        for (int i = 0; i < BUTTON_TARGET_NAMES.length; i++)
+            targets.add(new MapTarget(BUTTON_TARGET_NAMES[i], TouchControlsView.MAP_BUTTON, i));
+
+        // Arcade controls the driver knows about, already resolved to a virtual button.
+        final String[] arcadeTargets = ArcadeDuckNative.getArcadeInputTargets();
+        if (arcadeTargets != null) {
+            for (String record : arcadeTargets) {
+                final String[] fields = record.split("\t", -1);
+                if (fields.length < 3 || !"b".equals(fields[1]))
+                    continue;
+                try {
+                    targets.add(new MapTarget(fields[0], TouchControlsView.MAP_BUTTON, Integer.parseInt(fields[2])));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+
+        for (int i = 0; i < AXIS_TARGET_NAMES.length; i++)
+            targets.add(new MapTarget(AXIS_TARGET_NAMES[i], TouchControlsView.MAP_AXIS, i));
+
+        return targets;
+    }
+
+    private static final String[] BUTTON_TARGET_NAMES = {
+        "D-Pad Up",         "D-Pad Down",       "D-Pad Left",       "D-Pad Right",
+        "Button 1 (Cross)", "Button 2 (Circle)", "Button 3 (Square)", "Button 4 (Triangle)",
+        "Button 5 (L1)",    "Button 6 (R1)",    "Start",            "Select / Coin",
+        "L2",               "R2",               "L3",               "R3",
+        "Test",             "Service",          "Button 7",         "Button 8",
+        "P2 Start",         "P2 Coin",
+    };
+
+    private static final String[] AXIS_TARGET_NAMES = {
+        "DS Analog: Left X",  "DS Analog: Left Y",  "DS Analog: Right X", "DS Analog: Right Y",
+        "Left Trigger",      "Right Trigger",
+    };
 
     // --- Surface lifecycle ---
 

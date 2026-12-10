@@ -10,6 +10,7 @@
 #include "asset_extractor.h"
 
 #include "core/achievements.h"
+#include "core/arcade/arcade_control_registry.h"
 #include "core/arcade/arcade_input.h"
 #include "core/arcade/arcade_save_state.h"
 #include "core/bios.h"
@@ -764,6 +765,40 @@ bool ValidateMemoryCardFile(const std::string& path)
   }
 
   return true;
+}
+
+std::vector<std::string> GetArcadeInputTargets()
+{
+  std::vector<std::string> targets;
+  std::vector<std::string> seen_keys;
+
+  for (const Arcade::ArcadeControlLayoutInfo& layout : Arcade::GetArcadeControlLayoutInfos())
+  {
+    for (const Arcade::ArcadeControlLayoutBindingInfo& binding : layout.bindings)
+    {
+      const std::string key(binding.binding_key);
+      if (std::find(seen_keys.begin(), seen_keys.end(), key) != seen_keys.end())
+        continue;
+      seen_keys.push_back(key);
+
+      for (const std::string& binding_string :
+           Host::GetStringListSetting("ArcadeControllerPort1", key.c_str()))
+      {
+        const std::optional<InputBindingKey> parsed = InputManager::ParseInputBindingKey(binding_string);
+        if (!parsed.has_value() || parsed->source_type != InputSourceType::Android ||
+            parsed->source_subtype != InputSubclass::ControllerButton)
+        {
+          continue;
+        }
+
+        targets.push_back(fmt::format("{}\tb\t{}", binding.display_name, parsed->data));
+        break;
+      }
+    }
+  }
+
+  std::sort(targets.begin(), targets.end());
+  return targets;
 }
 
 void SetDisplayAlignment(bool top)

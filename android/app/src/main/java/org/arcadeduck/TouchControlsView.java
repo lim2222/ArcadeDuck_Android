@@ -41,6 +41,9 @@ import java.util.Map;
 public final class TouchControlsView extends View {
     public interface EditListener {
         void onControlSelected(int button);
+
+        /** A control was tapped while the Map tool was active. */
+        void onControlSelectedForMapping(int button);
     }
 
     private static final int NUM_CONTROLS = 31;
@@ -78,6 +81,8 @@ public final class TouchControlsView extends View {
     private static final float MAX_ITEM_MARGIN = 1.5f;
 
     private static final class Control {
+        static final int MAP_DEFAULT = 0;
+
         final int button;
         String label;
         final RectF bounds = new RectF();
@@ -86,6 +91,9 @@ public final class TouchControlsView extends View {
         int pointers;
         float cornerRadius;
         float textSize;
+        int mapType = MAP_DEFAULT;
+        int mapIndex = -1;
+        String mapName;
 
         Control(int button, String label) {
             this.button = button;
@@ -114,9 +122,14 @@ public final class TouchControlsView extends View {
 
     // Edit mode state.
     private boolean mEditMode;
+    private boolean mMappingMode;
     private int mEditPreset = -1;
     private int mSelectedButton = -1;
     private EditListener mEditListener;
+
+    // Remappable axes for the controls that produce an analog value.
+    private int mSteerAxis = VirtualPad.AXIS_LEFT_X;
+    private final int[] mPedalAxis = {VirtualPad.AXIS_RIGHT_TRIGGER, VirtualPad.AXIS_LEFT_TRIGGER};
     private final Map<Integer, Integer> mEditPointerButtons = new HashMap<>();
     private final Map<Integer, float[]> mEditPointerOffsets = new HashMap<>();
 
@@ -303,6 +316,10 @@ public final class TouchControlsView extends View {
                 return "Dance pad up";
             case DANCE_RIGHT:
                 return "Dance pad right";
+            case L3_BUTTON:
+                return "L3";
+            case R3_BUTTON:
+                return "R3";
             default:
                 return "Button " + (button - VirtualPad.BUTTON_1 + 1);
         }
@@ -321,6 +338,45 @@ public final class TouchControlsView extends View {
     public static final int CONTROLLER_TWIN_STICK = 5;
     public static final int CONTROLLER_DANCE_PAD = 6;
     public static final int CONTROLLER_DUALSHOCK = 7;
+    public static final int CONTROLLER_CUSTOM = 8;
+
+    // Mapping target types stored in the layout.
+    public static final int MAP_BUTTON = 1;
+    public static final int MAP_AXIS = 2;
+
+    public void setMappingMode(boolean enabled) {
+        if (mMappingMode == enabled)
+            return;
+        mMappingMode = enabled;
+        invalidate();
+    }
+
+    public boolean isMappingMode() {
+        return mMappingMode;
+    }
+
+    public void setControlMapping(int index, int type, int nativeIndex, String name) {
+        final Control control = mControls[index];
+        control.mapType = type;
+        control.mapIndex = nativeIndex;
+        control.mapName = name;
+
+        if (index == DRIVE_STEER && type == MAP_AXIS)
+            mSteerAxis = nativeIndex;
+        else if (index == PEDAL_BRAKE && type == MAP_AXIS)
+            mPedalAxis[0] = nativeIndex;
+        else if (index == PEDAL_ACCEL && type == MAP_AXIS)
+            mPedalAxis[1] = nativeIndex;
+
+        invalidate();
+    }
+
+    /** Controls that can be remapped: plain buttons, the steering strip and the pedals. */
+    private boolean isMappable(int index) {
+        if (index == STICK || index == STICK_RIGHT || index == TATACON || index == LIGHTGUN)
+            return false;
+        return true;
+    }
 
     /** Digital mode hides the sticks and L3/R3, matching the 0x41 response. */
     private int mPadMode = Prefs.PAD_MODE_AUTO;
@@ -338,26 +394,27 @@ public final class TouchControlsView extends View {
         for (int i = 0; i < NUM_CONTROLS; i++)
             mItemVisible[i] = true;
 
-        // The aiming surface only belongs to the light gun preset.
-        mItemVisible[LIGHTGUN] = (preset == CONTROLLER_LIGHTGUN);
-        // The driving controls only belong to the steering wheel preset.
+        final boolean custom = (preset == CONTROLLER_CUSTOM);
+        // The aiming surface only belongs to the light gun and custom presets.
+        mItemVisible[LIGHTGUN] = (preset == CONTROLLER_LIGHTGUN || custom);
+        // Driving controls belong to the steering wheel and custom presets.
         final boolean wheel = (preset == CONTROLLER_WHEEL);
-        mItemVisible[DRIVE_STEER] = wheel;
-        mItemVisible[PEDAL_BRAKE] = wheel;
-        mItemVisible[PEDAL_ACCEL] = wheel;
-        // The right stick belongs to the twin stick and DualShock presets.
-        mItemVisible[STICK_RIGHT] = (preset == CONTROLLER_TWIN_STICK || preset == CONTROLLER_DUALSHOCK);
-        // L3/R3 only exist on the DualShock layout.
-        mItemVisible[L3_BUTTON] = (preset == CONTROLLER_DUALSHOCK);
-        mItemVisible[R3_BUTTON] = (preset == CONTROLLER_DUALSHOCK);
+        mItemVisible[DRIVE_STEER] = wheel || custom;
+        mItemVisible[PEDAL_BRAKE] = wheel || custom;
+        mItemVisible[PEDAL_ACCEL] = wheel || custom;
+        // The right stick belongs to the twin stick, DualShock and custom presets.
+        mItemVisible[STICK_RIGHT] = (preset == CONTROLLER_TWIN_STICK || preset == CONTROLLER_DUALSHOCK || custom);
+        // L3/R3 only exist on the DualShock and custom layouts.
+        mItemVisible[L3_BUTTON] = (preset == CONTROLLER_DUALSHOCK || custom);
+        mItemVisible[R3_BUTTON] = (preset == CONTROLLER_DUALSHOCK || custom);
         // Buttons 7/8 only on the full button panels; P2 start/coin are always available.
         final boolean fullPad = (preset == CONTROLLER_STICK || preset == CONTROLLER_TWIN_STICK ||
                                  preset == CONTROLLER_DPAD || preset == CONTROLLER_WHEEL ||
-                                 preset == CONTROLLER_DUALSHOCK);
+                                 preset == CONTROLLER_DUALSHOCK || custom);
         mItemVisible[EXTRA_BUTTON_7] = fullPad;
         mItemVisible[EXTRA_BUTTON_8] = fullPad;
-        // Dance pad arrows only belong to the dance pad preset.
-        final boolean dance = (preset == CONTROLLER_DANCE_PAD);
+        // Dance pad arrows belong to the dance pad and custom presets.
+        final boolean dance = (preset == CONTROLLER_DANCE_PAD || custom);
         for (int i = DANCE_LEFT; i <= DANCE_RIGHT; i++)
             mItemVisible[i] = dance;
         if (!mItemVisible[LIGHTGUN]) {
@@ -447,6 +504,10 @@ public final class TouchControlsView extends View {
                 mControls[VirtualPad.COIN].label = "SELECT";
             }
             break;
+
+            case CONTROLLER_CUSTOM:
+                // Everything is available; the user hides what the game does not need.
+                break;
 
             default:
                 return;
@@ -635,7 +696,13 @@ public final class TouchControlsView extends View {
             mItemVisible[i] = true;
             mItemAlpha[i] = 1.0f;
             mItemMargin[i] = defaultMarginFor(i);
+            mControls[i].mapType = Control.MAP_DEFAULT;
+            mControls[i].mapIndex = -1;
+            mControls[i].mapName = null;
         }
+        mSteerAxis = VirtualPad.AXIS_LEFT_X;
+        mPedalAxis[0] = VirtualPad.AXIS_RIGHT_TRIGGER;
+        mPedalAxis[1] = VirtualPad.AXIS_LEFT_TRIGGER;
         layoutControls(getWidth(), getHeight());
         mHasCustomLayout = true;
         invalidate();
@@ -686,11 +753,15 @@ public final class TouchControlsView extends View {
         for (int i = 0; i < NUM_CONTROLS; i++) {
             if (i > 0)
                 sb.append(';');
-            // D-pad arms share the group layout stored at the UP index.
+            // D-pad arms share the group layout stored at the UP index, but keep their own mapping.
             final int source = editGroupOf(i);
-            sb.append(String.format(Locale.ROOT, "%d,%.5f,%.5f,%.3f,%d,%.2f,%.2f", i, mNormX[source], mNormY[source],
-                                    mItemScale[source], mItemVisible[source] ? 1 : 0, mItemAlpha[source],
-                                    mItemMargin[source]));
+            final Control control = mControls[i];
+            final String mapping = (control.mapType == MAP_BUTTON) ? ("b" + control.mapIndex) :
+                                   (control.mapType == MAP_AXIS)   ? ("a" + control.mapIndex) :
+                                                                            "-";
+            sb.append(String.format(Locale.ROOT, "%d,%.5f,%.5f,%.3f,%d,%.2f,%.2f,%s", i, mNormX[source],
+                                    mNormY[source], mItemScale[source], mItemVisible[source] ? 1 : 0,
+                                    mItemAlpha[source], mItemMargin[source], mapping));
         }
         return sb.toString();
     }
@@ -706,7 +777,13 @@ public final class TouchControlsView extends View {
                                i != DANCE_RIGHT);
                 mItemAlpha[i] = 1.0f;
                 mItemMargin[i] = defaultMarginFor(i);
+                mControls[i].mapType = Control.MAP_DEFAULT;
+                mControls[i].mapIndex = -1;
+                mControls[i].mapName = null;
             }
+            mSteerAxis = VirtualPad.AXIS_LEFT_X;
+            mPedalAxis[0] = VirtualPad.AXIS_RIGHT_TRIGGER;
+            mPedalAxis[1] = VirtualPad.AXIS_LEFT_TRIGGER;
             layoutControls(getWidth(), getHeight());
             invalidate();
         } else {
@@ -724,6 +801,16 @@ public final class TouchControlsView extends View {
         mHasCustomLayout = false;
         layoutControls(getWidth(), getHeight());
 
+        // Older layouts have no mapping field; start every control from its default.
+        for (Control control : mControls) {
+            control.mapType = Control.MAP_DEFAULT;
+            control.mapIndex = -1;
+            control.mapName = null;
+        }
+        mSteerAxis = VirtualPad.AXIS_LEFT_X;
+        mPedalAxis[0] = VirtualPad.AXIS_RIGHT_TRIGGER;
+        mPedalAxis[1] = VirtualPad.AXIS_LEFT_TRIGGER;
+
         boolean any = false;
         for (String entry : value.split(";")) {
             final String[] fields = entry.split(",");
@@ -732,18 +819,45 @@ public final class TouchControlsView extends View {
 
             try {
                 final int index = Integer.parseInt(fields[0]);
-                if (index < 0 || index >= NUM_CONTROLS || index != editGroupOf(index))
+                if (index < 0 || index >= NUM_CONTROLS)
                     continue;
-                mNormX[index] = Float.parseFloat(fields[1]);
-                mNormY[index] = Float.parseFloat(fields[2]);
-                mItemScale[index] = Math.max(MIN_ITEM_SCALE, Math.min(getMaxScale(index), Float.parseFloat(fields[3])));
-                mItemVisible[index] = (fields.length < 5) || !"0".equals(fields[4]);
-                mItemAlpha[index] =
-                    (fields.length < 6) ? 1.0f : Math.max(MIN_ITEM_ALPHA, Math.min(1.0f, Float.parseFloat(fields[5])));
-                mItemMargin[index] = (fields.length < 7) ? defaultMarginFor(index) :
-                                                          Math.max(0.0f, Math.min(MAX_ITEM_MARGIN,
-                                                                                  Float.parseFloat(fields[6])));
-                any = true;
+
+                // D-pad arms share the group geometry, but each arm has its own mapping.
+                if (index == editGroupOf(index)) {
+                    mNormX[index] = Float.parseFloat(fields[1]);
+                    mNormY[index] = Float.parseFloat(fields[2]);
+                    mItemScale[index] =
+                        Math.max(MIN_ITEM_SCALE, Math.min(getMaxScale(index), Float.parseFloat(fields[3])));
+                    mItemVisible[index] = (fields.length < 5) || !"0".equals(fields[4]);
+                    mItemAlpha[index] =
+                        (fields.length < 6) ? 1.0f : Math.max(MIN_ITEM_ALPHA, Math.min(1.0f, Float.parseFloat(fields[5])));
+                    mItemMargin[index] = (fields.length < 7) ? defaultMarginFor(index) :
+                                                              Math.max(0.0f, Math.min(MAX_ITEM_MARGIN,
+                                                                                      Float.parseFloat(fields[6])));
+                    any = true;
+                }
+
+                if (fields.length >= 8) {
+                    final Control control = mControls[index];
+                    final String mapping = fields[7];
+                    if (mapping.startsWith("b")) {
+                        control.mapType = MAP_BUTTON;
+                        control.mapIndex = Integer.parseInt(mapping.substring(1));
+                    } else if (mapping.startsWith("a")) {
+                        control.mapType = MAP_AXIS;
+                        control.mapIndex = Integer.parseInt(mapping.substring(1));
+                        if (index == DRIVE_STEER)
+                            mSteerAxis = control.mapIndex;
+                        else if (index == PEDAL_BRAKE)
+                            mPedalAxis[0] = control.mapIndex;
+                        else if (index == PEDAL_ACCEL)
+                            mPedalAxis[1] = control.mapIndex;
+                    } else {
+                        control.mapType = Control.MAP_DEFAULT;
+                        control.mapIndex = -1;
+                        control.mapName = null;
+                    }
+                }
             } catch (NumberFormatException ignored) {
             }
         }
@@ -1257,8 +1371,13 @@ public final class TouchControlsView extends View {
         final float half = Math.max(1.0f, diameter * 0.5f);
 
         mSteerValue = clamp((x - control.bounds.centerX()) / half, -1.0f, 1.0f);
-        ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_X, mSteerValue);
+        pushSteerAxis();
         invalidate();
+    }
+
+    private void pushSteerAxis() {
+        final float value = (mSteerAxis >= VirtualPad.AXIS_LEFT_TRIGGER) ? (mSteerValue + 1.0f) * 0.5f : mSteerValue;
+        ArcadeDuckNative.setAxis(mSteerAxis, value);
     }
 
     private void releaseSteering(int pointerId) {
@@ -1267,7 +1386,7 @@ public final class TouchControlsView extends View {
 
         mSteerPointerId = -1;
         mSteerValue = 0.0f;
-        ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_X, 0.0f);
+        pushSteerAxis();
         invalidate();
     }
 
@@ -1289,8 +1408,14 @@ public final class TouchControlsView extends View {
     }
 
     private void pushPedalAxes() {
-        ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_TRIGGER, mPedalValue[1]);  // throttle
-        ArcadeDuckNative.setAxis(VirtualPad.AXIS_RIGHT_TRIGGER, mPedalValue[0]); // brake
+        for (int slot = 0; slot < 2; slot++) {
+            final int axis = mPedalAxis[slot];
+            float value = mPedalValue[slot];
+            // Stick axes are centered; trigger axes are unipolar.
+            if (axis <= VirtualPad.AXIS_RIGHT_Y)
+                value = value * 2.0f - 1.0f;
+            ArcadeDuckNative.setAxis(axis, value);
+        }
     }
 
     private void releasePedals(int pointerId) {
@@ -1530,6 +1655,19 @@ public final class TouchControlsView extends View {
     }
 
     private boolean handleEditTouch(MotionEvent event) {
+        if (mMappingMode) {
+            // Map on release so the dialog does not receive the same gesture's ACTION_UP.
+            if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                final int hit = hitTest(event.getX(), event.getY());
+                if (hit >= 0 && isMappable(hit)) {
+                    mMappingMode = false;
+                    if (mEditListener != null)
+                        mEditListener.onControlSelectedForMapping(hit);
+                }
+            }
+            return true;
+        }
+
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN:
@@ -1647,7 +1785,7 @@ public final class TouchControlsView extends View {
         if (!control.pressed)
             return;
         control.pressed = false;
-        ArcadeDuckNative.setButton(nativeButtonFor(control.button), false);
+        sendControlState(control, false);
     }
 
     /**
@@ -1896,9 +2034,17 @@ public final class TouchControlsView extends View {
                isInsideDPad(x, y);
     }
 
+    private void sendControlState(Control control, boolean pressed) {
+        if (control.mapType == MAP_AXIS)
+            ArcadeDuckNative.setAxis(control.mapIndex, pressed ? 1.0f : 0.0f);
+        else
+            ArcadeDuckNative.setButton(
+                control.mapType == MAP_BUTTON ? control.mapIndex : nativeButtonFor(control.button), pressed);
+    }
+
     private void setPressed(Control control, boolean pressed) {
         control.pressed = pressed;
-        ArcadeDuckNative.setButton(nativeButtonFor(control.button), pressed);
+        sendControlState(control, pressed);
         invalidate();
     }
 

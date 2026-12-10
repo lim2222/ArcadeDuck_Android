@@ -122,6 +122,12 @@ public final class ArcadeDuckNative {
     /** Selects the PS1 pad type: 0 = auto, 1 = digital (0x41), 2 = analog DualShock (0x73). */
     public static native void setPadMode(int mode);
 
+    /**
+     * Arcade control names from the driver, resolved to the virtual button each one uses.
+     * Each record is "display name\tb\tbutton index".
+     */
+    public static native String[] getArcadeInputTargets();
+
     /** Creates a formatted 128 KiB memory card image at the given path. */
     public static native boolean createMemoryCard(String path);
 

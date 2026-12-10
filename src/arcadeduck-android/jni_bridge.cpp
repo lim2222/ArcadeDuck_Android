@@ -233,6 +233,23 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_valid
   return AndroidHost::ValidateMemoryCardFile(JStringToStdString(env, path)) ? JNI_TRUE : JNI_FALSE;
 }
 
+extern "C" JNIEXPORT jobjectArray JNICALL Java_org_arcadeduck_ArcadeDuckNative_getArcadeInputTargets(
+  JNIEnv* env, jclass clazz)
+{
+  const std::vector<std::string> records = AndroidHost::GetArcadeInputTargets();
+
+  jclass string_class = env->FindClass("java/lang/String");
+  jobjectArray result = env->NewObjectArray(static_cast<jsize>(records.size()), string_class, nullptr);
+  for (jsize i = 0; i < static_cast<jsize>(records.size()); i++)
+  {
+    jstring record = env->NewStringUTF(records[static_cast<size_t>(i)].c_str());
+    env->SetObjectArrayElement(result, i, record);
+    env->DeleteLocalRef(record);
+  }
+  env->DeleteLocalRef(string_class);
+  return result;
+}
+
 extern "C" JNIEXPORT jobjectArray JNICALL Java_org_arcadeduck_ArcadeDuckNative_getGameLibrary(
   JNIEnv* env, jclass clazz, jstring roms_directory)
 {
