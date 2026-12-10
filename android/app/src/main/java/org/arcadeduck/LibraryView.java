@@ -401,7 +401,7 @@ public final class LibraryView extends FrameLayout {
         card.addView(title);
 
         final TextView metadata =
-            Ui.text(context, game.metadataLine(), 12.0f,
+            Ui.text(context, game.metadataLine(), 10.0f,
                     game.isWorking() ? Ui.TEXT_SECONDARY : Ui.WARNING, false);
         makeMarquee(metadata);
         metadata.setPadding(Ui.dp(context, 12), Ui.dp(context, 2), Ui.dp(context, 12), Ui.dp(context, 12));
