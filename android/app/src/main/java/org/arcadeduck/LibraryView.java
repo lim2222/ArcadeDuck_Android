@@ -4,6 +4,7 @@
 package org.arcadeduck;
 
 import android.annotation.SuppressLint;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.Typeface;
 import android.text.TextUtils;
@@ -24,6 +25,8 @@ import java.util.List;
 public final class LibraryView extends FrameLayout {
     public interface Listener {
         void onGameSelected(GameInfo game);
+
+        void onCustomCover(GameInfo game);
 
         void onAddRom();
 
@@ -205,6 +208,11 @@ public final class LibraryView extends FrameLayout {
         return mGames.size();
     }
 
+    /** Recreates the cards after a cover file changed. */
+    public void refreshCovers() {
+        rebuildGrid();
+    }
+
     @Override
     protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
         super.onSizeChanged(width, height, oldWidth, oldHeight);
@@ -284,6 +292,15 @@ public final class LibraryView extends FrameLayout {
         card.setClickable(true);
         card.setFocusable(true);
         card.setOnClickListener(v -> mListener.onGameSelected(game));
+        card.setOnLongClickListener(v -> {
+            new AlertDialog.Builder(context)
+                .setTitle(game.title)
+                .setItems(new String[]{getResources().getString(R.string.custom_game_cover)},
+                          (dialog, which) -> mListener.onCustomCover(game))
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+            return true;
+        });
 
         final GameCoverView cover = new GameCoverView(context);
         cover.setGame(game);

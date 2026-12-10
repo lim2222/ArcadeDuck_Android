@@ -80,6 +80,19 @@ public final class GameCoverView extends View {
         invalidate();
     }
 
+    /** Drops the cached bitmap after the cover file changed. */
+    public static void invalidateCover(String gameId) {
+        COVER_CACHE.remove(gameId);
+    }
+
+    /** The covers directory in the configured application folder. */
+    public static File getCoverDirectory(Context context) {
+        final String appFolder = Prefs.getApplicationFolder(context);
+        final File root = (appFolder != null && !appFolder.isEmpty()) ? new File(appFolder) :
+                                                                       context.getFilesDir();
+        return new File(root, "covers");
+    }
+
     private void loadCover() {
         mCover = null;
         if (mGame == null)
@@ -89,19 +102,39 @@ public final class GameCoverView extends View {
         if (mCover != null)
             return;
 
-        final File directory = new File(getContext().getFilesDir(), "covers");
-        for (String extension : COVER_EXTENSIONS) {
-            final File file = new File(directory, mGame.id + "." + extension);
-            if (!file.isFile())
-                continue;
+        // Covers used to live in the internal files directory; keep reading those as a fallback.
+        final File[] directories = {getCoverDirectory(getContext()), new File(getContext().getFilesDir(), "covers")};
+        for (File directory : directories) {
+            for (String extension : COVER_EXTENSIONS) {
+                final File file = new File(directory, mGame.id + "." + extension);
+                if (!file.isFile())
+                    continue;
 
-            final Bitmap bitmap = BitmapFactory.decodeFile(file.getAbsolutePath());
-            if (bitmap != null) {
-                COVER_CACHE.put(mGame.id, bitmap);
-                mCover = bitmap;
+                final Bitmap bitmap = decodeCover(file);
+                if (bitmap != null) {
+                    COVER_CACHE.put(mGame.id, bitmap);
+                    mCover = bitmap;
+                }
+                return;
             }
-            return;
         }
+    }
+
+    private static Bitmap decodeCover(File file) {
+        final BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(file.getAbsolutePath(), options);
+        if (options.outWidth <= 0 || options.outHeight <= 0)
+            return null;
+
+        // Covers are drawn into small cards; downsample large photos instead of caching them full size.
+        int sampleSize = 1;
+        while ((options.outWidth / sampleSize) > 1024 || (options.outHeight / sampleSize) > 1024)
+            sampleSize *= 2;
+
+        options.inJustDecodeBounds = false;
+        options.inSampleSize = sampleSize;
+        return BitmapFactory.decodeFile(file.getAbsolutePath(), options);
     }
 
     @Override

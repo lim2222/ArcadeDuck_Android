@@ -11,6 +11,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.net.Uri;
@@ -65,6 +66,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static final int REQUEST_SETUP_ARCADE_FOLDER = 5;
     private static final int REQUEST_SETUP_PS1_FOLDER = 6;
     private static final int REQUEST_IMPORT_MEMORY_CARD = 7;
+    private static final int REQUEST_CUSTOM_COVER = 8;
     private static final int QUICK_STATE_SLOT = 1;
     /** Developer/automation hook: boot this path (in app storage) at startup. */
     private static final String EXTRA_ROM_PATH = "rom_path";
@@ -123,6 +125,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private int mHatX;
     private int mHatY;
     private int mPendingMemoryCardSlot = -1;
+    private GameInfo mPendingCoverGame;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -477,6 +480,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             @Override
             public void onGameSelected(GameInfo game) {
                 bootRomFile(new File(game.path));
+            }
+
+            @Override
+            public void onCustomCover(GameInfo game) {
+                pickCustomCover(game);
             }
 
             @Override
@@ -1529,6 +1537,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             return;
         }
 
+        if (requestCode == REQUEST_CUSTOM_COVER) {
+            final GameInfo game = mPendingCoverGame;
+            mPendingCoverGame = null;
+            if (game != null && resultCode == RESULT_OK && data != null && data.getData() != null)
+                importCustomCover(game, data.getData());
+            return;
+        }
+
         if (requestCode == REQUEST_IMPORT_MEMORY_CARD) {
             final int slot = mPendingMemoryCardSlot;
             mPendingMemoryCardSlot = -1;
@@ -1601,6 +1617,80 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void refreshLibraryFromSource() {
         Toast.makeText(this, R.string.refreshing_roms, Toast.LENGTH_SHORT).show();
         refreshLibrary();
+    }
+
+    // --- Custom covers ---
+
+    private void pickCustomCover(GameInfo game) {
+        mPendingCoverGame = game;
+        final Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/png", "image/jpeg"});
+        startActivityForResult(intent, REQUEST_CUSTOM_COVER);
+    }
+
+    private void importCustomCover(GameInfo game, Uri uri) {
+        final File directory = GameCoverView.getCoverDirectory(this);
+        if (!directory.isDirectory() && !directory.mkdirs()) {
+            Toast.makeText(this, getString(R.string.custom_cover_failed, directory.getAbsolutePath()),
+                           Toast.LENGTH_LONG)
+                .show();
+            return;
+        }
+
+        String extension = "png";
+        final String mimeType = getContentResolver().getType(uri);
+        if ("image/jpeg".equals(mimeType)) {
+            extension = "jpg";
+        } else if (!"image/png".equals(mimeType)) {
+            final String displayName = queryDisplayName(uri);
+            if (displayName != null) {
+                final int dot = displayName.lastIndexOf('.');
+                if (dot >= 0) {
+                    final String suffix = displayName.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+                    if (suffix.equals("jpg") || suffix.equals("jpeg"))
+                        extension = "jpg";
+                }
+            }
+        }
+
+        final File destination = new File(directory, game.id + "." + extension);
+        try (InputStream input = getContentResolver().openInputStream(uri);
+             OutputStream output = new FileOutputStream(destination)) {
+            if (input == null)
+                throw new IOException("No stream");
+
+            final byte[] buffer = new byte[16 * 1024];
+            int count;
+            while ((count = input.read(buffer)) > 0)
+                output.write(buffer, 0, count);
+        } catch (IOException e) {
+            Toast.makeText(this, getString(R.string.custom_cover_failed, e.getMessage()), Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        final BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(destination.getAbsolutePath(), options);
+        if (options.outWidth <= 0 || options.outHeight <= 0) {
+            //noinspection ResultOfMethodCallIgnored
+            destination.delete();
+            Toast.makeText(this, R.string.custom_cover_invalid, Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        // One cover per game: drop the previous image whatever its format.
+        for (String other : new String[]{"png", "jpg", "jpeg", "webp"}) {
+            if (!other.equals(extension)) {
+                //noinspection ResultOfMethodCallIgnored
+                new File(directory, game.id + "." + other).delete();
+            }
+        }
+
+        GameCoverView.invalidateCover(game.id);
+        mLibraryView.refreshCovers();
+        Toast.makeText(this, R.string.custom_cover_updated, Toast.LENGTH_SHORT).show();
     }
 
     // --- Memory cards ---
