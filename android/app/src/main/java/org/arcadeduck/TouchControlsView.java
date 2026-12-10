@@ -75,7 +75,8 @@ public final class TouchControlsView extends View {
     private static final int IDLE_FILL_COLOR = 0x59000000;
     private static final int PRESSED_STROKE_COLOR = 0xFFFFFFFF;
     private static final int IDLE_STROKE_COLOR = 0x99FFFFFF;
-    private static final float DEFAULT_ITEM_SCALE = 1.5f;
+    private static final float PORTRAIT_DEFAULT_ITEM_SCALE = 1.5f;
+    private static final float LANDSCAPE_DEFAULT_ITEM_SCALE = 0.7f;
     private static final float MIN_ITEM_SCALE = 0.4f;
     private static final float MAX_ITEM_SCALE = 2.5f;
     private static final float MAX_TATACON_SCALE = 3.0f;
@@ -192,7 +193,7 @@ public final class TouchControlsView extends View {
         for (int i = 0; i < NUM_CONTROLS; i++) {
             mDefaultLabels[i] = labelForButton(i);
             mControls[i] = new Control(i, mDefaultLabels[i]);
-            mItemScale[i] = DEFAULT_ITEM_SCALE;
+            mItemScale[i] = getDefaultItemScale();
             mItemVisible[i] = (i != LIGHTGUN && i != DRIVE_STEER && i != PEDAL_BRAKE && i != PEDAL_ACCEL &&
                                i != STICK_RIGHT && i != DANCE_LEFT && i != DANCE_DOWN && i != DANCE_UP &&
                                i != DANCE_RIGHT);
@@ -220,6 +221,11 @@ public final class TouchControlsView extends View {
         // Reserve some blank space around the six action buttons by default, so
         // overlapping them creates combined-press zones.
         return (index >= VirtualPad.BUTTON_1 && index <= VirtualPad.BUTTON_6) ? 0.4f : 0.0f;
+    }
+
+    /** Portrait has room for larger controls; in landscape they cover too much of the picture. */
+    private float getDefaultItemScale() {
+        return (getHeight() > getWidth()) ? PORTRAIT_DEFAULT_ITEM_SCALE : LANDSCAPE_DEFAULT_ITEM_SCALE;
     }
 
     private static String labelForButton(int button) {
@@ -720,7 +726,7 @@ public final class TouchControlsView extends View {
     public void resetLayout() {
         mHasCustomLayout = false;
         for (int i = 0; i < NUM_CONTROLS; i++) {
-            mItemScale[i] = DEFAULT_ITEM_SCALE;
+            mItemScale[i] = getDefaultItemScale();
             mItemVisible[i] = true;
             mItemAlpha[i] = 1.0f;
             mItemMargin[i] = defaultMarginFor(i);
@@ -799,7 +805,7 @@ public final class TouchControlsView extends View {
         if (value == null || value.isEmpty()) {
             mHasCustomLayout = false;
             for (int i = 0; i < NUM_CONTROLS; i++) {
-                mItemScale[i] = DEFAULT_ITEM_SCALE;
+                mItemScale[i] = getDefaultItemScale();
                 mItemVisible[i] = (i != LIGHTGUN && i != DRIVE_STEER && i != PEDAL_BRAKE && i != PEDAL_ACCEL &&
                                i != STICK_RIGHT && i != DANCE_LEFT && i != DANCE_DOWN && i != DANCE_UP &&
                                i != DANCE_RIGHT);
@@ -930,7 +936,7 @@ public final class TouchControlsView extends View {
             // D-pad group center: the middle of the bottom-left 3x3 grid.
             mNormX[VirtualPad.UP] = (margin + cell * 1.5f) / width;
             mNormY[VirtualPad.UP] = (height - margin - cell * 1.5f) / height;
-            mItemScale[VirtualPad.UP] = DEFAULT_ITEM_SCALE;
+            mItemScale[VirtualPad.UP] = getDefaultItemScale();
             for (int i = VirtualPad.DOWN; i <= VirtualPad.RIGHT; i++) {
                 mNormX[i] = mNormX[VirtualPad.UP];
                 mNormY[i] = mNormY[VirtualPad.UP];
@@ -945,7 +951,7 @@ public final class TouchControlsView extends View {
                     final int button = VirtualPad.BUTTON_1 + row * 3 + col;
                     mNormX[button] = (right - radius - (2 - col) * (radius * 2.0f + gap)) / width;
                     mNormY[button] = (bottom - radius - row * (radius * 2.0f + gap)) / height;
-                    mItemScale[button] = DEFAULT_ITEM_SCALE;
+                    mItemScale[button] = getDefaultItemScale();
                 }
             }
 
@@ -955,77 +961,77 @@ public final class TouchControlsView extends View {
             mNormY[VirtualPad.START] = (margin + pillHeight * 0.5f) / height;
             mNormX[VirtualPad.COIN] = (pillLeft + pillWidth * 1.5f + pillGap) / width;
             mNormY[VirtualPad.COIN] = mNormY[VirtualPad.START];
-            mItemScale[VirtualPad.START] = DEFAULT_ITEM_SCALE;
-            mItemScale[VirtualPad.COIN] = DEFAULT_ITEM_SCALE;
+            mItemScale[VirtualPad.START] = getDefaultItemScale();
+            mItemScale[VirtualPad.COIN] = getDefaultItemScale();
 
             // Operator switches, top-left.
             mNormX[TEST] = 0.10f;
             mNormY[TEST] = 0.035f;
-            mItemScale[TEST] = DEFAULT_ITEM_SCALE;
+            mItemScale[TEST] = getDefaultItemScale();
             mNormX[SERVICE] = 0.25f;
             mNormY[SERVICE] = 0.035f;
-            mItemScale[SERVICE] = DEFAULT_ITEM_SCALE;
+            mItemScale[SERVICE] = getDefaultItemScale();
 
             // Extra buttons and player 2 start/coin.
             mNormX[EXTRA_BUTTON_7] = 0.63f;
             mNormY[EXTRA_BUTTON_7] = 0.94f;
-            mItemScale[EXTRA_BUTTON_7] = DEFAULT_ITEM_SCALE;
+            mItemScale[EXTRA_BUTTON_7] = getDefaultItemScale();
             mNormX[EXTRA_BUTTON_8] = 0.63f;
             mNormY[EXTRA_BUTTON_8] = 0.86f;
-            mItemScale[EXTRA_BUTTON_8] = DEFAULT_ITEM_SCALE;
+            mItemScale[EXTRA_BUTTON_8] = getDefaultItemScale();
             mNormX[L3_BUTTON] = 0.10f;
             mNormY[L3_BUTTON] = 0.55f;
-            mItemScale[L3_BUTTON] = DEFAULT_ITEM_SCALE;
+            mItemScale[L3_BUTTON] = getDefaultItemScale();
             mNormX[R3_BUTTON] = 0.90f;
             mNormY[R3_BUTTON] = 0.55f;
-            mItemScale[R3_BUTTON] = DEFAULT_ITEM_SCALE;
+            mItemScale[R3_BUTTON] = getDefaultItemScale();
             mNormX[ANALOG_BUTTON] = 0.50f;
             mNormY[ANALOG_BUTTON] = 0.70f;
-            mItemScale[ANALOG_BUTTON] = DEFAULT_ITEM_SCALE;
+            mItemScale[ANALOG_BUTTON] = getDefaultItemScale();
             mNormX[START2] = mNormX[VirtualPad.START] - 0.12f;
             mNormY[START2] = mNormY[VirtualPad.START];
-            mItemScale[START2] = DEFAULT_ITEM_SCALE;
+            mItemScale[START2] = getDefaultItemScale();
             mNormX[COIN2] = mNormX[VirtualPad.COIN] + 0.12f;
             mNormY[COIN2] = mNormY[VirtualPad.COIN];
-            mItemScale[COIN2] = DEFAULT_ITEM_SCALE;
+            mItemScale[COIN2] = getDefaultItemScale();
 
             // Dance pad arrows in a row.
             for (int i = DANCE_LEFT; i <= DANCE_RIGHT; i++) {
                 mNormX[i] = 0.30f + (i - DANCE_LEFT) * 0.13f;
                 mNormY[i] = 0.80f;
-                mItemScale[i] = DEFAULT_ITEM_SCALE;
+                mItemScale[i] = getDefaultItemScale();
             }
 
             // Analog stick above the D-pad by default.
             mNormX[STICK] = mNormX[VirtualPad.UP];
             mNormY[STICK] = mNormY[VirtualPad.UP] - (cell * 3.0f) / height;
-            mItemScale[STICK] = DEFAULT_ITEM_SCALE;
+            mItemScale[STICK] = getDefaultItemScale();
 
             // Right stick mirrors it on the other side for twin-stick games.
             mNormX[STICK_RIGHT] = 1.0f - mNormX[STICK];
             mNormY[STICK_RIGHT] = mNormY[STICK];
-            mItemScale[STICK_RIGHT] = DEFAULT_ITEM_SCALE;
+            mItemScale[STICK_RIGHT] = getDefaultItemScale();
 
             // Taiko drum in the middle of the screen.
             mNormX[TATACON] = 0.5f;
             mNormY[TATACON] = 0.5f;
-            mItemScale[TATACON] = DEFAULT_ITEM_SCALE;
+            mItemScale[TATACON] = getDefaultItemScale();
 
             // Touch light gun aiming surface: the whole screen by default.
             mNormX[LIGHTGUN] = 0.5f;
             mNormY[LIGHTGUN] = 0.5f;
-            mItemScale[LIGHTGUN] = DEFAULT_ITEM_SCALE;
+            mItemScale[LIGHTGUN] = getDefaultItemScale();
 
             // Steering wheel: steer strip at the bottom, pedals above it.
             mNormX[DRIVE_STEER] = 0.5f;
             mNormY[DRIVE_STEER] = 0.90f;
-            mItemScale[DRIVE_STEER] = DEFAULT_ITEM_SCALE;
+            mItemScale[DRIVE_STEER] = getDefaultItemScale();
             mNormX[PEDAL_BRAKE] = 0.27f;
             mNormY[PEDAL_BRAKE] = 0.72f;
-            mItemScale[PEDAL_BRAKE] = DEFAULT_ITEM_SCALE;
+            mItemScale[PEDAL_BRAKE] = getDefaultItemScale();
             mNormX[PEDAL_ACCEL] = 0.73f;
             mNormY[PEDAL_ACCEL] = 0.72f;
-            mItemScale[PEDAL_ACCEL] = DEFAULT_ITEM_SCALE;
+            mItemScale[PEDAL_ACCEL] = getDefaultItemScale();
         }
 
         // D-pad: the four arms are laid out around one shared center and scale.
