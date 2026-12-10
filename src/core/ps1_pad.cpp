@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //
 // PlayStation DualShock controller on the SIO0 controller port.
+//
+// The pad starts in digital mode (ID 0x41), so games that only understand a
+// digital controller keep working. A game that wants analog sends the 0x43
+// configuration command and then 0x44 to switch modes, exactly like a real
+// DualShock; after that the pad identifies as 0x73 and reports the sticks.
 
 #include "ps1_pad.h"
 #include "host.h"
@@ -29,17 +34,15 @@ namespace {
 class AnalogController final : public SIO0::Device
 {
 public:
-  enum class State : u8
+  enum class Command : u8
   {
     Idle,
     Ready,
-    IDMSB,
-    ButtonsLSB,
-    ButtonsMSB,
-    RightX,
-    RightY,
-    LeftX,
-    LeftY
+    ReadPad,
+    ConfigModeSetMode,
+    SetAnalogMode,
+    GetAnalogMode,
+    OtherConfig
   };
 
   // Active-low button bits of the two response bytes.
@@ -89,92 +92,149 @@ public:
 
   void ResetTransferState() override
   {
-    m_state = State::Idle;
+    m_command = Command::Idle;
+    m_step = 0;
   }
 
   bool Transfer(u8 data_in, u8* data_out) override
   {
-    bool ack = false;
-    switch (m_state)
+    if (m_command == Command::Idle)
     {
-      case State::Idle:
+      *data_out = 0xFF;
+      if (data_in != 0x01)
+        return false;
+
+      m_step = 0;
+      m_command = Command::Ready;
+      return true;
+    }
+
+    m_rx[m_step] = data_in;
+    switch (m_command)
+    {
+      case Command::Ready:
       {
-        // The first byte is a placeholder; the controller ID follows the 0x42 command.
-        *data_out = 0xFF;
-        if (data_in == 0x01)
+        switch (data_in)
         {
-          ack = true;
-          m_state = State::Ready;
+          case 0x42: // read pad
+            BeginCommand(Command::ReadPad);
+            if (!m_logged_selection)
+            {
+              INFO_LOG("PlayStation controller selected ({})", m_analog_mode ? "analog" : "digital");
+              m_logged_selection = true;
+            }
+            break;
+
+          case 0x43: // configuration mode
+            BeginCommand(Command::ConfigModeSetMode);
+            break;
+
+          case 0x44: // set analog mode
+            if (!m_configuration_mode)
+            {
+              *data_out = 0xFF;
+              return false;
+            }
+            BeginCommand(Command::SetAnalogMode);
+            break;
+
+          case 0x45: // get analog mode
+            if (!m_configuration_mode)
+            {
+              *data_out = 0xFF;
+              return false;
+            }
+            BeginCommand(Command::GetAnalogMode);
+            m_tx[2] = 0x01;
+            m_tx[3] = 0x02;
+            m_tx[4] = m_analog_mode ? 0x01 : 0x00;
+            m_tx[5] = 0x02;
+            m_tx[6] = 0x01;
+            m_tx[7] = 0x00;
+            break;
+
+          case 0x46: // config commands we do not need to emulate
+          case 0x47:
+          case 0x4C:
+          case 0x4D:
+            if (!m_configuration_mode)
+            {
+              *data_out = 0xFF;
+              return false;
+            }
+            BeginCommand(Command::OtherConfig);
+            break;
+
+          default:
+            *data_out = 0xFF;
+            return false;
         }
       }
       break;
 
-      case State::Ready:
+      case Command::ReadPad:
       {
-        if (data_in == 0x42)
+        switch (m_step)
         {
-          if (!m_logged_selection)
-          {
-            INFO_LOG("PlayStation analog controller selected");
-            m_logged_selection = true;
-          }
-
-          *data_out = 0x73; // analog controller, three response halfwords
-          ack = true;
-          m_state = State::IDMSB;
-        }
-        else
-        {
-          *data_out = 0xFF;
-          ack = false;
-          m_state = State::Idle;
+          case 2:
+            m_tx[2] = Truncate8(m_buttons);
+            break;
+          case 3:
+            m_tx[3] = Truncate8(m_buttons >> 8);
+            break;
+          case 4:
+            if (m_configuration_mode || m_analog_mode)
+              m_tx[4] = m_axes[2];
+            break;
+          case 5:
+            if (m_configuration_mode || m_analog_mode)
+              m_tx[5] = m_axes[3];
+            break;
+          case 6:
+            if (m_configuration_mode || m_analog_mode)
+              m_tx[6] = m_axes[0];
+            break;
+          case 7:
+            if (m_configuration_mode || m_analog_mode)
+              m_tx[7] = m_axes[1];
+            break;
         }
       }
       break;
 
-      case State::IDMSB:
-        *data_out = 0x5A;
-        ack = true;
-        m_state = State::ButtonsLSB;
+      case Command::ConfigModeSetMode:
+      {
+        if (m_step == 2)
+          m_configuration_mode = (data_in == 0x01);
+      }
+      break;
+
+      case Command::SetAnalogMode:
+      {
+        if (m_step == 2 && (data_in == 0x00 || data_in == 0x01))
+          SetAnalogMode(data_in == 0x01);
+        else if (m_step == 3 && (data_in == 0x02 || data_in == 0x03))
+          m_analog_locked = (data_in == 0x03);
+      }
+      break;
+
+      case Command::GetAnalogMode:
+      case Command::OtherConfig:
         break;
 
-      case State::ButtonsLSB:
-        *data_out = Truncate8(m_buttons);
-        ack = true;
-        m_state = State::ButtonsMSB;
-        break;
-
-      case State::ButtonsMSB:
-        *data_out = Truncate8(m_buttons >> 8);
-        ack = true;
-        m_state = State::RightX;
-        break;
-
-      case State::RightX:
-        *data_out = m_axes[2];
-        ack = true;
-        m_state = State::RightY;
-        break;
-
-      case State::RightY:
-        *data_out = m_axes[3];
-        ack = true;
-        m_state = State::LeftX;
-        break;
-
-      case State::LeftX:
-        *data_out = m_axes[0];
-        ack = true;
-        m_state = State::LeftY;
-        break;
-
-      case State::LeftY:
-        *data_out = m_axes[1];
-        ack = false;
-        m_state = State::Idle;
+      default:
         break;
     }
 
+    *data_out = m_tx[m_step];
+    m_step = (m_step + 1) % m_response_length;
+    const bool ack = (m_step != 0);
+    if (m_step == 0)
+    {
+      m_command = Command::Idle;
+      m_tx.fill(0);
+      m_rx.fill(0);
+    }
     return ack;
   }
 
@@ -215,23 +275,84 @@ public:
 
   bool DoState(StateWrapper& sw)
   {
-    u32 state = static_cast<u32>(m_state);
-    sw.Do(&state);
+    if (sw.GetVersion() < 81)
+    {
+      // Version 80 stored only the digital pad's state enum.
+      u32 old_state = 0;
+      sw.Do(&old_state);
+      if (sw.IsReading())
+        ResetTransferState();
+      return !sw.HasError();
+    }
+
+    u32 command = static_cast<u32>(m_command);
+    sw.Do(&command);
+    sw.Do(&m_step);
+    sw.Do(&m_response_length);
+    sw.Do(&m_analog_mode);
+    sw.Do(&m_configuration_mode);
+    sw.Do(&m_analog_locked);
+    sw.DoArray(m_tx.data(), m_tx.size());
+    sw.DoArray(m_rx.data(), m_rx.size());
     if (sw.HasError())
       return false;
 
     if (sw.IsReading())
     {
-      if (state > static_cast<u32>(State::LeftY))
+      if (command > static_cast<u32>(Command::OtherConfig) ||
+          m_step >= std::size(m_tx) || m_response_length == 0 || m_response_length > m_tx.size())
+      {
         return false;
-      m_state = static_cast<State>(state);
+      }
+
+      m_command = static_cast<Command>(command);
     }
 
     return true;
   }
 
 private:
-  State m_state = State::Idle;
+  static constexpr u32 MAX_RESPONSE_LENGTH = 8;
+  static constexpr u8 STATUS_BYTE = 0x5A;
+
+  u8 GetResponseNumHalfwords() const
+  {
+    return (m_configuration_mode || m_analog_mode) ? 0x3 : 0x1;
+  }
+
+  u8 GetIDByte() const
+  {
+    const u8 mode = m_configuration_mode ? 0xF : (m_analog_mode ? 0x7 : 0x4);
+    return static_cast<u8>((mode << 4) | GetResponseNumHalfwords());
+  }
+
+  void BeginCommand(Command command)
+  {
+    m_command = command;
+    m_step = 0;
+    m_response_length = (static_cast<u32>(GetResponseNumHalfwords()) + 1u) * 2u;
+    m_tx.fill(0);
+    m_tx[0] = GetIDByte();
+    m_tx[1] = STATUS_BYTE;
+  }
+
+  void SetAnalogMode(bool enabled)
+  {
+    if (m_analog_mode == enabled)
+      return;
+
+    INFO_LOG("Controller switched to {} mode", enabled ? "analog" : "digital");
+    m_analog_mode = enabled;
+  }
+
+  Command m_command = Command::Idle;
+  u32 m_step = 0;
+  u32 m_response_length = 0;
+  std::array<u8, MAX_RESPONSE_LENGTH> m_tx = {};
+  std::array<u8, MAX_RESPONSE_LENGTH> m_rx = {};
+  bool m_analog_mode = false;
+  bool m_configuration_mode = false;
+  bool m_analog_locked = false;
   bool m_logged_selection = false;
   u16 m_buttons = 0xFFFF;
   std::array<u8, BUTTON_BINDINGS.size()> m_pressed_counts = {};
