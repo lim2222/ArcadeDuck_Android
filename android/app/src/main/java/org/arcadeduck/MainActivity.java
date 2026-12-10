@@ -787,6 +787,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             addMenuAction(content, R.string.controller_dance_pad, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_DANCE_PAD));
         mControllerLightgunButton =
             addMenuAction(content, R.string.controller_lightgun, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_LIGHTGUN));
+        // The light gun options belong directly under the light gun preset.
+        mLightgunHoldButton =
+            addMenuAction(content, R.string.lightgun_long_press_hold, false, v -> toggleLightgunHold());
+        mLightgunLatchButton =
+            addMenuAction(content, R.string.lightgun_long_press, false, v -> toggleLightgunLatch());
+        mLightgunBottomReloadButton =
+            addMenuAction(content, R.string.lightgun_bottom_reload, false, v -> toggleLightgunBottomReload());
+        updateLightgunButtons();
         mControllerWheelButton =
             addMenuAction(content, R.string.controller_wheel, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_WHEEL));
         mControllerDsButton =
@@ -797,13 +805,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mPadModeAnalogButton =
             addMenuAction(content, R.string.pad_mode_analog, false, v -> setPadMode(Prefs.PAD_MODE_ANALOG));
         updatePadModeButtons();
-        mLightgunHoldButton =
-            addMenuAction(content, R.string.lightgun_long_press_hold, false, v -> toggleLightgunHold());
-        mLightgunLatchButton =
-            addMenuAction(content, R.string.lightgun_long_press, false, v -> toggleLightgunLatch());
-        mLightgunBottomReloadButton =
-            addMenuAction(content, R.string.lightgun_bottom_reload, false, v -> toggleLightgunBottomReload());
-        updateLightgunButtons();
 
         mHapticsButton = addMenuAction(content, R.string.menu_haptics_on, false, v -> toggleHaptics());
         updateHapticsButton();
