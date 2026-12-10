@@ -81,6 +81,15 @@ static bool s_installed = false;
 }
 #endif
 
+bool PageFaultHandler::IsWriteFault(const void* exception_pc)
+{
+#if defined(CPU_ARCH_ARM64) || defined(CPU_ARCH_RISCV64)
+  return IsStoreInstruction(exception_pc);
+#else
+  return false;
+#endif
+}
+
 #if defined(_WIN32)
 
 namespace PageFaultHandler {
@@ -149,19 +158,19 @@ void PageFaultHandler::SignalHandler(int sig, siginfo_t* info, void* ctx)
 
 #if defined(CPU_ARCH_X64)
   void* const exception_pc = reinterpret_cast<void*>(static_cast<ucontext_t*>(ctx)->uc_mcontext.gregs[REG_RIP]);
-  const bool is_write = (static_cast<ucontext_t*>(ctx)->uc_mcontext.gregs[REG_ERR] & 2) != 0;
+  const std::optional<bool> is_write = ((static_cast<ucontext_t*>(ctx)->uc_mcontext.gregs[REG_ERR] & 2) != 0);
 #elif defined(CPU_ARCH_ARM32)
   void* const exception_pc = reinterpret_cast<void*>(static_cast<ucontext_t*>(ctx)->uc_mcontext.arm_pc);
-  const bool is_write = (static_cast<ucontext_t*>(ctx)->uc_mcontext.error_code & (1 << 11)) != 0; // DFSR.WnR
+  const std::optional<bool> is_write = ((static_cast<ucontext_t*>(ctx)->uc_mcontext.error_code & (1 << 11)) != 0);
 #elif defined(CPU_ARCH_ARM64)
   void* const exception_pc = reinterpret_cast<void*>(static_cast<ucontext_t*>(ctx)->uc_mcontext.pc);
-  const bool is_write = IsStoreInstruction(exception_pc);
+  const std::optional<bool> is_write = std::nullopt;
 #elif defined(CPU_ARCH_RISCV64)
   void* const exception_pc = reinterpret_cast<void*>(static_cast<ucontext_t*>(ctx)->uc_mcontext.__gregs[REG_PC]);
-  const bool is_write = IsStoreInstruction(exception_pc);
+  const std::optional<bool> is_write = std::nullopt;
 #else
   void* const exception_pc = nullptr;
-  const bool is_write = false;
+  const std::optional<bool> is_write = std::nullopt;
 #endif
 
 #elif defined(__APPLE__)
@@ -170,15 +179,15 @@ void PageFaultHandler::SignalHandler(int sig, siginfo_t* info, void* ctx)
   void* const exception_address =
     reinterpret_cast<void*>(static_cast<ucontext_t*>(ctx)->uc_mcontext->__es.__faultvaddr);
   void* const exception_pc = reinterpret_cast<void*>(static_cast<ucontext_t*>(ctx)->uc_mcontext->__ss.__rip);
-  const bool is_write = (static_cast<ucontext_t*>(ctx)->uc_mcontext->__es.__err & 2) != 0;
+  const std::optional<bool> is_write = ((static_cast<ucontext_t*>(ctx)->uc_mcontext->__es.__err & 2) != 0);
 #elif defined(CPU_ARCH_ARM64)
   void* const exception_address = reinterpret_cast<void*>(static_cast<ucontext_t*>(ctx)->uc_mcontext->__es.__far);
   void* const exception_pc = reinterpret_cast<void*>(static_cast<ucontext_t*>(ctx)->uc_mcontext->__ss.__pc);
-  const bool is_write = IsStoreInstruction(exception_pc);
+  const std::optional<bool> is_write = std::nullopt;
 #else
   void* const exception_address = reinterpret_cast<void*>(info->si_addr);
   void* const exception_pc = nullptr;
-  const bool is_write = false;
+  const std::optional<bool> is_write = std::nullopt;
 #endif
 
 #elif defined(__FreeBSD__)
@@ -186,15 +195,15 @@ void PageFaultHandler::SignalHandler(int sig, siginfo_t* info, void* ctx)
 #if defined(CPU_ARCH_X64)
   void* const exception_address = reinterpret_cast<void*>(static_cast<ucontext_t*>(ctx)->uc_mcontext.mc_addr);
   void* const exception_pc = reinterpret_cast<void*>(static_cast<ucontext_t*>(ctx)->uc_mcontext.mc_rip);
-  const bool is_write = (static_cast<ucontext_t*>(ctx)->uc_mcontext.mc_err & 2) != 0;
+  const std::optional<bool> is_write = ((static_cast<ucontext_t*>(ctx)->uc_mcontext.mc_err & 2) != 0);
 #elif defined(CPU_ARCH_ARM64)
   void* const exception_address = reinterpret_cast<void*>(static_cast<ucontext_t*>(ctx)->uc_mcontext->__es.__far);
   void* const exception_pc = reinterpret_cast<void*>(static_cast<ucontext_t*>(ctx)->uc_mcontext->__ss.__pc);
-  const bool is_write = IsStoreInstruction(exception_pc);
+  const std::optional<bool> is_write = std::nullopt;
 #else
   void* const exception_address = reinterpret_cast<void*>(info->si_addr);
   void* const exception_pc = nullptr;
-  const bool is_write = false;
+  const std::optional<bool> is_write = std::nullopt;
 #endif
 
 #endif

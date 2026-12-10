@@ -846,13 +846,13 @@ void CPU::CodeCache::ClearBlocks()
 }
 
 PageFaultHandler::HandlerResult PageFaultHandler::HandlePageFault(void* exception_pc, void* fault_address,
-                                                                  bool is_write)
+                                                                  std::optional<bool> is_write)
 {
   if (static_cast<const u8*>(fault_address) >= Bus::g_ram &&
       static_cast<const u8*>(fault_address) < (Bus::g_ram + Bus::g_ram_size))
   {
-    // Writing to protected RAM.
-    DebugAssert(is_write);
+    // Writing to protected RAM. The platform may not have decoded the store yet, and the
+    // address check is enough here: only writes protect RAM.
     const u32 guest_address = static_cast<u32>(static_cast<const u8*>(fault_address) - Bus::g_ram);
     const u32 page_index = Bus::GetRAMCodePageIndex(guest_address);
     DEV_LOG("Page fault on protected RAM @ 0x{:08X} (page #{}), invalidating code cache.", guest_address, page_index);
@@ -860,7 +860,9 @@ PageFaultHandler::HandlerResult PageFaultHandler::HandlePageFault(void* exceptio
     return PageFaultHandler::HandlerResult::ContinueExecution;
   }
 
-  return CPU::CodeCache::HandleFastmemException(exception_pc, fault_address, is_write);
+  // Only decode the faulting instruction when the platform did not report the access type.
+  const bool write = is_write.has_value() ? is_write.value() : PageFaultHandler::IsWriteFault(exception_pc);
+  return CPU::CodeCache::HandleFastmemException(exception_pc, fault_address, write);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

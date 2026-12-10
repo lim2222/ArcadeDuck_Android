@@ -4,6 +4,8 @@
 #pragma once
 #include "common/types.h"
 
+#include <optional>
+
 class Error;
 
 namespace PageFaultHandler {
@@ -13,6 +15,11 @@ enum class HandlerResult
   ExecuteNextHandler,
 };
 
-HandlerResult HandlePageFault(void* exception_pc, void* fault_address, bool is_write);
+/// is_write is unset when the platform cannot report it without decoding the faulting instruction.
+HandlerResult HandlePageFault(void* exception_pc, void* fault_address, std::optional<bool> is_write);
+
+/// Decodes the faulting instruction to tell a load from a store. Only call when the instruction is readable.
+bool IsWriteFault(const void* exception_pc);
+
 bool Install(Error* error = nullptr);
 } // namespace PageFaultHandler
