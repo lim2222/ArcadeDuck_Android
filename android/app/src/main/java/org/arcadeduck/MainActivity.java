@@ -1259,7 +1259,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 if (fields.length < 3 || !"b".equals(fields[1]))
                     continue;
                 try {
-                    targets.add(new MapTarget(fields[0], TouchControlsView.MAP_BUTTON, Integer.parseInt(fields[2])));
+                    final int index = Integer.parseInt(fields[2]);
+                    // Show which virtual button an arcade name resolves to, e.g.
+                    // "Upper Left -> Button 1 (Cross)".
+                    final String resolved = (index >= 0 && index < BUTTON_TARGET_NAMES.length) ?
+                                                (" → " + BUTTON_TARGET_NAMES[index]) :
+                                                "";
+                    targets.add(new MapTarget(fields[0] + resolved, TouchControlsView.MAP_BUTTON, index));
                 } catch (NumberFormatException ignored) {
                 }
             }

@@ -773,17 +773,12 @@ bool ValidateMemoryCardFile(const std::string& path)
 std::vector<std::string> GetArcadeInputTargets()
 {
   std::vector<std::string> targets;
-  std::vector<std::string> seen_keys;
 
   for (const Arcade::ArcadeControlLayoutInfo& layout : Arcade::GetArcadeControlLayoutInfos())
   {
     for (const Arcade::ArcadeControlLayoutBindingInfo& binding : layout.bindings)
     {
       const std::string key(binding.binding_key);
-      if (std::find(seen_keys.begin(), seen_keys.end(), key) != seen_keys.end())
-        continue;
-      seen_keys.push_back(key);
-
       for (const std::string& binding_string :
            Host::GetStringListSetting("ArcadeControllerPort1", key.c_str()))
       {
@@ -794,7 +789,10 @@ std::vector<std::string> GetArcadeInputTargets()
           continue;
         }
 
-        targets.push_back(fmt::format("{}\tb\t{}", binding.display_name, parsed->data));
+        // Several layouts reuse the same key with different names; keep every name.
+        const std::string record = fmt::format("{}\tb\t{}", binding.display_name, parsed->data);
+        if (std::find(targets.begin(), targets.end(), record) == targets.end())
+          targets.push_back(record);
         break;
       }
     }
