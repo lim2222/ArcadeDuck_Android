@@ -166,8 +166,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     protected void onDestroy() {
         // The handler thread outlives the activity (the native state does too), so just queue
         // the stop; a later activity's boot task will run after it on the same thread. This is
-        // a no-op when nothing is running.
-        nativeHandler().post(ArcadeDuckNative::stop);
+        // a no-op when nothing is running. Clear sBooted once it is done, otherwise a reopened
+        // activity shows the game surface and touch controls over a stopped machine.
+        nativeHandler().post(() -> {
+            ArcadeDuckNative.stop();
+            sBooted = false;
+        });
 
         super.onDestroy();
     }
@@ -754,6 +758,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     /** Closes the app; the native thread is stopped from onDestroy(). */
     private void exitApp() {
+        // Do not show the game screen again if the activity is reopened before the queued
+        // stop task has completed.
+        sBooted = false;
         finishAndRemoveTask();
     }
 
