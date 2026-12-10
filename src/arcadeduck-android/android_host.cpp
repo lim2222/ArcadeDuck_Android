@@ -350,8 +350,8 @@ static void InstallDefaultSettings()
   for (const auto& [key, bindings] : grouped_arcade_bindings)
     si.SetStringList("ArcadeControllerPort1", key.c_str(), bindings);
 
-  // PlayStation digital controller for PS1 discs. The D-pad touch preset provides these
-  // buttons: D-pad, 1-8, Start and Coin (used as Select).
+  // PlayStation DualShock controller for PS1 discs. The DS touch preset provides these
+  // buttons, and both virtual-pad indices for L2/R2 are bound so older layouts keep working.
   static constexpr const char* default_pad_bindings[][2] = {
     {"Up", "Android-0/Button0"},       {"Down", "Android-0/Button1"},
     {"Left", "Android-0/Button2"},     {"Right", "Android-0/Button3"},
@@ -359,10 +359,17 @@ static void InstallDefaultSettings()
     {"Square", "Android-0/Button6"},   {"Triangle", "Android-0/Button7"},
     {"L1", "Android-0/Button8"},       {"R1", "Android-0/Button9"},
     {"Start", "Android-0/Button10"},   {"Select", "Android-0/Button11"},
-    {"L2", "Android-0/Button18"},      {"R2", "Android-0/Button19"},
+    {"L2", "Android-0/Button18"},      {"L2", "Android-0/Button12"},
+    {"R2", "Android-0/Button19"},      {"R2", "Android-0/Button13"},
+    {"L3", "Android-0/Button14"},      {"R3", "Android-0/Button15"},
+    {"LeftX", "Android-0/FullAxis0"},  {"LeftY", "Android-0/FullAxis1"},
+    {"RightX", "Android-0/FullAxis2"}, {"RightY", "Android-0/FullAxis3"},
   };
+  std::map<std::string, std::vector<std::string>> grouped_pad_bindings;
   for (const auto& [key, binding] : default_pad_bindings)
-    si.SetStringList("Pad1", key, {binding});
+    grouped_pad_bindings[key].emplace_back(binding);
+  for (const auto& [key, bindings] : grouped_pad_bindings)
+    si.SetStringList("Pad1", key.c_str(), bindings);
 
   // Operator switches live in their own section; every controller shows their pills.
   si.SetStringList("ArcadeOperator", "Test", {"Android-0/Button16"});

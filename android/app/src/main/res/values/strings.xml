@@ -43,6 +43,7 @@
     <string name="controller_dance_pad">Dance Pad</string>
     <string name="controller_lightgun">Touch Lightgun</string>
     <string name="controller_wheel">Steering Wheel</string>
+    <string name="controller_ds">DS Controller</string>
     <string name="lightgun_long_press">Long press = Button 2</string>
     <string name="lightgun_long_press_hold">Long press hold = Button 2</string>
     <string name="lightgun_bottom_reload">Bottom = Reload</string>

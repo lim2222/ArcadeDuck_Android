@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 StillJC
 // SPDX-License-Identifier: GPL-3.0-only
 //
-// PlayStation digital controller on the SIO0 controller port.
+// PlayStation DualShock controller on the SIO0 controller port.
 
 #pragma once
 

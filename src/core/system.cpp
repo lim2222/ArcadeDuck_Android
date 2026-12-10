@@ -2959,6 +2959,10 @@ bool System::DoState(StateWrapper& sw, GPUTexture** host_texture, bool update_di
     {
       if (!sw.DoMarker("PS1Pad") || !PS1Pad::DoState(sw))
         return false;
+
+      // Version 79 used an earlier pad state layout.
+      if (sw.IsReading() && sw.GetVersion() < 80)
+        PS1Pad::ResetTransferState();
     }
     else if (sw.IsReading())
     {

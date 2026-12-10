@@ -43,7 +43,7 @@ public final class TouchControlsView extends View {
         void onControlSelected(int button);
     }
 
-    private static final int NUM_CONTROLS = 29;
+    private static final int NUM_CONTROLS = 31;
     private static final int STICK = 12;
     private static final int TATACON = 13;
     private static final int LIGHTGUN = 14;
@@ -61,6 +61,8 @@ public final class TouchControlsView extends View {
     private static final int DANCE_DOWN = 26;
     private static final int DANCE_UP = 27;
     private static final int DANCE_RIGHT = 28;
+    private static final int L3_BUTTON = 29;
+    private static final int R3_BUTTON = 30;
     private static final float STEER_MAX_ROTATION_DEGREES = 90.0f;
     private static final long LIGHTGUN_LONG_PRESS_MS = 300L;
     private static final float STICK_DEADZONE = 0.12f;
@@ -77,7 +79,7 @@ public final class TouchControlsView extends View {
 
     private static final class Control {
         final int button;
-        final String label;
+        String label;
         final RectF bounds = new RectF();
         boolean circle;
         boolean pressed;
@@ -97,6 +99,7 @@ public final class TouchControlsView extends View {
     private final Paint mMarginPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path mPath = new Path();
     private final Control[] mControls = new Control[NUM_CONTROLS];
+    private final String[] mDefaultLabels = new String[NUM_CONTROLS];
     private final Map<Integer, Integer> mPointerButtonMasks = new HashMap<>();
     private final Map<Integer, Integer> mPointerDPadMasks = new HashMap<>();
 
@@ -170,7 +173,8 @@ public final class TouchControlsView extends View {
         setClickable(false);
 
         for (int i = 0; i < NUM_CONTROLS; i++) {
-            mControls[i] = new Control(i, labelForButton(i));
+            mDefaultLabels[i] = labelForButton(i);
+            mControls[i] = new Control(i, mDefaultLabels[i]);
             mItemScale[i] = 1.0f;
             mItemVisible[i] = (i != LIGHTGUN && i != DRIVE_STEER && i != PEDAL_BRAKE && i != PEDAL_ACCEL &&
                                i != STICK_RIGHT && i != DANCE_LEFT && i != DANCE_DOWN && i != DANCE_UP &&
@@ -202,6 +206,11 @@ public final class TouchControlsView extends View {
     }
 
     private static String labelForButton(int button) {
+        if (button == L3_BUTTON)
+            return "L3";
+        if (button == R3_BUTTON)
+            return "R3";
+
         switch (button) {
             case VirtualPad.UP:
                 return "\u25B2";
@@ -311,12 +320,14 @@ public final class TouchControlsView extends View {
     public static final int CONTROLLER_WHEEL = 4;
     public static final int CONTROLLER_TWIN_STICK = 5;
     public static final int CONTROLLER_DANCE_PAD = 6;
+    public static final int CONTROLLER_DUALSHOCK = 7;
 
     /**
      * Shows only the controls of one controller type: drum (Tatacon, Start, Coin), arcade stick
      * (analog stick, Start, Coin, buttons 1-6) or D-pad (D-pad, Start, Coin, buttons 1-6).
      */
     public void applyControllerPreset(int preset) {
+        restoreDefaultLabels();
         for (int i = 0; i < NUM_CONTROLS; i++)
             mItemVisible[i] = true;
 
@@ -327,11 +338,15 @@ public final class TouchControlsView extends View {
         mItemVisible[DRIVE_STEER] = wheel;
         mItemVisible[PEDAL_BRAKE] = wheel;
         mItemVisible[PEDAL_ACCEL] = wheel;
-        // The right stick only belongs to the twin stick preset.
-        mItemVisible[STICK_RIGHT] = (preset == CONTROLLER_TWIN_STICK);
+        // The right stick belongs to the twin stick and DualShock presets.
+        mItemVisible[STICK_RIGHT] = (preset == CONTROLLER_TWIN_STICK || preset == CONTROLLER_DUALSHOCK);
+        // L3/R3 only exist on the DualShock layout.
+        mItemVisible[L3_BUTTON] = (preset == CONTROLLER_DUALSHOCK);
+        mItemVisible[R3_BUTTON] = (preset == CONTROLLER_DUALSHOCK);
         // Buttons 7/8 only on the full button panels; P2 start/coin are always available.
         final boolean fullPad = (preset == CONTROLLER_STICK || preset == CONTROLLER_TWIN_STICK ||
-                                 preset == CONTROLLER_DPAD || preset == CONTROLLER_WHEEL);
+                                 preset == CONTROLLER_DPAD || preset == CONTROLLER_WHEEL ||
+                                 preset == CONTROLLER_DUALSHOCK);
         mItemVisible[EXTRA_BUTTON_7] = fullPad;
         mItemVisible[EXTRA_BUTTON_8] = fullPad;
         // Dance pad arrows only belong to the dance pad preset.
@@ -399,6 +414,25 @@ public final class TouchControlsView extends View {
                 mItemVisible[TATACON] = false;
                 break;
 
+            case CONTROLLER_DUALSHOCK:
+                // D-pad, both sticks, face buttons, six shoulder buttons, Start and Select.
+                mItemVisible[TATACON] = false;
+                mItemVisible[TEST] = false;
+                mItemVisible[SERVICE] = false;
+                mItemVisible[START2] = false;
+                mItemVisible[COIN2] = false;
+                mControls[VirtualPad.BUTTON_1].label = "\u2715"; // ✕
+                mControls[VirtualPad.BUTTON_2].label = "\u25CB"; // ○
+                mControls[VirtualPad.BUTTON_3].label = "\u25A1"; // □
+                mControls[VirtualPad.BUTTON_4].label = "\u25B3"; // △
+                mControls[VirtualPad.BUTTON_5].label = "L1";
+                mControls[VirtualPad.BUTTON_6].label = "R1";
+                mControls[EXTRA_BUTTON_7].label = "L2";
+                mControls[EXTRA_BUTTON_8].label = "R2";
+                mControls[VirtualPad.START].label = "START";
+                mControls[VirtualPad.COIN].label = "SELECT";
+                break;
+
             default:
                 return;
         }
@@ -407,16 +441,17 @@ public final class TouchControlsView extends View {
         invalidate();
     }
 
+    private void restoreDefaultLabels() {
+        for (int i = 0; i < NUM_CONTROLS; i++)
+            mControls[i].label = mDefaultLabels[i];
+    }
+
     /** Releases every pressed control, e.g. when the activity pauses. */
     public void releaseAll() {
-        for (int i = 0; i <= VirtualPad.COIN; i++) {
-            final Control control = mControls[i];
-            control.pointers = 0;
-            if (!control.pressed)
-                continue;
-            control.pressed = false;
-            ArcadeDuckNative.setButton(control.button, false);
-        }
+        for (int i = VirtualPad.UP; i <= VirtualPad.RIGHT; i++)
+            releaseControlFully(i);
+        for (int i : BUTTON_CONTROLS)
+            releaseControlFully(i);
         mPointerButtonMasks.clear();
         mPointerDPadMasks.clear();
         mTaikoDrum.reset();
@@ -519,6 +554,13 @@ public final class TouchControlsView extends View {
                 return (group >= DANCE_LEFT && group <= DANCE_RIGHT) || group == VirtualPad.START ||
                        group == VirtualPad.COIN ||
                        (group >= VirtualPad.BUTTON_1 && group <= VirtualPad.BUTTON_6);
+
+            case CONTROLLER_DUALSHOCK:
+                return group == VirtualPad.UP || group == STICK || group == STICK_RIGHT ||
+                       group == VirtualPad.START || group == VirtualPad.COIN ||
+                       (group >= VirtualPad.BUTTON_1 && group <= VirtualPad.BUTTON_6) ||
+                       group == EXTRA_BUTTON_7 || group == EXTRA_BUTTON_8 || group == L3_BUTTON ||
+                       group == R3_BUTTON;
 
             default:
                 return true;
@@ -774,6 +816,12 @@ public final class TouchControlsView extends View {
             mNormX[EXTRA_BUTTON_8] = 0.63f;
             mNormY[EXTRA_BUTTON_8] = 0.86f;
             mItemScale[EXTRA_BUTTON_8] = 1.0f;
+            mNormX[L3_BUTTON] = 0.10f;
+            mNormY[L3_BUTTON] = 0.55f;
+            mItemScale[L3_BUTTON] = 1.0f;
+            mNormX[R3_BUTTON] = 0.90f;
+            mNormY[R3_BUTTON] = 0.55f;
+            mItemScale[R3_BUTTON] = 1.0f;
             mNormX[START2] = mNormX[VirtualPad.START] - 0.12f;
             mNormY[START2] = mNormY[VirtualPad.START];
             mItemScale[START2] = 1.0f;
@@ -873,7 +921,7 @@ public final class TouchControlsView extends View {
             final float itemScale = mItemScale[i];
             final float cx = mNormX[i] * width;
             final float cy = mNormY[i] * height;
-            if (i == EXTRA_BUTTON_7 || i == EXTRA_BUTTON_8) {
+            if (i == EXTRA_BUTTON_7 || i == EXTRA_BUTTON_8 || i == L3_BUTTON || i == R3_BUTTON) {
                 control.circle = true;
                 final float circleRadius = dp(30) * scale * itemScale;
                 control.bounds.set(cx - circleRadius, cy - circleRadius, cx + circleRadius, cy + circleRadius);
@@ -1533,7 +1581,7 @@ public final class TouchControlsView extends View {
     /** Controls drawn after the main button row (operator switches, extra buttons, P2 start/coin). */
     private static final int[] EXTRA_CONTROLS = {TEST,          SERVICE,   EXTRA_BUTTON_7, EXTRA_BUTTON_8,
                                                  START2,        COIN2,     DANCE_LEFT,    DANCE_DOWN,
-                                                 DANCE_UP,      DANCE_RIGHT};
+                                                 DANCE_UP,      DANCE_RIGHT, L3_BUTTON,  R3_BUTTON};
 
     /** Controls that hold a plain virtual-pad button, including the operator switches. */
     private static final int[] BUTTON_CONTROLS = {
@@ -1541,7 +1589,7 @@ public final class TouchControlsView extends View {
         VirtualPad.BUTTON_5, VirtualPad.BUTTON_6, VirtualPad.START,   VirtualPad.COIN,
         TEST,                SERVICE,             EXTRA_BUTTON_7,      EXTRA_BUTTON_8,
         START2,              COIN2,               DANCE_LEFT,          DANCE_DOWN,
-        DANCE_UP,            DANCE_RIGHT,
+        DANCE_UP,            DANCE_RIGHT,         L3_BUTTON,           R3_BUTTON,
     };
 
     /** Presses/releases the buttons needed for a pointer's desired mask. */
@@ -1576,6 +1624,15 @@ public final class TouchControlsView extends View {
         final Control control = mControls[index];
         if (control.pointers > 0 && --control.pointers == 0)
             setPressed(control, false);
+    }
+
+    private void releaseControlFully(int index) {
+        final Control control = mControls[index];
+        control.pointers = 0;
+        if (!control.pressed)
+            return;
+        control.pressed = false;
+        ArcadeDuckNative.setButton(nativeButtonFor(control.button), false);
     }
 
     /**
@@ -1841,6 +1898,10 @@ public final class TouchControlsView extends View {
                 return VirtualPad.BUTTON_7;
             case EXTRA_BUTTON_8:
                 return VirtualPad.BUTTON_8;
+            case L3_BUTTON:
+                return VirtualPad.L3;
+            case R3_BUTTON:
+                return VirtualPad.R3;
             case START2:
                 return VirtualPad.START2;
             case COIN2:
