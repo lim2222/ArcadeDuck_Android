@@ -33,7 +33,9 @@
 
 #include "fmt/format.h"
 
+#include <algorithm>
 #include <array>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -198,7 +200,8 @@ template<Channel channel>
 static bool TransferChannel();
 
 static bool IsLinkedListTerminator(PhysicalMemoryAddress address);
-static bool CheckForBusError(Channel channel, ChannelState& cs, PhysicalMemoryAddress address, u32 size);
+static bool CheckForBusError(Channel channel, ChannelState& cs, PhysicalMemoryAddress address, u32 word_count,
+                             s32 step);
 static void CompleteTransfer(Channel channel, ChannelState& cs);
 
 // from device -> memory
@@ -540,12 +543,20 @@ ALWAYS_INLINE_RELEASE bool DMA::IsLinkedListTerminator(PhysicalMemoryAddress add
 }
 
 ALWAYS_INLINE_RELEASE bool DMA::CheckForBusError(Channel channel, ChannelState& cs, PhysicalMemoryAddress address,
-                                                 u32 size)
+                                                 u32 word_count, s32 step)
 {
-  // Relying on a transfer partially happening at the end of RAM, then hitting a bus error would be pretty silly.
-  if ((address + size) >= Bus::g_ram_mapped_size) [[unlikely]]
+  if (word_count == 0)
+    return false;
+
+  // Check the first and last word, not just address + count, so a wrapped count cannot slip past.
+  const s64 first = static_cast<s64>(address);
+  const s64 last = first + static_cast<s64>(step) * static_cast<s64>(word_count - 1);
+  const s64 start = std::min(first, last);
+  const s64 end = std::max(first, last) + 4;
+  if (start < 0 || end > static_cast<s64>(Bus::g_ram_mapped_size)) [[unlikely]]
   {
-    DEBUG_LOG("DMA bus error on channel {} at address 0x{:08X} size {}", channel, address, size);
+    ERROR_LOG("DMA bus error on channel {} at address 0x{:08X} words {} step {}", channel, address, word_count,
+              step);
     cs.channel_control.enable_busy = false;
     s_state.DICR.bus_error = true;
     s_state.DICR.SetIRQFlag(channel);
@@ -607,7 +618,8 @@ bool DMA::TransferChannel()
   cs.channel_control.start_trigger = false;
 
   PhysicalMemoryAddress current_address = cs.base_address;
-  const PhysicalMemoryAddress increment = cs.channel_control.address_step_reverse ? static_cast<u32>(-4) : UINT32_C(4);
+  const s32 step = cs.channel_control.address_step_reverse ? -4 : 4;
+  const PhysicalMemoryAddress increment = static_cast<u32>(step);
   switch (cs.channel_control.sync_mode)
   {
     case SyncMode::Manual:
@@ -617,7 +629,7 @@ bool DMA::TransferChannel()
                 current_address);
 
       const PhysicalMemoryAddress transfer_addr = current_address & TRANSFER_ADDRESS_MASK;
-      if (CheckForBusError(channel, cs, transfer_addr, (word_count - 1) * increment)) [[unlikely]]
+      if (CheckForBusError(channel, cs, transfer_addr, word_count, step)) [[unlikely]]
         return true;
 
       TickCount used_ticks;
@@ -651,7 +663,7 @@ bool DMA::TransferChannel()
       {
         u32 header;
         PhysicalMemoryAddress transfer_addr = current_address & TRANSFER_ADDRESS_MASK;
-        if (CheckForBusError(channel, cs, transfer_addr, sizeof(header))) [[unlikely]]
+        if (CheckForBusError(channel, cs, transfer_addr, 1, 4)) [[unlikely]]
         {
           cs.base_address = current_address;
           return true;
@@ -671,7 +683,7 @@ bool DMA::TransferChannel()
 
         if (word_count > 0)
         {
-          if (CheckForBusError(channel, cs, transfer_addr, (word_count - 1) * increment)) [[unlikely]]
+          if (CheckForBusError(channel, cs, transfer_addr, word_count, step)) [[unlikely]]
           {
             cs.base_address = current_address;
             return true;
@@ -722,7 +734,7 @@ bool DMA::TransferChannel()
         do
         {
           const PhysicalMemoryAddress transfer_addr = current_address & TRANSFER_ADDRESS_MASK;
-          if (CheckForBusError(channel, cs, transfer_addr, (block_size - 1) * increment)) [[unlikely]]
+          if (CheckForBusError(channel, cs, transfer_addr, block_size, step)) [[unlikely]]
           {
             cs.base_address = current_address;
             cs.block_control.request.block_count = blocks_remaining;
@@ -750,7 +762,7 @@ bool DMA::TransferChannel()
               transfer_addr &= Bus::g_ram_mask;
           }
 
-          if (CheckForBusError(channel, cs, transfer_addr, (block_size - 1) * increment)) [[unlikely]]
+          if (CheckForBusError(channel, cs, transfer_addr, block_size, step)) [[unlikely]]
           {
             cs.base_address = current_address;
             cs.block_control.request.block_count = blocks_remaining;
@@ -964,8 +976,14 @@ TickCount DMA::TransferDeviceToMemory(u32 address, u32 increment, u32 word_count
       break;
 
     case Channel::CDROM:
-      CDROM::DMARead(dest_pointer, word_count);
-      break;
+    {
+      const u32 destination_size = (dest_pointer == s_state.transfer_buffer.data()) ?
+                                     static_cast<u32>(std::min<size_t>(s_state.transfer_buffer.size() * sizeof(u32),
+                                                                      std::numeric_limits<u32>::max())) :
+                                     (Bus::g_ram_mapped_size - address);
+      CDROM::DMARead(dest_pointer, word_count, destination_size);
+    }
+    break;
 
     case Channel::SPU:
       SPU::DMARead(dest_pointer, word_count);

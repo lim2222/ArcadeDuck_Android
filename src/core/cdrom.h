@@ -37,7 +37,7 @@ void CPUClockChanged();
 // I/O
 u8 ReadRegister(u32 offset);
 void WriteRegister(u32 offset, u8 value);
-void DMARead(u32* words, u32 word_count);
+void DMARead(u32* words, u32 word_count, u32 destination_size);
 
 // Render statistics debug window.
 void DrawDebugWindow();

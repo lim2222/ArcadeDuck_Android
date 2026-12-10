@@ -433,7 +433,7 @@ static InlineFIFOQueue<u8, RESPONSE_FIFO_SIZE> s_async_response_fifo;
 
 struct SectorBuffer
 {
-  FixedHeapArray<u8, RAW_SECTOR_OUTPUT_SIZE> data;
+  std::array<u8, RAW_SECTOR_OUTPUT_SIZE> data;
   u32 position;
   u32 size;
 };
@@ -1232,17 +1232,22 @@ void CDROM::WriteRegister(u32 offset, u8 value)
   }
 }
 
-void CDROM::DMARead(u32* words, u32 word_count)
+void CDROM::DMARead(u32* words, u32 word_count, u32 destination_size)
 {
   SectorBuffer& sb = s_sector_buffers[s_current_read_sector_buffer];
-  const u32 bytes_available = (s_request_register.BFRD && sb.position < sb.size) ? (sb.size - sb.position) : 0;
+  // The guest can program a bogus DMA count; never trust the buffer metadata or the count past RAM.
+  const u32 buffer_size = static_cast<u32>(sb.data.size());
+  const u32 position = std::min(sb.position, buffer_size);
+  const u32 size = std::min(sb.size, buffer_size);
+  const u32 bytes_available = (s_request_register.BFRD && position < size) ? (size - position) : 0;
   u8* dst_ptr = reinterpret_cast<u8*>(words);
-  u32 bytes_remaining = word_count * sizeof(u32);
+  const u64 requested_bytes = static_cast<u64>(word_count) * sizeof(u32);
+  u32 bytes_remaining = static_cast<u32>(std::min<u64>(requested_bytes, destination_size));
   if (bytes_available > 0)
   {
     const u32 transfer_size = std::min(bytes_available, bytes_remaining);
-    std::memcpy(dst_ptr, &sb.data[sb.position], transfer_size);
-    sb.position += transfer_size;
+    std::memcpy(dst_ptr, &sb.data[position], transfer_size);
+    sb.position = position + transfer_size;
     dst_ptr += transfer_size;
     bytes_remaining -= transfer_size;
   }
