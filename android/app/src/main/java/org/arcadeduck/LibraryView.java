@@ -7,9 +7,12 @@ import android.annotation.SuppressLint;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.Typeface;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -19,6 +22,7 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 
 /** The game library screen: a grid of cover cards plus the add-ROM and settings actions. */
 @SuppressLint("ViewConstructor")
@@ -44,6 +48,9 @@ public final class LibraryView extends FrameLayout {
     private final List<GameInfo> mGames = new ArrayList<>();
     private final List<GameInfo> mAllGames = new ArrayList<>();
     private final TextView[] mFilterButtons = new TextView[3];
+    private ScrollView mScroll;
+    private EditText mSearch;
+    private String mSearchQuery = "";
     private int mFilter = FILTER_ALL;
     private int mColumns;
 
@@ -141,8 +148,50 @@ public final class LibraryView extends FrameLayout {
                                                              LinearLayout.LayoutParams.WRAP_CONTENT));
         updateFilterButtons();
 
+        // Search row: filters as you type, and clearing it restores the full list.
+        final LinearLayout searchRow = new LinearLayout(context);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        searchRow.setPadding(barPadding, 0, barPadding, Ui.dp(context, 10));
+
+        mSearch = new EditText(context);
+        mSearch.setSingleLine(true);
+        mSearch.setHint(R.string.search_games);
+        mSearch.setHintTextColor(Ui.TEXT_SECONDARY);
+        mSearch.setTextColor(Ui.TEXT);
+        mSearch.setTextSize(15.0f);
+        mSearch.setPadding(Ui.dp(context, 16), Ui.dp(context, 8), Ui.dp(context, 16), Ui.dp(context, 8));
+        mSearch.setBackground(Ui.rounded(context, Ui.SURFACE_RAISED, 20.0f));
+        mSearch.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                mSearchQuery = s.toString();
+                applyFilter();
+                if (mScroll != null)
+                    mScroll.scrollTo(0, 0);
+            }
+        });
+        searchRow.addView(mSearch, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f));
+
+        final TextView clearSearch = Ui.text(context, "\u2715", 18.0f, Ui.TEXT_SECONDARY, true);
+        clearSearch.setPadding(Ui.dp(context, 14), Ui.dp(context, 8), Ui.dp(context, 8), Ui.dp(context, 8));
+        clearSearch.setClickable(true);
+        clearSearch.setFocusable(true);
+        clearSearch.setOnClickListener(v -> mSearch.setText(""));
+        searchRow.addView(clearSearch);
+
+        root.addView(searchRow, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                                                             LinearLayout.LayoutParams.WRAP_CONTENT));
+
         // Scrollable grid.
         final ScrollView scroll = new ScrollView(context);
+        mScroll = scroll;
         scroll.setClipToPadding(false);
         final LinearLayout content = new LinearLayout(context);
         content.setOrientation(LinearLayout.VERTICAL);
@@ -182,13 +231,34 @@ public final class LibraryView extends FrameLayout {
 
     private void applyFilter() {
         mGames.clear();
+        final String query = mSearchQuery.trim().toLowerCase(Locale.ROOT);
+        final List<GameInfo> prefixMatches = new ArrayList<>();
+        final List<GameInfo> containsMatches = new ArrayList<>();
+
         for (GameInfo game : mAllGames) {
             if (mFilter == FILTER_ARCADE && game.isPS1())
                 continue;
             if (mFilter == FILTER_PS1 && !game.isPS1())
                 continue;
-            mGames.add(game);
+
+            if (query.isEmpty()) {
+                mGames.add(game);
+                continue;
+            }
+
+            final String title = game.title.toLowerCase(Locale.ROOT);
+            if (title.startsWith(query))
+                prefixMatches.add(game);
+            else if (title.contains(query))
+                containsMatches.add(game);
         }
+
+        if (!query.isEmpty()) {
+            // Typing "t" should land on the T games first; fall back to substring matches
+            // when nothing starts with the query.
+            mGames.addAll(!prefixMatches.isEmpty() ? prefixMatches : containsMatches);
+        }
+
         Collections.sort(mGames, (a, b) -> a.sortKey().compareTo(b.sortKey()));
         rebuildGrid();
     }
