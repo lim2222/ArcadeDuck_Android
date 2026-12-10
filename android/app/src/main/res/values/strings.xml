@@ -50,8 +50,8 @@
     <string name="edit_map_title">Map %1$s</string>
     <string name="edit_map_done">%1$s mapped as %2$s</string>
     <string name="pad_mode_auto">Pad: Auto</string>
-    <string name="pad_mode_digital">Digital Pad (0x41)</string>
-    <string name="pad_mode_analog">Analog DualShock (0x73)</string>
+    <string name="pad_mode_digital">Digital Pad</string>
+    <string name="pad_mode_analog">Analog DualShock</string>
     <string name="stick_as_dpad_off">Stick → D-pad: Off</string>
     <string name="stick_as_dpad_on">Stick → D-pad: On</string>
     <string name="lightgun_long_press">Long press = Button 2</string>

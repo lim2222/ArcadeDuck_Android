@@ -805,6 +805,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         addMenuAction(content, R.string.menu_save_state, false, v -> saveState());
         addMenuAction(content, R.string.menu_load_state, false, v -> loadState());
         addMenuAction(content, R.string.menu_edit_controls, false, v -> startEditingControls());
+        mHapticsButton = addMenuAction(content, R.string.menu_haptics_on, false, v -> toggleHaptics());
+        updateHapticsButton();
 
         final TextView controllerTitle = Ui.text(this, getString(R.string.menu_controller), 13.0f, Ui.TEXT_SECONDARY,
                                                  true);
@@ -834,8 +836,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             addMenuAction(content, R.string.controller_wheel, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_WHEEL));
         mControllerDsButton =
             addMenuAction(content, R.string.controller_ds, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_DUALSHOCK));
-        mControllerCustomButton =
-            addMenuAction(content, R.string.controller_custom, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_CUSTOM));
         mPadModeAutoButton = addMenuAction(content, R.string.pad_mode_auto, false, v -> setPadMode(Prefs.PAD_MODE_AUTO));
         mPadModeDigitalButton =
             addMenuAction(content, R.string.pad_mode_digital, false, v -> setPadMode(Prefs.PAD_MODE_DIGITAL));
@@ -844,9 +844,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         updatePadModeButtons();
         mStickAsDpadButton = addMenuAction(content, R.string.stick_as_dpad_off, false, v -> toggleStickAsDpad());
         updateStickAsDpadButton();
-
-        mHapticsButton = addMenuAction(content, R.string.menu_haptics_on, false, v -> toggleHaptics());
-        updateHapticsButton();
+        mControllerCustomButton =
+            addMenuAction(content, R.string.controller_custom, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_CUSTOM));
 
         final LinearLayout volumeRow = new LinearLayout(this);
         volumeRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1036,7 +1035,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         // Row 1: handle, selected control, hide/show, done.
         final LinearLayout row1 = new LinearLayout(this);
         row1.setOrientation(LinearLayout.HORIZONTAL);
-        row1.setGravity(Gravity.CENTER_VERTICAL);
+        row1.setGravity(Gravity.CENTER_VERTICAL | Gravity.CENTER_HORIZONTAL);
         row1.addView(handle);
 
         mEditSizeLabel = Ui.text(this, "", 13.0f, Ui.TEXT, true);
@@ -1055,7 +1054,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         // Row 2: size and opacity.
         final LinearLayout row2 = new LinearLayout(this);
         row2.setOrientation(LinearLayout.HORIZONTAL);
-        row2.setGravity(Gravity.CENTER_VERTICAL);
+        row2.setGravity(Gravity.CENTER_VERTICAL | Gravity.CENTER_HORIZONTAL);
         row2.addView(Ui.text(this, getString(R.string.edit_size), 12.0f, Ui.TEXT_SECONDARY, true), editBarParams());
         row2.addView(editBarButton("-", false, v -> adjustEditingScale(-0.1f)), editBarParams());
         row2.addView(editBarButton("+", false, v -> adjustEditingScale(0.1f)), editBarParams());
@@ -1069,7 +1068,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         // Row 3: reserved margin around the control (overlapping margins press both).
         final LinearLayout row3 = new LinearLayout(this);
         row3.setOrientation(LinearLayout.HORIZONTAL);
-        row3.setGravity(Gravity.CENTER_VERTICAL);
+        row3.setGravity(Gravity.CENTER_VERTICAL | Gravity.CENTER_HORIZONTAL);
         row3.addView(Ui.text(this, getString(R.string.edit_margin), 12.0f, Ui.TEXT_SECONDARY, true),
                      editBarParams());
         row3.addView(editBarButton("-", false, v -> adjustEditingMargin(-0.1f)), editBarParams());
