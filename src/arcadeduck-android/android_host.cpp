@@ -734,6 +734,28 @@ void SetPadMode(s32 mode)
     true);
 }
 
+void SetCoreSettings(const std::vector<std::string>& records)
+{
+  if (!s_thread_started.load() || s_thread_exit.load() || !s_base_settings_interface)
+    return;
+
+  RunTask(
+    [records]() {
+      for (const std::string& record : records)
+      {
+        const size_t tab = record.find('\t');
+        const size_t slash = record.find('/');
+        if (tab == std::string::npos || slash == std::string::npos || slash == 0 || slash > tab)
+          continue;
+
+        s_base_settings_interface->SetStringValue(record.substr(0, slash).c_str(),
+                                                 record.substr(slash + 1, tab - slash - 1).c_str(),
+                                                 record.substr(tab + 1).c_str());
+      }
+    },
+    true);
+}
+
 bool CreateMemoryCardFile(const std::string& path)
 {
   Error error;

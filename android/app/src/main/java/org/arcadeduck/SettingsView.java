@@ -124,6 +124,72 @@ public final class SettingsView extends FrameLayout {
                      getResources().getString(R.string.pause_on_background_summary),
                      Prefs.getPauseOnBackground(context), checked -> Prefs.setPauseOnBackground(context, checked));
 
+        // Rendering, mirroring the core's Graphics > Rendering settings.
+        addSection(content, getResources().getString(R.string.section_rendering));
+
+        final String[] textureValues = {"Nearest", "Bilinear", "BilinearBinAlpha", "JINC2", "JINC2BinAlpha", "xBR",
+                                        "xBRBinAlpha"};
+        final String[] textureLabels = {"Nearest", "Bilinear", "Bilinear (No Blend)", "JINC2", "JINC2 (No Blend)",
+                                        "xBR", "xBR (No Blend)"};
+
+        final LinearLayout videoCard = addCard(content);
+        addCoreSelectRow(videoCard, R.string.render_texture_filter, "GPU", "TextureFilter", textureValues,
+                         textureLabels, "Nearest", true);
+        addCoreSelectRow(videoCard, R.string.render_sprite_filter, "GPU", "SpriteTextureFilter", textureValues,
+                         textureLabels, "Nearest", false);
+        addCoreSelectRow(videoCard, R.string.render_downsample, "GPU", "DownsampleMode",
+                         new String[]{"Disabled", "Box", "Adaptive"}, new String[]{"Disabled", "Box", "Adaptive"},
+                         "Disabled", false);
+        addCoreSelectRow(videoCard, R.string.render_msaa, "GPU", "Multisamples", new String[]{"1", "2", "4", "8"},
+                         new String[]{"Off", "2x", "4x", "8x"}, "1", false);
+        addCoreSelectRow(videoCard, R.string.render_line_detect, "GPU", "LineDetectMode",
+                         new String[]{"Disabled", "Quads", "BasicTriangles", "AggressiveTriangles"},
+                         new String[]{"Disabled", "Quads", "Triangles (Basic)", "Triangles (Aggressive)"},
+                         "Disabled", false);
+        addCoreSelectRow(videoCard, R.string.render_deinterlacing, "Display", "DeinterlacingMode",
+                         new String[]{"Disabled", "Weave", "Blend", "Adaptive"},
+                         new String[]{"Disabled", "Weave", "Blend", "Adaptive"}, "Disabled", false);
+        addCoreSelectRow(videoCard, R.string.render_crop, "Display", "CropMode",
+                         new String[]{"None", "Overscan", "Borders"},
+                         new String[]{"None", "Only overscan area", "All borders"}, "Overscan", false);
+        addCoreSelectRow(videoCard, R.string.render_scaling, "Display", "Scaling",
+                         new String[]{"Nearest", "NearestInteger", "BilinearSmooth", "BilinearSharp", "BilinearInteger",
+                                      "SGSR1", "NIS", "FSR1"},
+                         new String[]{"Nearest", "Nearest (Integer)", "Bilinear (Smooth)", "Bilinear (Sharp)",
+                                      "Bilinear (Integer)", "SGSR1", "NIS", "FSR1"},
+                         "BilinearSmooth", false);
+
+        final LinearLayout enhancementsCard = addCard(content);
+        addCoreSwitchRow(enhancementsCard, R.string.render_true_color, "GPU", "TrueColor", false, true);
+        addCoreSwitchRow(enhancementsCard, R.string.render_debanding, "GPU", "Debanding", false, false);
+        addCoreSwitchRow(enhancementsCard, R.string.render_scaled_dithering, "GPU", "ScaledDithering", true, false);
+        addCoreSwitchRow(enhancementsCard, R.string.render_widescreen, "GPU", "WidescreenHack", false, false);
+        addCoreSwitchRow(enhancementsCard, R.string.render_pgxp, "GPU", "PGXPEnable", false, false);
+        addCoreSwitchRow(enhancementsCard, R.string.render_pgxp_textures, "GPU", "PGXPTextureCorrection", true, false);
+        addCoreSwitchRow(enhancementsCard, R.string.render_pgxp_culling, "GPU", "PGXPCulling", true, false);
+        addCoreSwitchRow(enhancementsCard, R.string.render_pgxp_projection, "GPU", "PGXPPreserveProjFP", false, false);
+        addCoreSwitchRow(enhancementsCard, R.string.render_pgxp_depth, "GPU", "PGXPDepthBuffer", false, false);
+        addCoreSwitchRow(enhancementsCard, R.string.render_round_texcoords, "GPU", "ForceRoundTextureCoordinates", false,
+                         false);
+        addCoreSwitchRow(enhancementsCard, R.string.render_accurate_blending, "GPU", "AccurateBlending", false, false);
+
+        final LinearLayout presentationCard = addCard(content);
+        addCoreSwitchRow(presentationCard, R.string.render_force_43_fmv, "Display", "Force4_3For24Bit", false, true);
+        addCoreSwitchRow(presentationCard, R.string.render_chroma_smoothing, "GPU", "ChromaSmoothing24Bit", false,
+                         false);
+        addCoreSwitchRow(presentationCard, R.string.render_disable_interlacing, "GPU", "DisableInterlacing", false,
+                         false);
+        addCoreSwitchRow(presentationCard, R.string.render_force_ntsc, "GPU", "ForceNTSCTimings", false, false);
+        addCoreSwitchRow(presentationCard, R.string.render_stretch_vertical, "Display", "StretchVertically", false,
+                         false);
+        addCoreSwitchRow(presentationCard, R.string.render_disable_mailbox, "Display", "DisableMailboxPresentation",
+                         false, false);
+        addCoreSwitchRow(presentationCard, R.string.render_threaded, "GPU", "UseThread", true, false);
+        addCoreSwitchRow(presentationCard, R.string.render_threaded_presentation, "GPU", "ThreadedPresentation", false,
+                         false);
+        addCoreSwitchRow(presentationCard, R.string.render_software_readbacks, "GPU",
+                         "UseSoftwareRendererForReadbacks", false, false);
+
         // Memory cards.
         addSection(content, getResources().getString(R.string.section_memory_cards));
         final LinearLayout memoryCardsCard = addCard(content);
@@ -394,6 +460,71 @@ public final class SettingsView extends FrameLayout {
         }
         updateChoiceButtons(buttons, selected);
         row.addView(choices);
+
+        card.addView(row);
+    }
+
+    private void addCoreSwitchRow(LinearLayout card, int titleRes, String section, String key, boolean defaultValue,
+                                  boolean first) {
+        if (!first)
+            addDivider(card);
+
+        final Context context = getContext();
+        final boolean value =
+            Boolean.parseBoolean(Prefs.getCoreSetting(context, section, key, Boolean.toString(defaultValue)));
+        addSwitchRow(card, getResources().getString(titleRes), null, value,
+                     checked -> Prefs.setCoreSetting(context, section, key, Boolean.toString(checked)));
+    }
+
+    private void addCoreSelectRow(LinearLayout card, int titleRes, String section, String key, String[] values,
+                                  String[] labels, String defaultValue, boolean first) {
+        if (!first)
+            addDivider(card);
+
+        final Context context = getContext();
+        final String current = Prefs.getCoreSetting(context, section, key, defaultValue);
+        int selected = 0;
+        for (int i = 0; i < values.length; i++) {
+            if (values[i].equals(current)) {
+                selected = i;
+                break;
+            }
+        }
+
+        addSelectRow(card, getResources().getString(titleRes), labels, selected,
+                     index -> Prefs.setCoreSetting(context, section, key, values[index]));
+    }
+
+    /** A settings row whose value opens a single-choice list. */
+    private void addSelectRow(LinearLayout card, String title, String[] options, int selected,
+                              IntConsumer onChange) {
+        final Context context = getContext();
+        final LinearLayout row = new LinearLayout(context);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 10));
+        row.setClickable(true);
+        row.setFocusable(true);
+
+        final LinearLayout texts = new LinearLayout(context);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(Ui.text(context, title, 15.0f, Ui.TEXT, false));
+        final TextView valueView = Ui.text(context, options[selected], 12.0f, Ui.TEXT_SECONDARY, false);
+        texts.addView(valueView);
+        row.addView(texts, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f));
+        row.addView(Ui.text(context, "\u203A", 20.0f, Ui.TEXT_SECONDARY, false));
+
+        final int[] selectedIndex = {selected};
+        row.setOnClickListener(v -> new AlertDialog.Builder(context)
+                                        .setTitle(title)
+                                        .setSingleChoiceItems(options, selectedIndex[0], (dialog, which) -> {
+                                            selectedIndex[0] = which;
+                                            valueView.setText(options[which]);
+                                            onChange.accept(which);
+                                            dialog.dismiss();
+                                        })
+                                        .setNegativeButton(android.R.string.cancel, null)
+                                        .show());
 
         card.addView(row);
     }

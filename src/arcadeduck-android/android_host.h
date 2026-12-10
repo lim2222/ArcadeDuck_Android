@@ -103,6 +103,9 @@ bool ValidateMemoryCardFile(const std::string& path);
 /// Records are "display name\tb\tbutton index".
 std::vector<std::string> GetArcadeInputTargets();
 
+/// Writes generic core settings. Each record is "section/key\tvalue".
+void SetCoreSettings(const std::vector<std::string>& records);
+
 /// Starts the emulation thread and performs process-wide startup.
 bool Initialize();
 

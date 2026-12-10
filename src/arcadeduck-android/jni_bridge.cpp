@@ -211,6 +211,22 @@ extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setPadMod
   AndroidHost::SetPadMode(mode);
 }
 
+extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setCoreSettings(JNIEnv* env, jclass clazz,
+                                                                                        jobjectArray records)
+{
+  std::vector<std::string> values;
+  const jsize count = records ? env->GetArrayLength(records) : 0;
+  values.reserve(static_cast<size_t>(count));
+  for (jsize i = 0; i < count; i++)
+  {
+    jstring record = static_cast<jstring>(env->GetObjectArrayElement(records, i));
+    values.push_back(JStringToStdString(env, record));
+    if (record)
+      env->DeleteLocalRef(record);
+  }
+  AndroidHost::SetCoreSettings(values);
+}
+
 extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_createMemoryCard(JNIEnv* env, jclass clazz,
                                                                                             jstring path)
 {

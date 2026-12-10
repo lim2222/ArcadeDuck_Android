@@ -6,6 +6,10 @@ package org.arcadeduck;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
 /** Persisted Android frontend settings. */
 public final class Prefs {
     private static final String NAME = "arcadeduck";
@@ -177,6 +181,35 @@ public final class Prefs {
 
     public static void setBiosImage(Context context, String name, int region) {
         get(context).edit().putString("bios_image_name", name).putInt("bios_image_region", region).apply();
+    }
+
+    private static final String CORE_SETTING_PREFIX = "core.";
+
+    /** Raw core setting, stored as "core.<section>/<key>". */
+    public static String getCoreSetting(Context context, String section, String key, String defaultValue) {
+        return get(context).getString(CORE_SETTING_PREFIX + section + "/" + key, defaultValue);
+    }
+
+    public static void setCoreSetting(Context context, String section, String key, String value) {
+        get(context).edit().putString(CORE_SETTING_PREFIX + section + "/" + key, value).apply();
+    }
+
+    /** All core settings as "section/key\tvalue" records for the native layer. */
+    public static String[] getCoreSettingRecords(Context context) {
+        final Map<String, ?> values = get(context).getAll();
+        final List<String> records = new ArrayList<>();
+        for (Map.Entry<String, ?> entry : values.entrySet()) {
+            if (!entry.getKey().startsWith(CORE_SETTING_PREFIX) || !(entry.getValue() instanceof String))
+                continue;
+
+            final String path = entry.getKey().substring(CORE_SETTING_PREFIX.length());
+            final int slash = path.indexOf('/');
+            if (slash <= 0)
+                continue;
+
+            records.add(path + "\t" + entry.getValue());
+        }
+        return records.toArray(new String[0]);
     }
 
     /** PS1 pad type: let the game negotiate, force a digital pad, or force a DualShock. */

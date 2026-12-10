@@ -806,6 +806,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         ArcadeDuckNative.setMuted(Prefs.getMuted(this));
         ArcadeDuckNative.setMemoryCardPaths(getMemoryCardPath(0), getMemoryCardPath(1));
         ArcadeDuckNative.setPadMode(Prefs.getPadMode(this));
+        final String[] coreSettings = Prefs.getCoreSettingRecords(this);
+        if (coreSettings.length > 0)
+            ArcadeDuckNative.setCoreSettings(coreSettings);
         final String biosFolder = Prefs.getBiosFolder(this);
         if (biosFolder != null && !biosFolder.isEmpty())
             ArcadeDuckNative.setBiosFolder(biosFolder);
