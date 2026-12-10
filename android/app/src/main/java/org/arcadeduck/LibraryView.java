@@ -213,7 +213,9 @@ public final class LibraryView extends FrameLayout {
         final int columns = computeColumns(widthDp);
         if (columns != mColumns) {
             mColumns = columns;
-            rebuildGrid();
+            // Rebuilding inside onSizeChanged adds and removes views during the layout
+            // pass, which can leave the grid blank after a rotation. Do it afterwards.
+            post(this::rebuildGrid);
         }
     }
 
