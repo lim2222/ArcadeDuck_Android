@@ -28,6 +28,8 @@ public final class LibraryView extends FrameLayout {
 
         void onCustomCover(GameInfo game);
 
+        void onRemoveCover(GameInfo game);
+
         void onAddRom();
 
         void onRefresh();
@@ -295,8 +297,14 @@ public final class LibraryView extends FrameLayout {
         card.setOnLongClickListener(v -> {
             new AlertDialog.Builder(context)
                 .setTitle(game.title)
-                .setItems(new String[]{getResources().getString(R.string.custom_game_cover)},
-                          (dialog, which) -> mListener.onCustomCover(game))
+                .setItems(new String[]{getResources().getString(R.string.custom_game_cover),
+                                       getResources().getString(R.string.remove_game_cover)},
+                          (dialog, which) -> {
+                              if (which == 0)
+                                  mListener.onCustomCover(game);
+                              else
+                                  mListener.onRemoveCover(game);
+                          })
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
             return true;

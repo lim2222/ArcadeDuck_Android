@@ -489,6 +489,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
 
             @Override
+            public void onRemoveCover(GameInfo game) {
+                removeCustomCover(game);
+            }
+
+            @Override
             public void onAddRom() {
                 openRomFolderPicker();
             }
@@ -1734,6 +1739,23 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         GameCoverView.invalidateCover(game.id);
         mLibraryView.refreshCovers();
         Toast.makeText(this, R.string.custom_cover_updated, Toast.LENGTH_SHORT).show();
+    }
+
+    private void removeCustomCover(GameInfo game) {
+        final String cover_name = GameCoverView.getCoverKey(game);
+        for (File directory : new File[]{GameCoverView.getCoverDirectory(this),
+                                         new File(getFilesDir(), "covers")}) {
+            for (String name : new String[]{cover_name, game.id}) {
+                for (String extension : new String[]{"png", "jpg", "jpeg", "webp"}) {
+                    //noinspection ResultOfMethodCallIgnored
+                    new File(directory, name + "." + extension).delete();
+                }
+            }
+        }
+
+        GameCoverView.invalidateCover(game.id);
+        mLibraryView.refreshCovers();
+        Toast.makeText(this, R.string.cover_removed, Toast.LENGTH_SHORT).show();
     }
 
     // --- Memory cards ---

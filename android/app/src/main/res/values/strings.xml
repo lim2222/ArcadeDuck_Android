@@ -14,6 +14,8 @@
     <string name="filter_arcade">Arcade</string>
     <string name="filter_ps1" tools:ignore="Typos">PS1</string>
     <string name="custom_game_cover">Custom Game Cover</string>
+    <string name="remove_game_cover">Remove Game Cover</string>
+    <string name="cover_removed">Cover removed.</string>
     <string name="custom_cover_updated">Cover updated.</string>
     <string name="custom_cover_failed">Could not import the cover: %1$s</string>
     <string name="custom_cover_invalid">That file is not a valid image.</string>
