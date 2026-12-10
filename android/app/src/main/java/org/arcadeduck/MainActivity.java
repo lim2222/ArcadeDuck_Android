@@ -109,6 +109,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private boolean mMuted;
     private boolean mPausedForBackground;
     private boolean mPendingFolderPick;
+    private boolean mPendingNativeInit;
+    private int mPendingSetupStep = -1;
     private int mSetupStep;
     private int mSurfaceGeneration;
     private int mHatX;
@@ -124,11 +126,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         hideSystemUi();
         registerBackHandling();
 
-        nativeHandler().post(this::initializeNative);
+        if (needsStorageAccessForAppFolder()) {
+            // The application folder is outside app-private storage; initialize after the grant.
+            mPendingNativeInit = true;
+            requestStorageAccess();
+        } else {
+            nativeHandler().post(this::initializeNative);
+            refreshLibrary();
+        }
         applyDisplayAlignment();
         handleLaunchIntent(getIntent());
         migrateLegacyRomTree();
-        refreshLibrary();
 
         // Emulation keeps running across activity recreation; show it again.
         if (sBooted) {
@@ -181,6 +189,16 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         applyTouchSettings();
 
         // The user may have just granted storage access in the system settings.
+        if (mPendingNativeInit && hasStorageAccess()) {
+            mPendingNativeInit = false;
+            nativeHandler().post(this::initializeNative);
+            refreshLibrary();
+        }
+        if (mPendingSetupStep >= 0 && hasStorageAccess()) {
+            final int step = mPendingSetupStep;
+            mPendingSetupStep = -1;
+            launchSetupFolderPicker(step);
+        }
         if (mPendingFolderPick && hasRomFolderAccess()) {
             mPendingFolderPick = false;
             launchRomFolderPicker();
@@ -485,6 +503,18 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void chooseSetupFolder(int step) {
+        // The chosen folder is used as a plain path later, so the SAF grant is not enough:
+        // the app also needs real storage access on the device.
+        if (!hasStorageAccess()) {
+            mPendingSetupStep = step;
+            requestStorageAccess();
+            return;
+        }
+
+        launchSetupFolderPicker(step);
+    }
+
+    private void launchSetupFolderPicker(int step) {
         final int request;
         switch (step) {
             case 0:
@@ -1147,7 +1177,15 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
     }
 
-    private void requestRomFolderAccess() {
+    /** Storage access needed to read game folders and write the application folder. */
+    private boolean hasStorageAccess() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+            return Environment.isExternalStorageManager();
+        return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED &&
+               checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void requestStorageAccess() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             try {
                 startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
@@ -1156,8 +1194,32 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
             }
         } else {
-            requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, REQUEST_STORAGE_PERMISSION);
+            requestPermissions(
+                new String[]{Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE},
+                REQUEST_STORAGE_PERMISSION);
         }
+    }
+
+    private void requestRomFolderAccess() {
+        requestStorageAccess();
+    }
+
+    /** True if the configured application folder is outside app-private storage and is not writable yet. */
+    private boolean needsStorageAccessForAppFolder() {
+        final String appFolder = Prefs.getApplicationFolder(this);
+        if (appFolder == null || appFolder.isEmpty() || hasStorageAccess())
+            return false;
+
+        final String filesFolder = getFilesDir().getAbsolutePath();
+        if (isWithinFolder(appFolder, filesFolder))
+            return false;
+
+        final File externalFiles = getExternalFilesDir(null);
+        return externalFiles == null || !isWithinFolder(appFolder, externalFiles.getAbsolutePath());
+    }
+
+    private static boolean isWithinFolder(String path, String folder) {
+        return path.equals(folder) || path.startsWith(folder + File.separator);
     }
 
     private void launchRomFolderPicker() {
@@ -1172,8 +1234,34 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (requestCode != REQUEST_STORAGE_PERMISSION)
             return;
 
-        if (mPendingFolderPick && grantResults.length > 0 &&
-            grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+        boolean granted = grantResults.length > 0;
+        for (int result : grantResults) {
+            if (result != PackageManager.PERMISSION_GRANTED)
+                granted = false;
+        }
+
+        if (mPendingSetupStep >= 0) {
+            final int step = mPendingSetupStep;
+            mPendingSetupStep = -1;
+            if (granted)
+                launchSetupFolderPicker(step);
+            else
+                Toast.makeText(this, R.string.rom_folder_permission, Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        if (mPendingNativeInit) {
+            mPendingNativeInit = false;
+            if (granted) {
+                nativeHandler().post(this::initializeNative);
+                refreshLibrary();
+            } else {
+                Toast.makeText(this, R.string.rom_folder_permission, Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
+
+        if (mPendingFolderPick && granted) {
             mPendingFolderPick = false;
             launchRomFolderPicker();
         } else {
