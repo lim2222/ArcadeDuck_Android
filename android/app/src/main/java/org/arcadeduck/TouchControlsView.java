@@ -139,7 +139,6 @@ public final class TouchControlsView extends View {
     private final int[] mStickPointerId = {-1, -1};
     private final float[] mStickKnobX = new float[STICK_SLOTS];
     private final float[] mStickKnobY = new float[STICK_SLOTS];
-    private final int[] mStickDigitalMask = new int[STICK_SLOTS];
     private final boolean[] mStickAtEdge = new boolean[STICK_SLOTS];
 
     private static int StickControlFor(int slot) {
@@ -533,7 +532,6 @@ public final class TouchControlsView extends View {
         mTaikoDrum.reset();
 
         for (int slot = 0; slot < STICK_SLOTS; slot++) {
-            mStickDigitalMask[slot] = 0;
             mStickPointerId[slot] = -1;
             mStickKnobX[slot] = 0.0f;
             mStickKnobY[slot] = 0.0f;
@@ -1864,40 +1862,7 @@ public final class TouchControlsView extends View {
         // Positive Y is down, matching Android's MotionEvent and the physical gamepad path.
         ArcadeDuckNative.setAxis(StickAxisYFor(slot), dy * unit * magnitude);
 
-        // Also drive the digital directions, so joystick games (fighters, shooters) move too.
-        // Only the first stick feeds the shared D-pad bits.
-        if (slot == 0) {
-            int digital = 0;
-            if (length > 0.35f) {
-                if (dy < -0.33f)
-                    digital |= 1 << VirtualPad.UP;
-                if (dy > 0.33f)
-                    digital |= 1 << VirtualPad.DOWN;
-                if (dx < -0.33f)
-                    digital |= 1 << VirtualPad.LEFT;
-                if (dx > 0.33f)
-                    digital |= 1 << VirtualPad.RIGHT;
-            }
-            updateStickDigitalMask(digital);
-        }
         invalidate();
-    }
-
-    private void updateStickDigitalMask(int mask) {
-        final int changed = mStickDigitalMask[0] ^ mask;
-        if (changed == 0)
-            return;
-
-        for (int i = VirtualPad.UP; i <= VirtualPad.RIGHT; i++) {
-            final int bit = 1 << i;
-            if ((changed & bit) == 0)
-                continue;
-            if ((mask & bit) != 0)
-                pressControl(i);
-            else
-                releaseControl(i);
-        }
-        mStickDigitalMask[0] = mask;
     }
 
     private void releaseStick(int slot, int pointerId) {
@@ -1908,8 +1873,6 @@ public final class TouchControlsView extends View {
         mStickKnobX[slot] = 0.0f;
         mStickKnobY[slot] = 0.0f;
         mStickAtEdge[slot] = false;
-        if (slot == 0)
-            updateStickDigitalMask(0);
         ArcadeDuckNative.setAxis(StickAxisXFor(slot), 0.0f);
         ArcadeDuckNative.setAxis(StickAxisYFor(slot), 0.0f);
         invalidate();
