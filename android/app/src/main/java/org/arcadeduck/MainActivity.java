@@ -257,6 +257,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (preset >= 0)
             mTouchControls.applyControllerPreset(preset);
         updateControllerButtons();
+        updateControllerDependentOptions();
     }
 
     private void setPadMode(int mode) {
@@ -266,11 +267,34 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         nativeHandler().post(() -> ArcadeDuckNative.setPadMode(mode));
     }
 
+    private boolean isDualShockPreset() {
+        return Prefs.getControllerPreset(this, sCurrentGameId) == TouchControlsView.CONTROLLER_DUALSHOCK;
+    }
+
+    private boolean isLightgunPreset() {
+        return Prefs.getControllerPreset(this, sCurrentGameId) == TouchControlsView.CONTROLLER_LIGHTGUN;
+    }
+
+    private void styleSubOption(TextView button, boolean enabled, boolean selected) {
+        if (button == null)
+            return;
+
+        button.setEnabled(enabled);
+        button.setAlpha(enabled ? 1.0f : 0.35f);
+        if (enabled) {
+            stylePresetButton(button, selected);
+        } else {
+            button.setTextColor(Ui.TEXT_SECONDARY);
+            button.setBackground(Ui.roundedStroke(this, Ui.SURFACE_RAISED, Ui.DIVIDER, 24.0f, 1.0f));
+        }
+    }
+
     private void updatePadModeButtons() {
+        final boolean enabled = isDualShockPreset();
         final int mode = Prefs.getPadMode(this);
-        stylePresetButton(mPadModeAutoButton, mode == Prefs.PAD_MODE_AUTO);
-        stylePresetButton(mPadModeDigitalButton, mode == Prefs.PAD_MODE_DIGITAL);
-        stylePresetButton(mPadModeAnalogButton, mode == Prefs.PAD_MODE_ANALOG);
+        styleSubOption(mPadModeAutoButton, enabled, enabled && mode == Prefs.PAD_MODE_AUTO);
+        styleSubOption(mPadModeDigitalButton, enabled, enabled && mode == Prefs.PAD_MODE_DIGITAL);
+        styleSubOption(mPadModeAnalogButton, enabled, enabled && mode == Prefs.PAD_MODE_ANALOG);
     }
 
     private void toggleStickAsDpad() {
@@ -291,6 +315,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         Prefs.setControllerPreset(this, sCurrentGameId, preset);
         mTouchControls.applyControllerPreset(preset);
         updateControllerButtons();
+        updateControllerDependentOptions();
+    }
+
+    /** The DS pad-mode and light gun options only apply to their own preset. */
+    private void updateControllerDependentOptions() {
+        updatePadModeButtons();
+        updateLightgunButtons();
     }
 
     private void toggleHaptics() {
@@ -340,22 +371,31 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void updateLightgunButtons() {
         final int mode = Prefs.getLightgunLongPressMode(this);
+        final boolean enabled = isLightgunPreset();
         if (mLightgunHoldButton != null) {
             mLightgunHoldButton.setText(getString(
                 R.string.lightgun_option, (mode == Prefs.LIGHTGUN_LONG_PRESS_HOLD) ? "\u2611" : "\u2610",
                 getString(R.string.lightgun_long_press_hold)));
+            setSubOptionEnabled(mLightgunHoldButton, enabled);
         }
         if (mLightgunLatchButton != null) {
             mLightgunLatchButton.setText(getString(
                 R.string.lightgun_option, (mode == Prefs.LIGHTGUN_LONG_PRESS_LATCH) ? "\u2611" : "\u2610",
                 getString(R.string.lightgun_long_press)));
+            setSubOptionEnabled(mLightgunLatchButton, enabled);
         }
         if (mLightgunBottomReloadButton != null) {
             mLightgunBottomReloadButton.setText(getString(
                 R.string.lightgun_option,
                 Prefs.getLightgunBottomReload(this) ? "\u2611" : "\u2610",
                 getString(R.string.lightgun_bottom_reload)));
+            setSubOptionEnabled(mLightgunBottomReloadButton, enabled);
         }
+    }
+
+    private void setSubOptionEnabled(TextView button, boolean enabled) {
+        button.setEnabled(enabled);
+        button.setAlpha(enabled ? 1.0f : 0.35f);
     }
 
     private void stylePresetButton(TextView button, boolean active) {
@@ -807,6 +847,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         addMenuAction(content, R.string.menu_edit_controls, false, v -> startEditingControls());
         mHapticsButton = addMenuAction(content, R.string.menu_haptics_on, false, v -> toggleHaptics());
         updateHapticsButton();
+        mStickAsDpadButton = addMenuAction(content, R.string.stick_as_dpad_off, false, v -> toggleStickAsDpad());
+        updateStickAsDpadButton();
 
         final TextView controllerTitle = Ui.text(this, getString(R.string.menu_controller), 13.0f, Ui.TEXT_SECONDARY,
                                                  true);
@@ -842,8 +884,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mPadModeAnalogButton =
             addMenuAction(content, R.string.pad_mode_analog, false, v -> setPadMode(Prefs.PAD_MODE_ANALOG));
         updatePadModeButtons();
-        mStickAsDpadButton = addMenuAction(content, R.string.stick_as_dpad_off, false, v -> toggleStickAsDpad());
-        updateStickAsDpadButton();
         mControllerCustomButton =
             addMenuAction(content, R.string.controller_custom, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_CUSTOM));
 
