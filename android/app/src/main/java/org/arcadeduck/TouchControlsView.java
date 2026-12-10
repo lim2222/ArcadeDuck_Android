@@ -409,7 +409,10 @@ public final class TouchControlsView extends View {
     private int mPadMode = Prefs.PAD_MODE_AUTO;
 
     public void setPadMode(int mode) {
+        if (mPadMode == mode)
+            return;
         mPadMode = mode;
+        invalidate();
     }
 
     /**
@@ -1274,7 +1277,10 @@ public final class TouchControlsView extends View {
                 canvas.drawRoundRect(control.bounds, control.cornerRadius, control.cornerRadius, mFillPaint);
                 canvas.drawRoundRect(control.bounds, control.cornerRadius, control.cornerRadius, mStrokePaint);
             }
-            drawControlLabel(canvas, control, control.pressed ? Color.BLACK : Color.WHITE);
+            if (i == ANALOG_BUTTON)
+                drawAnalogToggleIcon(canvas, control);
+            else
+                drawControlLabel(canvas, control, control.pressed ? Color.BLACK : Color.WHITE);
         }
 
         if (isShown(DRIVE_STEER))
@@ -1309,6 +1315,34 @@ public final class TouchControlsView extends View {
             final float expand = control.bounds.width() * mItemMargin[index] * 0.5f;
             canvas.drawRect(control.bounds.left - expand, control.bounds.top - expand,
                             control.bounds.right + expand, control.bounds.bottom + expand, mMarginPaint);
+        }
+    }
+
+    /** Analog toggle: a mini D-pad while analog, a mini stick while digital (the mode it switches to). */
+    private void drawAnalogToggleIcon(Canvas canvas, Control control) {
+        final float cx = control.bounds.centerX();
+        final float cy = control.bounds.centerY();
+        final float radius = control.bounds.width() * 0.5f;
+
+        mFillPaint.setColor(withItemAlpha(0x40000000, ANALOG_BUTTON));
+        canvas.drawCircle(cx, cy, radius, mFillPaint);
+        mStrokePaint.setColor(withItemAlpha(0xCCFFFFFF, ANALOG_BUTTON));
+        mStrokePaint.setStrokeWidth(dp(2));
+        canvas.drawCircle(cx, cy, radius, mStrokePaint);
+
+        if (mPadMode == Prefs.PAD_MODE_ANALOG) {
+            // Mini D-pad: a plus-shaped cross inside the ring.
+            final float arm = radius * 0.62f;
+            final float half = radius * 0.20f;
+            mPath.reset();
+            mPath.addRect(cx - half, cy - arm, cx + half, cy + arm, Path.Direction.CW);
+            mPath.addRect(cx - arm, cy - half, cx + arm, cy + half, Path.Direction.CW);
+            mFillPaint.setColor(withItemAlpha(0xCCFFFFFF, ANALOG_BUTTON));
+            canvas.drawPath(mPath, mFillPaint);
+        } else {
+            // Mini stick: a small knob inside the outer ring.
+            mFillPaint.setColor(withItemAlpha(0xCCFFFFFF, ANALOG_BUTTON));
+            canvas.drawCircle(cx, cy, radius * 0.42f, mFillPaint);
         }
     }
 
