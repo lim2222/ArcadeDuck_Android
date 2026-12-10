@@ -192,6 +192,15 @@ public final class Prefs {
         get(context).edit().putInt("pad_mode", value).apply();
     }
 
+    /** Whether the left stick also presses the digital D-pad (useful for D-pad-only games). */
+    public static boolean getStickAsDPad(Context context) {
+        return get(context).getBoolean("stick_as_dpad", false);
+    }
+
+    public static void setStickAsDPad(Context context, boolean value) {
+        get(context).edit().putBoolean("stick_as_dpad", value).apply();
+    }
+
     /** Memory card image file name for controller slot 1 or 2, or null if the slot is empty. */
     public static String getMemoryCard(Context context, int slot) {
         return get(context).getString("memory_card_" + slot, null);

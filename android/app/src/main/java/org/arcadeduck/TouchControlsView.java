@@ -142,6 +142,8 @@ public final class TouchControlsView extends View {
     private final float[] mStickKnobX = new float[STICK_SLOTS];
     private final float[] mStickKnobY = new float[STICK_SLOTS];
     private final boolean[] mStickAtEdge = new boolean[STICK_SLOTS];
+    private boolean mStickAsDPad;
+    private int mStickDigitalMask;
 
     private static int StickControlFor(int slot) {
         return (slot == 0) ? STICK : STICK_RIGHT;
@@ -347,6 +349,15 @@ public final class TouchControlsView extends View {
     public static final int MAP_BUTTON = 1;
     public static final int MAP_AXIS = 2;
 
+    /** Whether the left stick also presses the digital D-pad, without highlighting it. */
+    public void setStickAsDPad(boolean enabled) {
+        if (mStickAsDPad == enabled)
+            return;
+        mStickAsDPad = enabled;
+        if (!enabled)
+            updateStickDigitalButtons(0);
+    }
+
     public void setMappingMode(boolean enabled) {
         if (mMappingMode == enabled)
             return;
@@ -529,6 +540,7 @@ public final class TouchControlsView extends View {
 
     /** Releases every pressed control, e.g. when the activity pauses. */
     public void releaseAll() {
+        updateStickDigitalButtons(0);
         for (int i = VirtualPad.UP; i <= VirtualPad.RIGHT; i++)
             releaseControlFully(i);
         for (int i : BUTTON_CONTROLS)
@@ -1879,7 +1891,37 @@ public final class TouchControlsView extends View {
         // Positive Y is down, matching Android's MotionEvent and the physical gamepad path.
         ArcadeDuckNative.setAxis(StickAxisYFor(slot), dy * unit * magnitude);
 
+        // Optionally feed the digital D-pad for games that only read it. This bypasses the
+        // on-screen controls on purpose, so the D-pad does not light up.
+        if (slot == 0) {
+            int digital = 0;
+            if (mStickAsDPad && length > 0.35f) {
+                if (dy < -0.33f)
+                    digital |= 1 << VirtualPad.UP;
+                if (dy > 0.33f)
+                    digital |= 1 << VirtualPad.DOWN;
+                if (dx < -0.33f)
+                    digital |= 1 << VirtualPad.LEFT;
+                if (dx > 0.33f)
+                    digital |= 1 << VirtualPad.RIGHT;
+            }
+            updateStickDigitalButtons(digital);
+        }
+
         invalidate();
+    }
+
+    private void updateStickDigitalButtons(int mask) {
+        final int changed = mStickDigitalMask ^ mask;
+        if (changed == 0)
+            return;
+
+        for (int i = VirtualPad.UP; i <= VirtualPad.RIGHT; i++) {
+            final int bit = 1 << i;
+            if ((changed & bit) != 0)
+                ArcadeDuckNative.setButton(i, (mask & bit) != 0);
+        }
+        mStickDigitalMask = mask;
     }
 
     private void releaseStick(int slot, int pointerId) {
@@ -1890,6 +1932,8 @@ public final class TouchControlsView extends View {
         mStickKnobX[slot] = 0.0f;
         mStickKnobY[slot] = 0.0f;
         mStickAtEdge[slot] = false;
+        if (slot == 0)
+            updateStickDigitalButtons(0);
         ArcadeDuckNative.setAxis(StickAxisXFor(slot), 0.0f);
         ArcadeDuckNative.setAxis(StickAxisYFor(slot), 0.0f);
         invalidate();

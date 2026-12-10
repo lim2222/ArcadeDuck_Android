@@ -106,6 +106,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView mPadModeAutoButton;
     private TextView mPadModeDigitalButton;
     private TextView mPadModeAnalogButton;
+    private TextView mStickAsDpadButton;
     private TextView mLightgunHoldButton;
     private TextView mLightgunLatchButton;
     private TextView mLightgunBottomReloadButton;
@@ -250,6 +251,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void applyTouchLayout() {
         mTouchControls.setPadMode(Prefs.getPadMode(this));
+        mTouchControls.setStickAsDPad(Prefs.getStickAsDPad(this));
         mTouchControls.setLayout(Prefs.getTouchLayout(this, sCurrentGameId, isLandscape()));
         final int preset = Prefs.getControllerPreset(this, sCurrentGameId);
         if (preset >= 0)
@@ -269,6 +271,20 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         stylePresetButton(mPadModeAutoButton, mode == Prefs.PAD_MODE_AUTO);
         stylePresetButton(mPadModeDigitalButton, mode == Prefs.PAD_MODE_DIGITAL);
         stylePresetButton(mPadModeAnalogButton, mode == Prefs.PAD_MODE_ANALOG);
+    }
+
+    private void toggleStickAsDpad() {
+        final boolean enabled = !Prefs.getStickAsDPad(this);
+        Prefs.setStickAsDPad(this, enabled);
+        mTouchControls.setStickAsDPad(enabled);
+        updateStickAsDpadButton();
+    }
+
+    private void updateStickAsDpadButton() {
+        if (mStickAsDpadButton == null)
+            return;
+        mStickAsDpadButton.setText(
+            Prefs.getStickAsDPad(this) ? R.string.stick_as_dpad_on : R.string.stick_as_dpad_off);
     }
 
     private void setControllerPreset(int preset) {
@@ -826,6 +842,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mPadModeAnalogButton =
             addMenuAction(content, R.string.pad_mode_analog, false, v -> setPadMode(Prefs.PAD_MODE_ANALOG));
         updatePadModeButtons();
+        mStickAsDpadButton = addMenuAction(content, R.string.stick_as_dpad_off, false, v -> toggleStickAsDpad());
+        updateStickAsDpadButton();
 
         mHapticsButton = addMenuAction(content, R.string.menu_haptics_on, false, v -> toggleHaptics());
         updateHapticsButton();
