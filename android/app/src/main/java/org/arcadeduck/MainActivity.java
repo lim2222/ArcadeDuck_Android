@@ -1189,6 +1189,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void resetEditingControls() {
         mTouchControls.resetLayout();
+        // resetLayout() makes every control visible again; restore the selected
+        // preset so the layout does not turn into an all-controls custom layout.
+        final int preset = Prefs.getControllerPreset(this, sCurrentGameId);
+        if (preset >= 0)
+            mTouchControls.applyControllerPreset(preset);
         updateEditSizeLabel();
     }
 
