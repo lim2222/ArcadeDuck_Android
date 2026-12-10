@@ -49,7 +49,10 @@ public:
     ConfigModeSetMode,
     SetAnalogMode,
     GetAnalogMode,
-    OtherConfig
+    Command46,
+    Command47,
+    Command4C,
+    Command4D
   };
 
   // Active-low button bits of the two response bytes.
@@ -178,16 +181,46 @@ public:
             m_tx[7] = 0x00;
             break;
 
-          case 0x46: // config commands we do not need to emulate
+          case 0x46:
+            if (!m_configuration_mode)
+            {
+              *data_out = 0xFF;
+              return false;
+            }
+            BeginCommand(Command::Command46);
+            break;
+
           case 0x47:
+            if (!m_configuration_mode)
+            {
+              *data_out = 0xFF;
+              return false;
+            }
+            BeginCommand(Command::Command47);
+            break;
+
           case 0x4C:
+            if (!m_configuration_mode)
+            {
+              *data_out = 0xFF;
+              return false;
+            }
+            BeginCommand(Command::Command4C);
+            break;
+
           case 0x4D:
             if (!m_configuration_mode)
             {
               *data_out = 0xFF;
               return false;
             }
-            BeginCommand(Command::OtherConfig);
+            BeginCommand(Command::Command4D);
+            m_tx[2] = 0xFF;
+            m_tx[3] = 0xFF;
+            m_tx[4] = 0xFF;
+            m_tx[5] = 0xFF;
+            m_tx[6] = 0xFF;
+            m_tx[7] = 0xFF;
             break;
 
           default:
@@ -244,7 +277,56 @@ public:
       break;
 
       case Command::GetAnalogMode:
-      case Command::OtherConfig:
+        break;
+
+      case Command::Command46:
+      {
+        if (m_step == 2)
+        {
+          if (data_in == 0x00)
+          {
+            m_tx[4] = 0x01;
+            m_tx[5] = 0x02;
+            m_tx[6] = 0x00;
+            m_tx[7] = 0x0A;
+          }
+          else if (data_in == 0x01)
+          {
+            m_tx[4] = 0x01;
+            m_tx[5] = 0x01;
+            m_tx[6] = 0x01;
+            m_tx[7] = 0x14;
+          }
+        }
+      }
+      break;
+
+      case Command::Command47:
+      {
+        if (m_step == 2 && data_in != 0x00)
+        {
+          m_tx[4] = 0x00;
+          m_tx[5] = 0x00;
+          m_tx[6] = 0x00;
+          m_tx[7] = 0x00;
+        }
+      }
+      break;
+
+      case Command::Command4C:
+      {
+        if (m_step == 2)
+        {
+          if (data_in == 0x00)
+            m_tx[5] = 0x04;
+          else if (data_in == 0x01)
+            m_tx[5] = 0x07;
+        }
+      }
+      break;
+
+      case Command::Command4D:
+        // Rumble configuration readback; we have no motors, so keep the defaults.
         break;
 
       default:
@@ -324,7 +406,7 @@ public:
 
     if (sw.IsReading())
     {
-      if (command > static_cast<u32>(Command::OtherConfig) ||
+      if (command > static_cast<u32>(Command::Command4D) ||
           m_step >= std::size(m_tx) || m_response_length == 0 || m_response_length > m_tx.size())
       {
         return false;
