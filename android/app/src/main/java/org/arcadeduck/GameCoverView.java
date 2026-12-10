@@ -85,6 +85,14 @@ public final class GameCoverView extends View {
         COVER_CACHE.remove(gameId);
     }
 
+    /** Filesystem-safe cover name. PS1 ids contain the whole disc path, including slashes. */
+    public static String getCoverKey(GameInfo game) {
+        String key = game.id.replaceAll("[^A-Za-z0-9._-]", "_");
+        if (key.length() > 160)
+            key = key.substring(0, 140) + "_" + Integer.toHexString(game.id.hashCode());
+        return key;
+    }
+
     /** The covers directory in the configured application folder. */
     public static File getCoverDirectory(Context context) {
         final String appFolder = Prefs.getApplicationFolder(context);
@@ -102,20 +110,26 @@ public final class GameCoverView extends View {
         if (mCover != null)
             return;
 
+        // Try the sanitized name first, then the raw id for covers made by older builds.
+        final String cover_key = getCoverKey(mGame);
+        final String[] names = cover_key.equals(mGame.id) ? new String[]{cover_key} :
+                                                           new String[]{cover_key, mGame.id};
         // Covers used to live in the internal files directory; keep reading those as a fallback.
         final File[] directories = {getCoverDirectory(getContext()), new File(getContext().getFilesDir(), "covers")};
         for (File directory : directories) {
-            for (String extension : COVER_EXTENSIONS) {
-                final File file = new File(directory, mGame.id + "." + extension);
-                if (!file.isFile())
-                    continue;
+            for (String name : names) {
+                for (String extension : COVER_EXTENSIONS) {
+                    final File file = new File(directory, name + "." + extension);
+                    if (!file.isFile())
+                        continue;
 
-                final Bitmap bitmap = decodeCover(file);
-                if (bitmap != null) {
-                    COVER_CACHE.put(mGame.id, bitmap);
-                    mCover = bitmap;
+                    final Bitmap bitmap = decodeCover(file);
+                    if (bitmap != null) {
+                        COVER_CACHE.put(mGame.id, bitmap);
+                        mCover = bitmap;
+                    }
+                    return;
                 }
-                return;
             }
         }
     }

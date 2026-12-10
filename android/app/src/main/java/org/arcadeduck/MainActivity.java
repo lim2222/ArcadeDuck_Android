@@ -8,6 +8,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -1630,33 +1631,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         startActivityForResult(intent, REQUEST_CUSTOM_COVER);
     }
 
-    private void importCustomCover(GameInfo game, Uri uri) {
-        final File directory = GameCoverView.getCoverDirectory(this);
-        if (!directory.isDirectory() && !directory.mkdirs()) {
-            Toast.makeText(this, getString(R.string.custom_cover_failed, directory.getAbsolutePath()),
-                           Toast.LENGTH_LONG)
-                .show();
-            return;
-        }
+    private static boolean ensureDirectory(File directory) {
+        return directory.isDirectory() || directory.mkdirs();
+    }
 
-        String extension = "png";
-        final String mimeType = getContentResolver().getType(uri);
-        if ("image/jpeg".equals(mimeType)) {
-            extension = "jpg";
-        } else if (!"image/png".equals(mimeType)) {
-            final String displayName = queryDisplayName(uri);
-            if (displayName != null) {
-                final int dot = displayName.lastIndexOf('.');
-                if (dot >= 0) {
-                    final String suffix = displayName.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
-                    if (suffix.equals("jpg") || suffix.equals("jpeg"))
-                        extension = "jpg";
-                }
-            }
-        }
-
-        final File destination = new File(directory, game.id + "." + extension);
-        try (InputStream input = getContentResolver().openInputStream(uri);
+    private static void copyCover(Context context, Uri uri, File destination) throws IOException {
+        try (InputStream input = context.getContentResolver().openInputStream(uri);
              OutputStream output = new FileOutputStream(destination)) {
             if (input == null)
                 throw new IOException("No stream");
@@ -1665,9 +1645,66 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             int count;
             while ((count = input.read(buffer)) > 0)
                 output.write(buffer, 0, count);
+        }
+    }
+
+    private String getCoverExtension(Uri uri) {
+        final String mimeType = getContentResolver().getType(uri);
+        if ("image/jpeg".equals(mimeType))
+            return "jpg";
+        if ("image/png".equals(mimeType))
+            return "png";
+
+        final String displayName = queryDisplayName(uri);
+        if (displayName != null) {
+            final int dot = displayName.lastIndexOf('.');
+            if (dot >= 0) {
+                final String suffix = displayName.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+                if (suffix.equals("jpg") || suffix.equals("jpeg"))
+                    return "jpg";
+            }
+        }
+        return "png";
+    }
+
+    private void importCustomCover(GameInfo game, Uri uri) {
+        final String extension = getCoverExtension(uri);
+        final String cover_name = GameCoverView.getCoverKey(game);
+
+        File directory = GameCoverView.getCoverDirectory(this);
+        if (!ensureDirectory(directory)) {
+            directory = new File(getFilesDir(), "covers");
+            if (!ensureDirectory(directory)) {
+                Toast.makeText(this, getString(R.string.custom_cover_failed, directory.getAbsolutePath()),
+                               Toast.LENGTH_LONG)
+                    .show();
+                return;
+            }
+        }
+
+        File destination = new File(directory, cover_name + "." + extension);
+        try {
+            copyCover(this, uri, destination);
         } catch (IOException e) {
-            Toast.makeText(this, getString(R.string.custom_cover_failed, e.getMessage()), Toast.LENGTH_LONG).show();
-            return;
+            Log.w(TAG, "Cover import failed, retrying in internal storage", e);
+            //noinspection ResultOfMethodCallIgnored
+            destination.delete();
+
+            // External storage may be read-only for the app; the internal covers folder is read too.
+            directory = new File(getFilesDir(), "covers");
+            destination = new File(directory, cover_name + "." + extension);
+            try {
+                if (!ensureDirectory(directory))
+                    throw e;
+                copyCover(this, uri, destination);
+            } catch (IOException retry_error) {
+                //noinspection ResultOfMethodCallIgnored
+                destination.delete();
+                Toast.makeText(this, getString(R.string.custom_cover_failed, retry_error.getMessage()),
+                               Toast.LENGTH_LONG)
+                    .show();
+                return;
+            }
         }
 
         final BitmapFactory.Options options = new BitmapFactory.Options();
@@ -1680,11 +1717,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             return;
         }
 
-        // One cover per game: drop the previous image whatever its format.
-        for (String other : new String[]{"png", "jpg", "jpeg", "webp"}) {
-            if (!other.equals(extension)) {
-                //noinspection ResultOfMethodCallIgnored
-                new File(directory, game.id + "." + other).delete();
+        // One cover per game: drop the previous image whatever its format, name or location.
+        for (File coverDirectory : new File[]{GameCoverView.getCoverDirectory(this),
+                                              new File(getFilesDir(), "covers")}) {
+            for (String name : new String[]{cover_name, game.id}) {
+                for (String other : new String[]{"png", "jpg", "jpeg", "webp"}) {
+                    final File old = new File(coverDirectory, name + "." + other);
+                    if (old.equals(destination))
+                        continue;
+                    //noinspection ResultOfMethodCallIgnored
+                    old.delete();
+                }
             }
         }
 
