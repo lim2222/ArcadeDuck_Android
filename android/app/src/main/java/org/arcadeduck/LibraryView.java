@@ -355,6 +355,16 @@ public final class LibraryView extends FrameLayout {
         return empty;
     }
 
+    /** Long card text scrolls horizontally instead of being cut off with an ellipsis. */
+    private static void makeMarquee(TextView view) {
+        view.setSingleLine(true);
+        view.setEllipsize(TextUtils.TruncateAt.MARQUEE);
+        view.setMarqueeRepeatLimit(-1);
+        view.setHorizontallyScrolling(true);
+        // Marquee only runs on a selected view; this starts it without user interaction.
+        view.setSelected(true);
+    }
+
     private View buildCard(GameInfo game) {
         final Context context = getContext();
         final LinearLayout card = new LinearLayout(context);
@@ -386,16 +396,14 @@ public final class LibraryView extends FrameLayout {
                                                          LinearLayout.LayoutParams.WRAP_CONTENT));
 
         final TextView title = Ui.text(context, game.title, 14.0f, Ui.TEXT, true);
-        title.setMaxLines(2);
-        title.setEllipsize(TextUtils.TruncateAt.END);
+        makeMarquee(title);
         title.setPadding(Ui.dp(context, 12), Ui.dp(context, 10), Ui.dp(context, 12), 0);
         card.addView(title);
 
         final TextView metadata =
             Ui.text(context, game.metadataLine(), 12.0f,
                     game.isWorking() ? Ui.TEXT_SECONDARY : Ui.WARNING, false);
-        metadata.setMaxLines(1);
-        metadata.setEllipsize(TextUtils.TruncateAt.END);
+        makeMarquee(metadata);
         metadata.setPadding(Ui.dp(context, 12), Ui.dp(context, 2), Ui.dp(context, 12), Ui.dp(context, 12));
         card.addView(metadata);
 
