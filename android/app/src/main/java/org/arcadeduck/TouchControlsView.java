@@ -46,7 +46,7 @@ public final class TouchControlsView extends View {
         void onControlSelectedForMapping(int button);
     }
 
-    private static final int NUM_CONTROLS = 31;
+    private static final int NUM_CONTROLS = 32;
     private static final int STICK = 12;
     private static final int TATACON = 13;
     private static final int LIGHTGUN = 14;
@@ -66,6 +66,7 @@ public final class TouchControlsView extends View {
     private static final int DANCE_RIGHT = 28;
     private static final int L3_BUTTON = 29;
     private static final int R3_BUTTON = 30;
+    private static final int ANALOG_BUTTON = 31;
     private static final float STEER_MAX_ROTATION_DEGREES = 90.0f;
     private static final long LIGHTGUN_LONG_PRESS_MS = 300L;
     private static final float STICK_DEADZONE = 0.12f;
@@ -126,6 +127,7 @@ public final class TouchControlsView extends View {
     private int mEditPreset = -1;
     private int mSelectedButton = -1;
     private EditListener mEditListener;
+    private Runnable mAnalogToggleListener;
 
     // Remappable axes for the controls that produce an analog value.
     private int mSteerAxis = VirtualPad.AXIS_LEFT_X;
@@ -222,6 +224,8 @@ public final class TouchControlsView extends View {
             return "L3";
         if (button == R3_BUTTON)
             return "R3";
+        if (button == ANALOG_BUTTON)
+            return "ANALOG";
 
         switch (button) {
             case VirtualPad.UP:
@@ -406,6 +410,8 @@ public final class TouchControlsView extends View {
         // L3/R3 only exist on the DualShock and custom layouts.
         mItemVisible[L3_BUTTON] = (preset == CONTROLLER_DUALSHOCK || custom);
         mItemVisible[R3_BUTTON] = (preset == CONTROLLER_DUALSHOCK || custom);
+        // The Analog toggle is the equivalent of the DualShock's Analog button.
+        mItemVisible[ANALOG_BUTTON] = (preset == CONTROLLER_DUALSHOCK || custom);
         // Buttons 7/8 only on the full button panels; P2 start/coin are always available.
         final boolean fullPad = (preset == CONTROLLER_STICK || preset == CONTROLLER_TWIN_STICK ||
                                  preset == CONTROLLER_DPAD || preset == CONTROLLER_WHEEL ||
@@ -580,6 +586,11 @@ public final class TouchControlsView extends View {
 
     public void setEditListener(EditListener listener) {
         mEditListener = listener;
+    }
+
+    /** Called when the ANALOG control is pressed, to toggle the pad between digital and analog. */
+    public void setAnalogToggleListener(Runnable listener) {
+        mAnalogToggleListener = listener;
     }
 
     /** Restricts the layout editor to the controls of a controller preset (-1 = all). */
@@ -949,6 +960,9 @@ public final class TouchControlsView extends View {
             mNormX[R3_BUTTON] = 0.90f;
             mNormY[R3_BUTTON] = 0.55f;
             mItemScale[R3_BUTTON] = 1.0f;
+            mNormX[ANALOG_BUTTON] = 0.50f;
+            mNormY[ANALOG_BUTTON] = 0.70f;
+            mItemScale[ANALOG_BUTTON] = 1.0f;
             mNormX[START2] = mNormX[VirtualPad.START] - 0.12f;
             mNormY[START2] = mNormY[VirtualPad.START];
             mItemScale[START2] = 1.0f;
@@ -1048,7 +1062,8 @@ public final class TouchControlsView extends View {
             final float itemScale = mItemScale[i];
             final float cx = mNormX[i] * width;
             final float cy = mNormY[i] * height;
-            if (i == EXTRA_BUTTON_7 || i == EXTRA_BUTTON_8 || i == L3_BUTTON || i == R3_BUTTON) {
+            if (i == EXTRA_BUTTON_7 || i == EXTRA_BUTTON_8 || i == L3_BUTTON || i == R3_BUTTON ||
+                i == ANALOG_BUTTON) {
                 control.circle = true;
                 final float circleRadius = dp(30) * scale * itemScale;
                 control.bounds.set(cx - circleRadius, cy - circleRadius, cx + circleRadius, cy + circleRadius);
@@ -1732,7 +1747,8 @@ public final class TouchControlsView extends View {
     /** Controls drawn after the main button row (operator switches, extra buttons, P2 start/coin). */
     private static final int[] EXTRA_CONTROLS = {TEST,          SERVICE,   EXTRA_BUTTON_7, EXTRA_BUTTON_8,
                                                  START2,        COIN2,     DANCE_LEFT,    DANCE_DOWN,
-                                                 DANCE_UP,      DANCE_RIGHT, L3_BUTTON,  R3_BUTTON};
+                                                 DANCE_UP,      DANCE_RIGHT, L3_BUTTON,  R3_BUTTON,
+                                                 ANALOG_BUTTON};
 
     /** Controls that hold a plain virtual-pad button, including the operator switches. */
     private static final int[] BUTTON_CONTROLS = {
@@ -1741,6 +1757,7 @@ public final class TouchControlsView extends View {
         TEST,                SERVICE,             EXTRA_BUTTON_7,      EXTRA_BUTTON_8,
         START2,              COIN2,               DANCE_LEFT,          DANCE_DOWN,
         DANCE_UP,            DANCE_RIGHT,         L3_BUTTON,           R3_BUTTON,
+        ANALOG_BUTTON,
     };
 
     /** Presses/releases the buttons needed for a pointer's desired mask. */
@@ -1998,6 +2015,12 @@ public final class TouchControlsView extends View {
     }
 
     private void sendControlState(Control control, boolean pressed) {
+        if (control == mControls[ANALOG_BUTTON]) {
+            if (pressed && mAnalogToggleListener != null)
+                mAnalogToggleListener.run();
+            return;
+        }
+
         if (control.mapType == MAP_AXIS)
             ArcadeDuckNative.setAxis(control.mapIndex, pressed ? 1.0f : 0.0f);
         else

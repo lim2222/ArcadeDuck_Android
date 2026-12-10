@@ -368,6 +368,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         mTouchControls = new TouchControlsView(this);
         mTouchControls.setVisibility(View.GONE);
+        mTouchControls.setAnalogToggleListener(() -> {
+            final int mode = (Prefs.getPadMode(this) == Prefs.PAD_MODE_ANALOG) ? Prefs.PAD_MODE_DIGITAL :
+                                                                               Prefs.PAD_MODE_ANALOG;
+            setPadMode(mode);
+        });
         mTouchControls.setEditListener(new TouchControlsView.EditListener() {
             @Override
             public void onControlSelected(int button) {
