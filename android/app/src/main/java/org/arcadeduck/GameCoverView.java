@@ -248,7 +248,7 @@ public final class GameCoverView extends View {
 
     private void drawSystemLabel(Canvas canvas) {
         mSystemPaint.setColor(Ui.PRIMARY);
-        mSystemPaint.setTextSize(Ui.dp(getContext(), 11));
+        mSystemPaint.setTextSize(Ui.dp(getContext(), 8));
         canvas.drawText(mGame.system.toUpperCase(Locale.ROOT), Ui.dp(getContext(), 14),
                         getHeight() - Ui.dp(getContext(), 12), mSystemPaint);
     }
