@@ -205,6 +205,12 @@ extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setMemory
   AndroidHost::SetMemoryCardPaths(JStringToStdString(env, slot1), JStringToStdString(env, slot2));
 }
 
+extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setPadMode(JNIEnv* env, jclass clazz,
+                                                                                  jint mode)
+{
+  AndroidHost::SetPadMode(mode);
+}
+
 extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_createMemoryCard(JNIEnv* env, jclass clazz,
                                                                                             jstring path)
 {

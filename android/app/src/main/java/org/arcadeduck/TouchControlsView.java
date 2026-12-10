@@ -322,6 +322,13 @@ public final class TouchControlsView extends View {
     public static final int CONTROLLER_DANCE_PAD = 6;
     public static final int CONTROLLER_DUALSHOCK = 7;
 
+    /** Digital mode hides the sticks and L3/R3, matching the 0x41 response. */
+    private int mPadMode = Prefs.PAD_MODE_AUTO;
+
+    public void setPadMode(int mode) {
+        mPadMode = mode;
+    }
+
     /**
      * Shows only the controls of one controller type: drum (Tatacon, Start, Coin), arcade stick
      * (analog stick, Start, Coin, buttons 1-6) or D-pad (D-pad, Start, Coin, buttons 1-6).
@@ -415,7 +422,14 @@ public final class TouchControlsView extends View {
                 break;
 
             case CONTROLLER_DUALSHOCK:
-                // D-pad, both sticks, face buttons, six shoulder buttons, Start and Select.
+            {
+                // D-pad, face buttons, shoulder buttons, Start and Select; the sticks and
+                // L3/R3 only exist in analog mode.
+                final boolean analog = (mPadMode != Prefs.PAD_MODE_DIGITAL);
+                mItemVisible[STICK] = analog;
+                mItemVisible[STICK_RIGHT] = analog;
+                mItemVisible[L3_BUTTON] = analog;
+                mItemVisible[R3_BUTTON] = analog;
                 mItemVisible[TATACON] = false;
                 mItemVisible[TEST] = false;
                 mItemVisible[SERVICE] = false;
@@ -431,7 +445,8 @@ public final class TouchControlsView extends View {
                 mControls[EXTRA_BUTTON_8].label = "R2";
                 mControls[VirtualPad.START].label = "START";
                 mControls[VirtualPad.COIN].label = "SELECT";
-                break;
+            }
+            break;
 
             default:
                 return;
@@ -556,11 +571,11 @@ public final class TouchControlsView extends View {
                        (group >= VirtualPad.BUTTON_1 && group <= VirtualPad.BUTTON_6);
 
             case CONTROLLER_DUALSHOCK:
-                return group == VirtualPad.UP || group == STICK || group == STICK_RIGHT ||
-                       group == VirtualPad.START || group == VirtualPad.COIN ||
+                if (group == STICK || group == STICK_RIGHT || group == L3_BUTTON || group == R3_BUTTON)
+                    return mPadMode != Prefs.PAD_MODE_DIGITAL;
+                return group == VirtualPad.UP || group == VirtualPad.START || group == VirtualPad.COIN ||
                        (group >= VirtualPad.BUTTON_1 && group <= VirtualPad.BUTTON_6) ||
-                       group == EXTRA_BUTTON_7 || group == EXTRA_BUTTON_8 || group == L3_BUTTON ||
-                       group == R3_BUTTON;
+                       group == EXTRA_BUTTON_7 || group == EXTRA_BUTTON_8;
 
             default:
                 return true;

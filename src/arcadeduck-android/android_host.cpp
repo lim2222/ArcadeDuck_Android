@@ -19,6 +19,7 @@
 #include "core/gpu.h"
 #include "core/host.h"
 #include "core/memory_card.h"
+#include "core/ps1_pad.h"
 #include "core/settings.h"
 #include "core/system.h"
 #include "core/timing_event.h"
@@ -710,6 +711,21 @@ void SetMemoryCardPaths(const std::string& slot1, const std::string& slot2)
     [slot1, slot2]() {
       s_base_settings_interface->SetStringValue("MemoryCard", "Slot1", slot1.c_str());
       s_base_settings_interface->SetStringValue("MemoryCard", "Slot2", slot2.c_str());
+    },
+    true);
+}
+
+void SetPadMode(s32 mode)
+{
+  if (!s_thread_started.load() || s_thread_exit.load() || !s_base_settings_interface)
+    return;
+
+  static constexpr const char* MODE_NAMES[] = {"auto", "digital", "analog"};
+  const std::string mode_name = MODE_NAMES[(mode >= 0 && mode <= 2) ? static_cast<size_t>(mode) : 0];
+  RunTask(
+    [mode_name]() {
+      s_base_settings_interface->SetStringValue("Pad1", "Mode", mode_name.c_str());
+      PS1Pad::ReloadModeFromSettings();
     },
     true);
 }

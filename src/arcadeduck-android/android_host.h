@@ -87,6 +87,9 @@ void SetResolutionScale(s32 scale);
 /// Sets the memory card image used in each controller port for the next boot. Empty ejects.
 void SetMemoryCardPaths(const std::string& slot1, const std::string& slot2);
 
+/// Selects the PS1 pad type: 0 = auto (digital, then analog if the game asks), 1 = digital, 2 = analog.
+void SetPadMode(s32 mode);
+
 /// Creates a formatted 128 KiB memory card image at the given path.
 bool CreateMemoryCardFile(const std::string& path);
 

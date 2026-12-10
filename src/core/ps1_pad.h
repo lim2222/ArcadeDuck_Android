@@ -20,6 +20,9 @@ void Shutdown();
 /// Re-registers the bindings from the [Pad1] settings section.
 void ReloadBindings();
 
+/// Re-reads the controller type from [Pad1] Mode: auto, digital or analog.
+void ReloadModeFromSettings();
+
 /// Drops a partially received command.
 void ResetTransferState();
 

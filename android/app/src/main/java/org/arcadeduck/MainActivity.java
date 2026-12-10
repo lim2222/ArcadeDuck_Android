@@ -100,6 +100,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView mControllerLightgunButton;
     private TextView mControllerWheelButton;
     private TextView mControllerDsButton;
+    private TextView mPadModeAutoButton;
+    private TextView mPadModeDigitalButton;
+    private TextView mPadModeAnalogButton;
     private TextView mLightgunHoldButton;
     private TextView mLightgunLatchButton;
     private TextView mLightgunBottomReloadButton;
@@ -243,11 +246,26 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void applyTouchLayout() {
+        mTouchControls.setPadMode(Prefs.getPadMode(this));
         mTouchControls.setLayout(Prefs.getTouchLayout(this, sCurrentGameId, isLandscape()));
         final int preset = Prefs.getControllerPreset(this, sCurrentGameId);
         if (preset >= 0)
             mTouchControls.applyControllerPreset(preset);
         updateControllerButtons();
+    }
+
+    private void setPadMode(int mode) {
+        Prefs.setPadMode(this, mode);
+        applyTouchLayout();
+        updatePadModeButtons();
+        nativeHandler().post(() -> ArcadeDuckNative.setPadMode(mode));
+    }
+
+    private void updatePadModeButtons() {
+        final int mode = Prefs.getPadMode(this);
+        stylePresetButton(mPadModeAutoButton, mode == Prefs.PAD_MODE_AUTO);
+        stylePresetButton(mPadModeDigitalButton, mode == Prefs.PAD_MODE_DIGITAL);
+        stylePresetButton(mPadModeAnalogButton, mode == Prefs.PAD_MODE_ANALOG);
     }
 
     private void setControllerPreset(int preset) {
@@ -691,6 +709,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         ArcadeDuckNative.setVolume(Prefs.getVolume(this));
         ArcadeDuckNative.setMuted(Prefs.getMuted(this));
         ArcadeDuckNative.setMemoryCardPaths(getMemoryCardPath(0), getMemoryCardPath(1));
+        ArcadeDuckNative.setPadMode(Prefs.getPadMode(this));
         final String biosFolder = Prefs.getBiosFolder(this);
         if (biosFolder != null && !biosFolder.isEmpty())
             ArcadeDuckNative.setBiosFolder(biosFolder);
@@ -772,6 +791,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             addMenuAction(content, R.string.controller_wheel, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_WHEEL));
         mControllerDsButton =
             addMenuAction(content, R.string.controller_ds, false, v -> setControllerPreset(TouchControlsView.CONTROLLER_DUALSHOCK));
+        mPadModeAutoButton = addMenuAction(content, R.string.pad_mode_auto, false, v -> setPadMode(Prefs.PAD_MODE_AUTO));
+        mPadModeDigitalButton =
+            addMenuAction(content, R.string.pad_mode_digital, false, v -> setPadMode(Prefs.PAD_MODE_DIGITAL));
+        mPadModeAnalogButton =
+            addMenuAction(content, R.string.pad_mode_analog, false, v -> setPadMode(Prefs.PAD_MODE_ANALOG));
+        updatePadModeButtons();
         mLightgunHoldButton =
             addMenuAction(content, R.string.lightgun_long_press_hold, false, v -> toggleLightgunHold());
         mLightgunLatchButton =

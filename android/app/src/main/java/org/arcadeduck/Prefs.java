@@ -179,6 +179,19 @@ public final class Prefs {
         get(context).edit().putString("bios_image_name", name).putInt("bios_image_region", region).apply();
     }
 
+    /** PS1 pad type: let the game negotiate, force a digital pad, or force a DualShock. */
+    public static final int PAD_MODE_AUTO = 0;
+    public static final int PAD_MODE_DIGITAL = 1;
+    public static final int PAD_MODE_ANALOG = 2;
+
+    public static int getPadMode(Context context) {
+        return get(context).getInt("pad_mode", PAD_MODE_AUTO);
+    }
+
+    public static void setPadMode(Context context, int value) {
+        get(context).edit().putInt("pad_mode", value).apply();
+    }
+
     /** Memory card image file name for controller slot 1 or 2, or null if the slot is empty. */
     public static String getMemoryCard(Context context, int slot) {
         return get(context).getString("memory_card_" + slot, null);

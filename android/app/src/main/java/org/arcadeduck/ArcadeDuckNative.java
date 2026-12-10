@@ -119,6 +119,9 @@ public final class ArcadeDuckNative {
     /** Sets the memory card image used in each controller port for the next boot. Empty ejects. */
     public static native void setMemoryCardPaths(String slot1, String slot2);
 
+    /** Selects the PS1 pad type: 0 = auto, 1 = digital (0x41), 2 = analog DualShock (0x73). */
+    public static native void setPadMode(int mode);
+
     /** Creates a formatted 128 KiB memory card image at the given path. */
     public static native boolean createMemoryCard(String path);
 

@@ -31,6 +31,13 @@ Log_SetChannel(PS1Pad);
 namespace PS1Pad {
 namespace {
 
+enum class Mode : u8
+{
+  Auto,
+  Digital,
+  Analog
+};
+
 class AnalogController final : public SIO0::Device
 {
 public:
@@ -87,6 +94,18 @@ public:
   void Reset() override
   {
     m_logged_selection = false;
+    m_configuration_mode = false;
+    m_analog_locked = false;
+    m_analog_mode = (m_mode == Mode::Analog);
+    ResetTransferState();
+  }
+
+  void SetMode(Mode mode)
+  {
+    m_mode = mode;
+    m_configuration_mode = false;
+    m_analog_locked = false;
+    m_analog_mode = (mode == Mode::Analog);
     ResetTransferState();
   }
 
@@ -126,6 +145,12 @@ public:
             break;
 
           case 0x43: // configuration mode
+            // A plain digital pad has no configuration mode.
+            if (m_mode == Mode::Digital)
+            {
+              *data_out = 0xFF;
+              return false;
+            }
             BeginCommand(Command::ConfigModeSetMode);
             break;
 
@@ -204,14 +229,14 @@ public:
 
       case Command::ConfigModeSetMode:
       {
-        if (m_step == 2)
+        if (m_step == 2 && m_mode != Mode::Digital)
           m_configuration_mode = (data_in == 0x01);
       }
       break;
 
       case Command::SetAnalogMode:
       {
-        if (m_step == 2 && (data_in == 0x00 || data_in == 0x01))
+        if (m_step == 2 && m_mode != Mode::Digital && (data_in == 0x00 || data_in == 0x01))
           SetAnalogMode(data_in == 0x01);
         else if (m_step == 3 && (data_in == 0x02 || data_in == 0x03))
           m_analog_locked = (data_in == 0x03);
@@ -345,6 +370,7 @@ private:
     m_analog_mode = enabled;
   }
 
+  Mode m_mode = Mode::Auto;
   Command m_command = Command::Idle;
   u32 m_step = 0;
   u32 m_response_length = 0;
@@ -371,7 +397,19 @@ void Initialize()
 
   s_active = true;
   SIO0::SetController(0, &s_controller);
+  ReloadModeFromSettings();
   ReloadBindings();
+}
+
+void ReloadModeFromSettings()
+{
+  const std::string mode = Host::GetStringSettingValue("Pad1", "Mode", "auto");
+  if (mode == "digital")
+    s_controller.SetMode(Mode::Digital);
+  else if (mode == "analog")
+    s_controller.SetMode(Mode::Analog);
+  else
+    s_controller.SetMode(Mode::Auto);
 }
 
 void Shutdown()
