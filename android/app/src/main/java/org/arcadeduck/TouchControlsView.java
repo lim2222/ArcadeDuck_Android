@@ -371,6 +371,12 @@ public final class TouchControlsView extends View {
 
     public void setControlMapping(int index, int type, int nativeIndex, String name) {
         final Control control = mControls[index];
+        // Drop whatever the old mapping was holding before switching it.
+        if (control.mapType == MAP_BUTTON && control.mapIndex >= 0)
+            ArcadeDuckNative.setButton(control.mapIndex, false);
+        else if (control.mapType == MAP_AXIS && control.mapIndex >= 0)
+            ArcadeDuckNative.setAxis(control.mapIndex, 0.0f);
+
         control.mapType = type;
         control.mapIndex = nativeIndex;
         control.mapName = name;
@@ -1434,6 +1440,13 @@ public final class TouchControlsView extends View {
 
     private void pushPedalAxes() {
         for (int slot = 0; slot < 2; slot++) {
+            final Control control = mControls[PEDAL_BRAKE + slot];
+            if (control.mapType == MAP_BUTTON) {
+                // A digital target is pressed while the pedal is meaningfully depressed.
+                ArcadeDuckNative.setButton(control.mapIndex, mPedalValue[slot] > 0.1f);
+                continue;
+            }
+
             final int axis = mPedalAxis[slot];
             float value = mPedalValue[slot];
             // Stick axes are centered; trigger axes are unipolar.
