@@ -341,6 +341,9 @@ static void InstallDefaultSettings()
     // Twin-stick games (e.g. Gacha Gachamp): the right stick drives the Select directions.
     {"SelectUp", "Android-0/-Axis3"},   {"SelectDown", "Android-0/+Axis3"},
     {"SelectLeft", "Android-0/-Axis2"}, {"SelectRight", "Android-0/+Axis2"},
+    // The test menu exit chord needs both at once; one axis cannot be both halves.
+    {"SelectLeft", "Android-0/Button18"}, {"SelectRight", "Android-0/Button19"},
+    {"SelectLeft", "Android-0/Button14"}, {"SelectRight", "Android-0/Button15"},
     // Driving games: the stick steers on X, accelerates on Y (up) and brakes on Y (down).
     {"Accelerator", "Android-0/-Axis1"}, {"Brake", "Android-0/+Axis1"},
     // Horn / cannon fire on button 3.
