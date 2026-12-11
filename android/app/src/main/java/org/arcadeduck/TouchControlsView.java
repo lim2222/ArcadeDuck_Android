@@ -977,15 +977,48 @@ public final class TouchControlsView extends View {
 
         if (!mHasCustomLayout) {
             boolean applied = false;
-            if (mCurrentPreset == CONTROLLER_DUALSHOCK) {
-                final boolean portrait = (height >= width);
-                final boolean digital = (mPadMode == Prefs.PAD_MODE_DIGITAL);
-                final String layout = digital ?
-                                          (portrait ? DualShockDefaults.DIGITAL_PORTRAIT :
-                                                      DualShockDefaults.DIGITAL_LANDSCAPE) :
-                                          (portrait ? DualShockDefaults.ANALOG_PORTRAIT :
-                                                      DualShockDefaults.ANALOG_LANDSCAPE);
-                applied = applyDefaultLayout(layout);
+            final boolean portrait = (height >= width);
+            switch (mCurrentPreset) {
+                case CONTROLLER_DRUM:
+                    applied = applyDefaultLayout(portrait ? PresetDefaults.DRUM_PORTRAIT :
+                                                            PresetDefaults.DRUM_LANDSCAPE);
+                    break;
+                case CONTROLLER_STICK:
+                    applied = applyDefaultLayout(portrait ? PresetDefaults.STICK_PORTRAIT :
+                                                            PresetDefaults.STICK_LANDSCAPE);
+                    break;
+                case CONTROLLER_TWIN_STICK:
+                    applied = applyDefaultLayout(portrait ? PresetDefaults.TWIN_STICK_PORTRAIT :
+                                                            PresetDefaults.TWIN_STICK_LANDSCAPE);
+                    break;
+                case CONTROLLER_DPAD:
+                    applied = applyDefaultLayout(portrait ? PresetDefaults.DPAD_PORTRAIT :
+                                                            PresetDefaults.DPAD_LANDSCAPE);
+                    break;
+                case CONTROLLER_DANCE_PAD:
+                    applied = applyDefaultLayout(portrait ? PresetDefaults.DANCE_PAD_PORTRAIT :
+                                                            PresetDefaults.DANCE_PAD_LANDSCAPE);
+                    break;
+                case CONTROLLER_WHEEL:
+                    applied = applyDefaultLayout(portrait ? PresetDefaults.WHEEL_PORTRAIT :
+                                                            PresetDefaults.WHEEL_LANDSCAPE);
+                    break;
+                case CONTROLLER_LIGHTGUN:
+                    applied = applyDefaultLayout(portrait ? PresetDefaults.LIGHTGUN_PORTRAIT :
+                                                            PresetDefaults.LIGHTGUN_LANDSCAPE);
+                    break;
+                case CONTROLLER_DUALSHOCK:
+                {
+                    final boolean digital = (mPadMode == Prefs.PAD_MODE_DIGITAL);
+                    applied = applyDefaultLayout(digital ?
+                                                     (portrait ? DualShockDefaults.DIGITAL_PORTRAIT :
+                                                                 DualShockDefaults.DIGITAL_LANDSCAPE) :
+                                                     (portrait ? DualShockDefaults.ANALOG_PORTRAIT :
+                                                                 DualShockDefaults.ANALOG_LANDSCAPE));
+                }
+                break;
+                default:
+                    break;
             }
 
             if (!applied) {
