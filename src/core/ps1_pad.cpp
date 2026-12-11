@@ -238,6 +238,18 @@ public:
 
       case Command::ReadPad:
       {
+        // If the host starts the next poll before reading the analog-only bytes,
+        // resynchronize instead of feeding it axis data as command bytes.
+        if (m_step >= 4 && data_in == 0x01)
+        {
+          m_command = Command::Ready;
+          m_step = 0;
+          m_tx.fill(0);
+          m_rx.fill(0);
+          *data_out = 0xFF;
+          return true;
+        }
+
         switch (m_step)
         {
           case 2:
