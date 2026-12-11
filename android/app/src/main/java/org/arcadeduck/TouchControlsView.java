@@ -637,8 +637,9 @@ public final class TouchControlsView extends View {
     /** True if a control can be selected and edited with the current preset. */
     private boolean isEditable(int index) {
         final int group = editGroupOf(index);
-        // Operator switches and player 2 start/coin are part of every controller layout.
-        if (group == TEST || group == SERVICE || group == START2 || group == COIN2)
+        // Operator switches and player 2 start/coin are part of every controller layout except DS.
+        if (mEditPreset != CONTROLLER_DUALSHOCK &&
+            (group == TEST || group == SERVICE || group == START2 || group == COIN2))
             return true;
         if ((group == EXTRA_BUTTON_7 || group == EXTRA_BUTTON_8) && mEditPreset != CONTROLLER_DRUM &&
             mEditPreset != CONTROLLER_LIGHTGUN)
@@ -2253,6 +2254,13 @@ public final class TouchControlsView extends View {
     private int computeButtonMarginMask(float x, float y) {
         int mask = 0;
         for (int i = VirtualPad.BUTTON_1; i <= VirtualPad.COIN; i++) {
+            if (!mItemVisible[i] || mItemMargin[i] <= 0.0f)
+                continue;
+            if (isInsideMargin(i, x, y))
+                mask |= 1 << i;
+        }
+        // Extra buttons (L2/R2/L3/R3 and the operator switches) have margins too.
+        for (int i : EXTRA_CONTROLS) {
             if (!mItemVisible[i] || mItemMargin[i] <= 0.0f)
                 continue;
             if (isInsideMargin(i, x, y))
