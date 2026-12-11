@@ -462,7 +462,11 @@ public final class Prefs {
             sOverrides.put(key, (value != null) ? value : "");
             return;
         }
+
         get(context).edit().putString(key, value).apply();
+        if (sOverrides != null)
+            sOverrides.put(key, (value != null) ? value : "");
+        recordGameSetting(context, gameId, key, value);
     }
 
     /** Controller preset for a game (TouchControlsView.CONTROLLER_*), or -1 for a custom layout. */
@@ -494,6 +498,20 @@ public final class Prefs {
             sOverrides.put(key, Integer.toString(value));
             return;
         }
+
         get(context).edit().putInt(key, value).apply();
+        if (sOverrides != null)
+            sOverrides.put(key, Integer.toString(value));
+        recordGameSetting(context, gameId, key, Integer.toString(value));
+    }
+
+    /** Mirrors touch settings into the game's INI, so a layout can later become a default. */
+    private static void recordGameSetting(Context context, String gameId, String key, String value) {
+        if (gameId == null || gameId.isEmpty())
+            return;
+
+        final Map<String, String> values = GameSettingsStore.load(context, gameId);
+        values.put(key, (value != null) ? value : "");
+        GameSettingsStore.save(context, gameId, values);
     }
 }
