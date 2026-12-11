@@ -407,11 +407,14 @@ public final class TouchControlsView extends View {
 
     /** Digital mode hides the sticks and L3/R3, matching the 0x41 response. */
     private int mPadMode = Prefs.PAD_MODE_AUTO;
+    private int mCurrentPreset = -1;
 
     public void setPadMode(int mode) {
         if (mPadMode == mode)
             return;
         mPadMode = mode;
+        if (!mHasCustomLayout && mCurrentPreset == CONTROLLER_DUALSHOCK)
+            layoutControls(getWidth(), getHeight());
         invalidate();
     }
 
@@ -420,6 +423,7 @@ public final class TouchControlsView extends View {
      * (analog stick, Start, Coin, buttons 1-6) or D-pad (D-pad, Start, Coin, buttons 1-6).
      */
     public void applyControllerPreset(int preset) {
+        mCurrentPreset = preset;
         restoreDefaultLabels();
         for (int i = 0; i < NUM_CONTROLS; i++)
             mItemVisible[i] = true;
@@ -544,6 +548,9 @@ public final class TouchControlsView extends View {
             default:
                 return;
         }
+
+        if (!mHasCustomLayout)
+            layoutControls(getWidth(), getHeight());
 
         releaseAll();
         invalidate();
@@ -906,6 +913,39 @@ public final class TouchControlsView extends View {
         }
     }
 
+    /** Applies geometry and visibility from a saved layout string without touching the mappings. */
+    private boolean applyDefaultLayout(String value) {
+        if (value == null || value.isEmpty())
+            return false;
+
+        boolean any = false;
+        for (String entry : value.split(";")) {
+            final String[] fields = entry.split(",");
+            if (fields.length < 4)
+                continue;
+
+            try {
+                final int index = Integer.parseInt(fields[0]);
+                if (index < 0 || index >= NUM_CONTROLS || index != editGroupOf(index))
+                    continue;
+
+                mNormX[index] = Float.parseFloat(fields[1]);
+                mNormY[index] = Float.parseFloat(fields[2]);
+                mItemScale[index] =
+                    Math.max(MIN_ITEM_SCALE, Math.min(getMaxScale(index), Float.parseFloat(fields[3])));
+                mItemVisible[index] = (fields.length < 5) || !"0".equals(fields[4]);
+                mItemAlpha[index] =
+                    (fields.length < 6) ? 1.0f : Math.max(MIN_ITEM_ALPHA, Math.min(1.0f, Float.parseFloat(fields[5])));
+                mItemMargin[index] = (fields.length < 7) ? defaultMarginFor(index) :
+                                                          Math.max(0.0f, Math.min(MAX_ITEM_MARGIN,
+                                                                                  Float.parseFloat(fields[6])));
+                any = true;
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return any;
+    }
+
     private void selectControl(int button) {
         if (mSelectedButton == button)
             return;
@@ -936,6 +976,19 @@ public final class TouchControlsView extends View {
         final float pillGap = dp(16) * scale;
 
         if (!mHasCustomLayout) {
+            boolean applied = false;
+            if (mCurrentPreset == CONTROLLER_DUALSHOCK) {
+                final boolean portrait = (height >= width);
+                final boolean digital = (mPadMode == Prefs.PAD_MODE_DIGITAL);
+                final String layout = digital ?
+                                          (portrait ? DualShockDefaults.DIGITAL_PORTRAIT :
+                                                      DualShockDefaults.DIGITAL_LANDSCAPE) :
+                                          (portrait ? DualShockDefaults.ANALOG_PORTRAIT :
+                                                      DualShockDefaults.ANALOG_LANDSCAPE);
+                applied = applyDefaultLayout(layout);
+            }
+
+            if (!applied) {
             // D-pad group center: the middle of the bottom-left 3x3 grid.
             mNormX[VirtualPad.UP] = (margin + cell * 1.5f) / width;
             mNormY[VirtualPad.UP] = (height - margin - cell * 1.5f) / height;
@@ -1035,6 +1088,7 @@ public final class TouchControlsView extends View {
             mNormX[PEDAL_ACCEL] = 0.73f;
             mNormY[PEDAL_ACCEL] = 0.72f;
             mItemScale[PEDAL_ACCEL] = getDefaultItemScale();
+            }
         }
 
         // D-pad: the four arms are laid out around one shared center and scale.
