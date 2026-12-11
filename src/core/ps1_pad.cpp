@@ -109,6 +109,12 @@ public:
     m_configuration_mode = false;
     m_analog_locked = false;
     m_analog_mode = (mode == Mode::Analog);
+
+    // Enter analog mode with a neutral pad. Stale stick/button values would otherwise
+    // be seen by the game the moment the extra axis bytes start being reported.
+    m_buttons = 0xFFFF;
+    m_pressed_counts.fill(0);
+    m_axes.fill(0x80);
     ResetTransferState();
   }
 
