@@ -162,6 +162,10 @@ public final class TouchControlsView extends View {
     // Taiko drum.
     private TaikoDrum mTaikoDrum;
 
+    // The analog toggle is consumed by one pointer until it lifts, so changing the layout
+    // underneath the finger cannot press whatever moves into that spot.
+    private int mAnalogPointerId = -1;
+
     // Touch light gun.
     private int mLightgunPointerId = -1;
     private int mLightgunFirePointerId = -1;
@@ -563,6 +567,7 @@ public final class TouchControlsView extends View {
 
     /** Releases every pressed control, e.g. when the activity pauses. */
     public void releaseAll() {
+        mAnalogPointerId = -1;
         updateStickDigitalButtons(0);
         for (int i = VirtualPad.UP; i <= VirtualPad.RIGHT; i++)
             releaseControlFully(i);
@@ -1369,6 +1374,7 @@ public final class TouchControlsView extends View {
                 drawAnalogToggleIcon(canvas, control);
             else
                 drawControlLabel(canvas, control, control.pressed ? Color.BLACK : Color.WHITE);
+            drawMarginOutline(canvas, i);
         }
 
         if (isShown(DRIVE_STEER))
@@ -1692,6 +1698,10 @@ public final class TouchControlsView extends View {
             case MotionEvent.ACTION_POINTER_UP:
             {
                 final int pointerId = event.getPointerId(event.getActionIndex());
+                if (mAnalogPointerId == pointerId) {
+                    mAnalogPointerId = -1;
+                    return true;
+                }
                 setPointerButtonMask(pointerId, 0);
                 releaseDPad(pointerId);
                 for (int slot = 0; slot < STICK_SLOTS; slot++)
@@ -1713,6 +1723,9 @@ public final class TouchControlsView extends View {
 
     /** Routes one pointer to a button (or button chord), the analog stick or the D-pad. */
     private boolean handlePointer(int pointerId, float x, float y) {
+        if (mAnalogPointerId == pointerId)
+            return true;
+
         // A pointer that is steering a stick keeps doing so until it is released.
         for (int slot = 0; slot < STICK_SLOTS; slot++) {
             if (mStickPointerId[slot] == pointerId) {
@@ -1745,6 +1758,15 @@ public final class TouchControlsView extends View {
         final int core = hitTestButtons(x, y);
         if (core >= 0) {
             releaseDPad(pointerId);
+            if (core == ANALOG_BUTTON) {
+                // Toggle once per touch, on the initial press.
+                setPointerButtonMask(pointerId, 0);
+                mAnalogPointerId = pointerId;
+                if (mAnalogToggleListener != null)
+                    mAnalogToggleListener.run();
+                return true;
+            }
+
             setPointerButtonMask(pointerId, 1 << core);
             return true;
         }
@@ -2199,11 +2221,9 @@ public final class TouchControlsView extends View {
     }
 
     private void sendControlState(Control control, boolean pressed) {
-        if (control == mControls[ANALOG_BUTTON]) {
-            if (pressed && mAnalogToggleListener != null)
-                mAnalogToggleListener.run();
+        // The analog toggle is handled by handlePointer(), once per touch.
+        if (control == mControls[ANALOG_BUTTON])
             return;
-        }
 
         if (control.mapType == MAP_AXIS)
             ArcadeDuckNative.setAxis(control.mapIndex, pressed ? 1.0f : 0.0f);
