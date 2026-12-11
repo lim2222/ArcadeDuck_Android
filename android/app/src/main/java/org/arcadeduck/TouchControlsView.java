@@ -166,6 +166,7 @@ public final class TouchControlsView extends View {
     // underneath the finger cannot press whatever moves into that spot.
     private int mAnalogPointerId = -1;
     private boolean mPreserveAnalogPointer;
+    private boolean mApplyingPadMode;
 
     // Touch light gun.
     private int mLightgunPointerId = -1;
@@ -362,6 +363,10 @@ public final class TouchControlsView extends View {
     public static final int MAP_AXIS = 2;
 
     /** Whether the left stick also presses the digital D-pad, without highlighting it. */
+    public void setApplyingPadMode(boolean applying) {
+        mApplyingPadMode = applying;
+    }
+
     public void setStickAsDPad(boolean enabled) {
         if (mStickAsDPad == enabled)
             return;
@@ -584,8 +589,12 @@ public final class TouchControlsView extends View {
             mStickKnobX[slot] = 0.0f;
             mStickKnobY[slot] = 0.0f;
             mStickAtEdge[slot] = false;
-            ArcadeDuckNative.setAxis(StickAxisXFor(slot), 0.0f);
-            ArcadeDuckNative.setAxis(StickAxisYFor(slot), 0.0f);
+            // A pad mode change neutralizes the pad natively; do not overwrite that with
+            // the touch layer's zero values afterwards.
+            if (!mApplyingPadMode) {
+                ArcadeDuckNative.setAxis(StickAxisXFor(slot), 0.0f);
+                ArcadeDuckNative.setAxis(StickAxisYFor(slot), 0.0f);
+            }
         }
 
         mLightgunHandler.removeCallbacks(mLightgunLongPress);

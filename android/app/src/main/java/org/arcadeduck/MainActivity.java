@@ -273,7 +273,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void setPadMode(int mode) {
         Prefs.setPadMode(this, mode);
+        mTouchControls.setApplyingPadMode(true);
         applyTouchLayout();
+        mTouchControls.setApplyingPadMode(false);
         updatePadModeButtons();
         nativeHandler().post(() -> ArcadeDuckNative.setPadMode(mode));
     }
