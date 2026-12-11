@@ -34,6 +34,8 @@ public final class LibraryView extends FrameLayout {
 
         void onRemoveCover(GameInfo game);
 
+        void onGameSettings(GameInfo game);
+
         void onAddRom();
 
         void onRefresh();
@@ -378,12 +380,15 @@ public final class LibraryView extends FrameLayout {
             new AlertDialog.Builder(context)
                 .setTitle(game.title)
                 .setItems(new String[]{getResources().getString(R.string.custom_game_cover),
-                                       getResources().getString(R.string.remove_game_cover)},
+                                       getResources().getString(R.string.remove_game_cover),
+                                       getResources().getString(R.string.per_game_settings)},
                           (dialog, which) -> {
                               if (which == 0)
                                   mListener.onCustomCover(game);
-                              else
+                              else if (which == 1)
                                   mListener.onRemoveCover(game);
+                              else
+                                  mListener.onGameSettings(game);
                           })
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();

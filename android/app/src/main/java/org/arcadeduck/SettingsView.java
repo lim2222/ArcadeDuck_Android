@@ -48,6 +48,10 @@ public final class SettingsView extends FrameLayout {
     private final TextView[] mMemoryCardLabels = new TextView[2];
 
     public SettingsView(Context context, Listener listener) {
+        this(context, listener, false);
+    }
+
+    public SettingsView(Context context, Listener listener, boolean perGame) {
         super(context);
         mListener = listener;
         setBackgroundColor(Ui.BACKGROUND);
@@ -62,8 +66,9 @@ public final class SettingsView extends FrameLayout {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         final int barPadding = Ui.dp(context, 20);
         bar.setPadding(barPadding, Ui.dp(context, 18), barPadding, Ui.dp(context, 8));
-        final TextView title = Ui.text(context, getResources().getString(R.string.settings_title), 24.0f, Ui.TEXT,
-                                       true);
+        final TextView title =
+            Ui.text(context, getResources().getString(perGame ? R.string.per_game_settings : R.string.settings_title),
+                    24.0f, Ui.TEXT, true);
         bar.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f));
         final TextView done = Ui.text(context, getResources().getString(R.string.done), 13.0f, Ui.ON_PRIMARY, true);
         done.setPadding(Ui.dp(context, 20), Ui.dp(context, 8), Ui.dp(context, 20), Ui.dp(context, 8));
@@ -197,15 +202,17 @@ public final class SettingsView extends FrameLayout {
         addDivider(memoryCardsCard);
         addMemoryCardRow(memoryCardsCard, 1);
 
-        // Storage.
-        addSection(content, getResources().getString(R.string.section_storage));
-        final LinearLayout storageCard = addCard(content);
-        addActionRow(storageCard, getResources().getString(R.string.application_setup),
-                     getResources().getString(R.string.application_setup_summary), mListener::onOpenSetup);
-        addDivider(storageCard);
-        addActionRow(storageCard, getResources().getString(R.string.clear_imported_roms),
-                     getResources().getString(R.string.clear_imported_roms_summary),
-                     mListener::onClearImportedRoms);
+        // Storage is application-wide, not per game.
+        if (!perGame) {
+            addSection(content, getResources().getString(R.string.section_storage));
+            final LinearLayout storageCard = addCard(content);
+            addActionRow(storageCard, getResources().getString(R.string.application_setup),
+                         getResources().getString(R.string.application_setup_summary), mListener::onOpenSetup);
+            addDivider(storageCard);
+            addActionRow(storageCard, getResources().getString(R.string.clear_imported_roms),
+                         getResources().getString(R.string.clear_imported_roms_summary),
+                         mListener::onClearImportedRoms);
+        }
 
         // About.
         addSection(content, getResources().getString(R.string.section_about));

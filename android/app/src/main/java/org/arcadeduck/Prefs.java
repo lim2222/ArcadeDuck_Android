@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -25,19 +26,78 @@ public final class Prefs {
         return context.getSharedPreferences(NAME, Context.MODE_PRIVATE);
     }
 
+    // Per-game settings: while a game is running (or its settings are being edited), these
+    // values shadow the global preferences. They are saved as an INI under gamesettings/.
+    private static Map<String, String> sOverrides;
+    private static boolean sEditingOverrides;
+
+    public static void beginOverrideSession(Map<String, String> initial) {
+        sOverrides = new HashMap<>(initial);
+        sEditingOverrides = true;
+    }
+
+    /** Ends editing and returns the values to save. */
+    public static Map<String, String> endOverrideSession() {
+        final Map<String, String> result = (sOverrides != null) ? new HashMap<>(sOverrides) : new HashMap<>();
+        sOverrides = null;
+        sEditingOverrides = false;
+        return result;
+    }
+
+    /** Applies saved per-game values for the running game. */
+    public static void loadOverrides(Map<String, String> values) {
+        sOverrides = (values != null && !values.isEmpty()) ? new HashMap<>(values) : null;
+        sEditingOverrides = false;
+    }
+
+    public static void clearOverrides() {
+        sOverrides = null;
+        sEditingOverrides = false;
+    }
+
+    private static String getOverride(String key) {
+        return (sOverrides != null) ? sOverrides.get(key) : null;
+    }
+
+    private static Integer getOverrideInt(String key) {
+        final String value = getOverride(key);
+        if (value == null)
+            return null;
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static Boolean getOverrideBool(String key) {
+        final String value = getOverride(key);
+        return (value != null) ? Boolean.valueOf(value) : null;
+    }
+
     public static int getVolume(Context context) {
-        return get(context).getInt("volume", DEFAULT_VOLUME);
+        final Integer value = getOverrideInt("volume");
+        return (value != null) ? value : get(context).getInt("volume", DEFAULT_VOLUME);
     }
 
     public static void setVolume(Context context, int value) {
+        if (sEditingOverrides) {
+            sOverrides.put("volume", Integer.toString(value));
+            return;
+        }
         get(context).edit().putInt("volume", value).apply();
     }
 
     public static boolean getMuted(Context context) {
-        return get(context).getBoolean("muted", false);
+        final Boolean value = getOverrideBool("muted");
+        return (value != null) ? value : get(context).getBoolean("muted", false);
     }
 
     public static void setMuted(Context context, boolean value) {
+        if (sEditingOverrides) {
+            sOverrides.put("muted", Boolean.toString(value));
+            return;
+        }
         get(context).edit().putBoolean("muted", value).apply();
     }
 
@@ -47,6 +107,10 @@ public final class Prefs {
 
     /** GPU renderer for the next boot; migrates the old software-renderer boolean. */
     public static int getRenderer(Context context) {
+        final Integer override = getOverrideInt("renderer");
+        if (override != null)
+            return override;
+
         final SharedPreferences prefs = get(context);
         if (prefs.contains("renderer"))
             return prefs.getInt("renderer", RENDERER_OPENGL);
@@ -54,56 +118,90 @@ public final class Prefs {
     }
 
     public static void setRenderer(Context context, int value) {
+        if (sEditingOverrides) {
+            sOverrides.put("renderer", Integer.toString(value));
+            return;
+        }
         get(context).edit().putInt("renderer", value).remove("software_renderer").apply();
     }
 
     public static int getResolutionScale(Context context) {
-        return get(context).getInt("resolution_scale", DEFAULT_RESOLUTION_SCALE);
+        final Integer override = getOverrideInt("resolution_scale");
+        return (override != null) ? override : get(context).getInt("resolution_scale", DEFAULT_RESOLUTION_SCALE);
     }
 
     public static void setResolutionScale(Context context, int value) {
+        if (sEditingOverrides) {
+            sOverrides.put("resolution_scale", Integer.toString(value));
+            return;
+        }
         get(context).edit().putInt("resolution_scale", value).apply();
     }
 
     /** Picture aspect: 0 = 4:3, 1 = 16:9, 2 = fill the window. */
     public static int getAspectRatio(Context context) {
-        return get(context).getInt("aspect_ratio", 0);
+        final Integer override = getOverrideInt("aspect_ratio");
+        return (override != null) ? override : get(context).getInt("aspect_ratio", 0);
     }
 
     public static void setAspectRatio(Context context, int value) {
+        if (sEditingOverrides) {
+            sOverrides.put("aspect_ratio", Integer.toString(value));
+            return;
+        }
         get(context).edit().putInt("aspect_ratio", value).apply();
     }
 
     public static int getTouchScale(Context context) {
-        return get(context).getInt("touch_scale", DEFAULT_TOUCH_SCALE);
+        final Integer override = getOverrideInt("touch_scale");
+        return (override != null) ? override : get(context).getInt("touch_scale", DEFAULT_TOUCH_SCALE);
     }
 
     public static void setTouchScale(Context context, int value) {
+        if (sEditingOverrides) {
+            sOverrides.put("touch_scale", Integer.toString(value));
+            return;
+        }
         get(context).edit().putInt("touch_scale", value).apply();
     }
 
     public static int getTouchAlpha(Context context) {
-        return get(context).getInt("touch_alpha", DEFAULT_TOUCH_ALPHA);
+        final Integer override = getOverrideInt("touch_alpha");
+        return (override != null) ? override : get(context).getInt("touch_alpha", DEFAULT_TOUCH_ALPHA);
     }
 
     public static void setTouchAlpha(Context context, int value) {
+        if (sEditingOverrides) {
+            sOverrides.put("touch_alpha", Integer.toString(value));
+            return;
+        }
         get(context).edit().putInt("touch_alpha", value).apply();
     }
 
     public static boolean getPauseOnBackground(Context context) {
-        return get(context).getBoolean("pause_on_background", true);
+        final Boolean override = getOverrideBool("pause_on_background");
+        return (override != null) ? override : get(context).getBoolean("pause_on_background", true);
     }
 
     public static void setPauseOnBackground(Context context, boolean value) {
+        if (sEditingOverrides) {
+            sOverrides.put("pause_on_background", Boolean.toString(value));
+            return;
+        }
         get(context).edit().putBoolean("pause_on_background", value).apply();
     }
 
     /** Whether touch controls and the Taiko drum vibrate. */
     public static boolean getHaptics(Context context) {
-        return get(context).getBoolean("haptics", true);
+        final Boolean override = getOverrideBool("haptics");
+        return (override != null) ? override : get(context).getBoolean("haptics", true);
     }
 
     public static void setHaptics(Context context, boolean value) {
+        if (sEditingOverrides) {
+            sOverrides.put("haptics", Boolean.toString(value));
+            return;
+        }
         get(context).edit().putBoolean("haptics", value).apply();
     }
 
@@ -113,6 +211,10 @@ public final class Prefs {
     public static final int LIGHTGUN_LONG_PRESS_LATCH = 2;
 
     public static int getLightgunLongPressMode(Context context) {
+        final Integer override = getOverrideInt("lightgun_long_press_mode");
+        if (override != null)
+            return override;
+
         final SharedPreferences prefs = get(context);
         if (prefs.contains("lightgun_long_press_mode"))
             return prefs.getInt("lightgun_long_press_mode", LIGHTGUN_LONG_PRESS_HOLD);
@@ -122,15 +224,24 @@ public final class Prefs {
     }
 
     public static void setLightgunLongPressMode(Context context, int value) {
+        if (sEditingOverrides) {
+            sOverrides.put("lightgun_long_press_mode", Integer.toString(value));
+            return;
+        }
         get(context).edit().putInt("lightgun_long_press_mode", value).remove("lightgun_long_press").apply();
     }
 
     /** Touch light gun: aiming at the bottom of the screen reloads. */
     public static boolean getLightgunBottomReload(Context context) {
-        return get(context).getBoolean("lightgun_bottom_reload", true);
+        final Boolean override = getOverrideBool("lightgun_bottom_reload");
+        return (override != null) ? override : get(context).getBoolean("lightgun_bottom_reload", true);
     }
 
     public static void setLightgunBottomReload(Context context, boolean value) {
+        if (sEditingOverrides) {
+            sOverrides.put("lightgun_bottom_reload", Boolean.toString(value));
+            return;
+        }
         get(context).edit().putBoolean("lightgun_bottom_reload", value).apply();
     }
 
@@ -187,26 +298,40 @@ public final class Prefs {
 
     /** Raw core setting, stored as "core.<section>/<key>". */
     public static String getCoreSetting(Context context, String section, String key, String defaultValue) {
-        return get(context).getString(CORE_SETTING_PREFIX + section + "/" + key, defaultValue);
+        final String full_key = CORE_SETTING_PREFIX + section + "/" + key;
+        final String override = getOverride(full_key);
+        return (override != null) ? override : get(context).getString(full_key, defaultValue);
     }
 
     public static void setCoreSetting(Context context, String section, String key, String value) {
-        get(context).edit().putString(CORE_SETTING_PREFIX + section + "/" + key, value).apply();
+        final String full_key = CORE_SETTING_PREFIX + section + "/" + key;
+        if (sEditingOverrides) {
+            sOverrides.put(full_key, value);
+            return;
+        }
+        get(context).edit().putString(full_key, value).apply();
     }
 
     /** All core settings as "section/key\tvalue" records for the native layer. */
     public static String[] getCoreSettingRecords(Context context) {
-        final Map<String, ?> values = get(context).getAll();
-        final List<String> records = new ArrayList<>();
-        for (Map.Entry<String, ?> entry : values.entrySet()) {
-            if (!entry.getKey().startsWith(CORE_SETTING_PREFIX) || !(entry.getValue() instanceof String))
-                continue;
+        final Map<String, String> merged = new HashMap<>();
+        for (Map.Entry<String, ?> entry : get(context).getAll().entrySet()) {
+            if (entry.getKey().startsWith(CORE_SETTING_PREFIX) && entry.getValue() instanceof String)
+                merged.put(entry.getKey(), (String) entry.getValue());
+        }
+        if (sOverrides != null) {
+            for (Map.Entry<String, String> entry : sOverrides.entrySet()) {
+                if (entry.getKey().startsWith(CORE_SETTING_PREFIX))
+                    merged.put(entry.getKey(), entry.getValue());
+            }
+        }
 
+        final List<String> records = new ArrayList<>();
+        for (Map.Entry<String, String> entry : merged.entrySet()) {
             final String path = entry.getKey().substring(CORE_SETTING_PREFIX.length());
             final int slash = path.indexOf('/');
             if (slash <= 0)
                 continue;
-
             records.add(path + "\t" + entry.getValue());
         }
         return records.toArray(new String[0]);
@@ -218,33 +343,53 @@ public final class Prefs {
     public static final int PAD_MODE_ANALOG = 2;
 
     public static int getPadMode(Context context) {
-        return get(context).getInt("pad_mode", PAD_MODE_AUTO);
+        final Integer override = getOverrideInt("pad_mode");
+        return (override != null) ? override : get(context).getInt("pad_mode", PAD_MODE_AUTO);
     }
 
     public static void setPadMode(Context context, int value) {
+        if (sEditingOverrides) {
+            sOverrides.put("pad_mode", Integer.toString(value));
+            return;
+        }
         get(context).edit().putInt("pad_mode", value).apply();
     }
 
     /** Whether the left stick also presses the digital D-pad (useful for D-pad-only games). */
     public static boolean getStickAsDPad(Context context) {
-        return get(context).getBoolean("stick_as_dpad", false);
+        final Boolean override = getOverrideBool("stick_as_dpad");
+        return (override != null) ? override : get(context).getBoolean("stick_as_dpad", false);
     }
 
     public static void setStickAsDPad(Context context, boolean value) {
+        if (sEditingOverrides) {
+            sOverrides.put("stick_as_dpad", Boolean.toString(value));
+            return;
+        }
         get(context).edit().putBoolean("stick_as_dpad", value).apply();
     }
 
     /** Memory card image file name for controller slot 1 or 2, or null if the slot is empty. */
     public static String getMemoryCard(Context context, int slot) {
-        return get(context).getString("memory_card_" + slot, null);
+        final String key = "memory_card_" + slot;
+        final String override = getOverride(key);
+        if (override != null)
+            return override.isEmpty() ? null : override;
+        return get(context).getString(key, null);
     }
 
     public static void setMemoryCard(Context context, int slot, String value) {
+        final String key = "memory_card_" + slot;
+        if (sEditingOverrides) {
+            sOverrides.put(key, (value != null) ? value : "");
+            return;
+        }
+
         final SharedPreferences.Editor editor = get(context).edit();
         if (value == null || value.isEmpty())
-            editor.remove("memory_card_" + slot);
+            editor.remove(key);
         else
-            editor.putString("memory_card_" + slot, value);
+            editor.putString(key, value);
         editor.apply();
     }
 
@@ -275,30 +420,80 @@ public final class Prefs {
      * Serialized touch layout for a game and orientation. Games without their own layout fall
      * back to the global layout saved by older builds.
      */
+    /** Older PS1 builds keyed settings by the disc file name instead of its full path. */
+    private static String ps1LegacyId(String gameId) {
+        if (gameId == null || !gameId.startsWith("ps1:"))
+            return null;
+
+        final int slash = Math.max(gameId.lastIndexOf('/'), gameId.lastIndexOf('\\'));
+        if (slash < 0)
+            return null;
+
+        final String legacy = "ps1:" + gameId.substring(slash + 1);
+        return legacy.equals(gameId) ? null : legacy;
+    }
+
     public static String getTouchLayout(Context context, String gameId, boolean landscape) {
         final SharedPreferences prefs = get(context);
         if (gameId != null && !gameId.isEmpty()) {
-            final String value = prefs.getString(layoutKey(gameId, landscape), null);
-            if (value != null)
-                return value;
+            final String legacy = ps1LegacyId(gameId);
+            final String[] keys = (legacy != null) ? new String[]{layoutKey(gameId, landscape),
+                                                                  layoutKey(legacy, landscape)} :
+                                                     new String[]{layoutKey(gameId, landscape)};
+            for (String key : keys) {
+                final String override = getOverride(key);
+                if (override != null)
+                    return override.isEmpty() ? null : override;
+
+                final String value = prefs.getString(key, null);
+                if (value != null)
+                    return value;
+            }
         }
-        return prefs.getString(landscape ? "touch_layout_landscape" : "touch_layout", null);
+
+        final String fallback_key = landscape ? "touch_layout_landscape" : "touch_layout";
+        final String override = getOverride(fallback_key);
+        return (override != null) ? (override.isEmpty() ? null : override) : prefs.getString(fallback_key, null);
     }
 
     public static void setTouchLayout(Context context, String gameId, boolean landscape, String value) {
-        get(context).edit().putString(layoutKey(gameId, landscape), value).apply();
+        final String key = layoutKey(gameId, landscape);
+        if (sEditingOverrides) {
+            sOverrides.put(key, (value != null) ? value : "");
+            return;
+        }
+        get(context).edit().putString(key, value).apply();
     }
 
     /** Controller preset for a game (TouchControlsView.CONTROLLER_*), or -1 for a custom layout. */
     public static int getControllerPreset(Context context, String gameId) {
         if (gameId == null || gameId.isEmpty())
             return -1;
-        return get(context).getInt("controller_preset_" + sanitizeKey(gameId), -1);
+
+        final SharedPreferences prefs = get(context);
+        final String legacy = ps1LegacyId(gameId);
+        final String[] keys = (legacy != null) ? new String[]{"controller_preset_" + sanitizeKey(gameId),
+                                                             "controller_preset_" + sanitizeKey(legacy)} :
+                                                new String[]{"controller_preset_" + sanitizeKey(gameId)};
+        for (String key : keys) {
+            final Integer override = getOverrideInt(key);
+            if (override != null)
+                return override;
+            if (prefs.contains(key))
+                return prefs.getInt(key, -1);
+        }
+        return -1;
     }
 
     public static void setControllerPreset(Context context, String gameId, int value) {
         if (gameId == null || gameId.isEmpty())
             return;
-        get(context).edit().putInt("controller_preset_" + sanitizeKey(gameId), value).apply();
+
+        final String key = "controller_preset_" + sanitizeKey(gameId);
+        if (sEditingOverrides) {
+            sOverrides.put(key, Integer.toString(value));
+            return;
+        }
+        get(context).edit().putInt(key, value).apply();
     }
 }

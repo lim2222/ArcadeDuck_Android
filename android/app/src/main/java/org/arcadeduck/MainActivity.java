@@ -81,6 +81,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static volatile boolean sBooted;
     private static volatile String sCurrentGameId;
 
+    private FrameLayout mRoot;
     private SurfaceView mSurfaceView;
     private TouchControlsView mTouchControls;
     private FrameLayout mMenuOverlay;
@@ -127,6 +128,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private int mHatY;
     private int mPendingMemoryCardSlot = -1;
     private GameInfo mPendingCoverGame;
+    private String mGameSettingsId;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -175,6 +177,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         nativeHandler().post(() -> {
             ArcadeDuckNative.stop();
             sBooted = false;
+            Prefs.clearOverrides();
         });
 
         super.onDestroy();
@@ -423,6 +426,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void buildLayout() {
         final FrameLayout root = new FrameLayout(this);
+        mRoot = root;
 
         mSurfaceView = new SurfaceView(this);
         mSurfaceView.getHolder().addCallback(this);
@@ -494,6 +498,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
 
             @Override
+            public void onGameSettings(GameInfo game) {
+                openGameSettings(game);
+            }
+
+            @Override
             public void onAddRom() {
                 openRomFolderPicker();
             }
@@ -515,41 +524,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         });
         root.addView(mLibraryView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                                                                FrameLayout.LayoutParams.MATCH_PARENT));
-
-        mSettingsView = new SettingsView(this, new SettingsView.Listener() {
-            @Override
-            public void onClose() {
-                showLibrary();
-            }
-
-            @Override
-            public void onClearImportedRoms() {
-                clearImportedRoms();
-            }
-
-            @Override
-            public void onOpenSetup() {
-                showSetup();
-            }
-
-            @Override
-            public void onCreateMemoryCard(int slot, String name) {
-                createMemoryCard(slot, name);
-            }
-
-            @Override
-            public void onImportMemoryCard(int slot) {
-                importMemoryCard(slot);
-            }
-
-            @Override
-            public void onEraseMemoryCard(int slot) {
-                eraseMemoryCard(slot);
-            }
-        });
-        mSettingsView.setVisibility(View.GONE);
-        root.addView(mSettingsView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
-                                                                FrameLayout.LayoutParams.MATCH_PARENT));
 
         mSetupView = new SetupView(this, new SetupView.Listener() {
             @Override
@@ -587,7 +561,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void showLibrary() {
         mLibraryView.setVisibility(View.VISIBLE);
-        mSettingsView.setVisibility(View.GONE);
+        if (mSettingsView != null)
+            mSettingsView.setVisibility(View.GONE);
         if (mSetupView != null)
             mSetupView.setVisibility(View.GONE);
         mTouchControls.setVisibility(View.GONE);
@@ -601,13 +576,71 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void showSettings() {
+        showSettings(false);
+    }
+
+    private void showSettings(boolean perGame) {
+        if (mSettingsView != null && mSettingsView.getParent() == mRoot)
+            mRoot.removeView(mSettingsView);
+
+        mSettingsView = new SettingsView(this, new SettingsView.Listener() {
+            @Override
+            public void onClose() {
+                if (mGameSettingsId != null) {
+                    final java.util.Map<String, String> values = Prefs.endOverrideSession();
+                    GameSettingsStore.save(MainActivity.this, mGameSettingsId, values);
+                    mGameSettingsId = null;
+                }
+                showLibrary();
+            }
+
+            @Override
+            public void onClearImportedRoms() {
+                clearImportedRoms();
+            }
+
+            @Override
+            public void onOpenSetup() {
+                showSetup();
+            }
+
+            @Override
+            public void onCreateMemoryCard(int slot, String name) {
+                createMemoryCard(slot, name);
+            }
+
+            @Override
+            public void onImportMemoryCard(int slot) {
+                importMemoryCard(slot);
+            }
+
+            @Override
+            public void onEraseMemoryCard(int slot) {
+                eraseMemoryCard(slot);
+            }
+        }, perGame);
+
+        mRoot.addView(mSettingsView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                                                                 FrameLayout.LayoutParams.MATCH_PARENT));
         mLibraryView.setVisibility(View.GONE);
-        mSettingsView.setVisibility(View.VISIBLE);
+        if (mSetupView != null)
+            mSetupView.setVisibility(View.GONE);
+        mMenuOverlay.setVisibility(View.GONE);
+    }
+
+    private void openGameSettings(GameInfo game) {
+        if (mGameSettingsId != null)
+            Prefs.endOverrideSession();
+
+        mGameSettingsId = game.id;
+        Prefs.beginOverrideSession(GameSettingsStore.load(this, game.id));
+        showSettings(true);
     }
 
     private void showSetup() {
         mLibraryView.setVisibility(View.GONE);
-        mSettingsView.setVisibility(View.GONE);
+        if (mSettingsView != null)
+            mSettingsView.setVisibility(View.GONE);
         mSetupView.setVisibility(View.VISIBLE);
         mSetupStep = 0;
         mSetupView.setStep(0);
@@ -672,7 +705,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void enterGame() {
         mLibraryView.setVisibility(View.GONE);
-        mSettingsView.setVisibility(View.GONE);
+        if (mSettingsView != null)
+            mSettingsView.setVisibility(View.GONE);
         mTouchControls.setVisibility(View.VISIBLE);
         mEdgeSwipeZone.setVisibility(View.VISIBLE);
         mMenuOverlay.setVisibility(View.GONE);
@@ -722,11 +756,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         nativeHandler().post(() -> {
             // Each game has its own touch layout, per orientation. PS1 discs are not in the
-            // arcade database, so use the same ps1:<filename> identity as the library.
+            // arcade database, so use the same ps1:<full path> identity as the library.
             String gameId = ArcadeDuckNative.getGameId(romFile.getAbsolutePath());
             if ((gameId == null || gameId.isEmpty()) && isDiscImagePath(romFile.getName()))
-                gameId = "ps1:" + romFile.getName();
+                gameId = "ps1:" + romFile.getAbsolutePath();
             final String resolvedGameId = gameId;
+
+            // Per-game overrides shadow the global preferences for this boot.
+            Prefs.loadOverrides(GameSettingsStore.load(this, resolvedGameId));
             runOnUiThread(() -> {
                 sCurrentGameId = resolvedGameId;
                 applyTouchLayout();
@@ -743,6 +780,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             if (!booted) {
                 final String error = ArcadeDuckNative.getLastError();
                 Log.w(TAG, "Boot failed: " + error);
+                Prefs.clearOverrides();
                 runOnUiThread(() -> {
                     Toast.makeText(this, getString(R.string.status_boot_failed, error), Toast.LENGTH_LONG).show();
                     showLibrary();
@@ -766,6 +804,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         nativeHandler().post(() -> {
             ArcadeDuckNative.stop();
             sBooted = false;
+            Prefs.clearOverrides();
             runOnUiThread(this::showLibrary);
         });
     }
@@ -2074,7 +2113,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             finishEditingControls();
         } else if (mMenuOverlay.getVisibility() == View.VISIBLE) {
             closeMenu();
-        } else if (mSettingsView.getVisibility() == View.VISIBLE) {
+        } else if (mSettingsView != null && mSettingsView.getVisibility() == View.VISIBLE) {
+            // Leaving without Done discards the per-game edits.
+            if (mGameSettingsId != null) {
+                Prefs.endOverrideSession();
+                mGameSettingsId = null;
+            }
             showLibrary();
         } else if (sBooted) {
             openMenu();
