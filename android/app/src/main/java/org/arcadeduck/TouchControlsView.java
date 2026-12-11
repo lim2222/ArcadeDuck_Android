@@ -165,6 +165,7 @@ public final class TouchControlsView extends View {
     // The analog toggle is consumed by one pointer until it lifts, so changing the layout
     // underneath the finger cannot press whatever moves into that spot.
     private int mAnalogPointerId = -1;
+    private boolean mPreserveAnalogPointer;
 
     // Touch light gun.
     private int mLightgunPointerId = -1;
@@ -567,7 +568,8 @@ public final class TouchControlsView extends View {
 
     /** Releases every pressed control, e.g. when the activity pauses. */
     public void releaseAll() {
-        mAnalogPointerId = -1;
+        if (!mPreserveAnalogPointer)
+            mAnalogPointerId = -1;
         updateStickDigitalButtons(0);
         for (int i = VirtualPad.UP; i <= VirtualPad.RIGHT; i++)
             releaseControlFully(i);
@@ -1759,11 +1761,14 @@ public final class TouchControlsView extends View {
         if (core >= 0) {
             releaseDPad(pointerId);
             if (core == ANALOG_BUTTON) {
-                // Toggle once per touch, on the initial press.
+                // Toggle once per touch, on the initial press. The layout changes while
+                // the finger is still down, so keep this pointer bound to the toggle.
                 setPointerButtonMask(pointerId, 0);
                 mAnalogPointerId = pointerId;
+                mPreserveAnalogPointer = true;
                 if (mAnalogToggleListener != null)
                     mAnalogToggleListener.run();
+                mPreserveAnalogPointer = false;
                 return true;
             }
 
