@@ -1199,9 +1199,9 @@ public final class TouchControlsView extends View {
         // Touch light gun: an invisible aiming surface, full screen by default.
         final Control lightgun = mControls[LIGHTGUN];
         lightgun.circle = false;
-        final float lightgunScale = mItemScale[LIGHTGUN];
-        final float lightgunHalfWidth = width * 0.5f * lightgunScale;
-        final float lightgunHalfHeight = height * 0.5f * lightgunScale;
+        // The aiming surface is the whole screen; scaling it would skew the crosshair.
+        final float lightgunHalfWidth = width * 0.5f;
+        final float lightgunHalfHeight = height * 0.5f;
         final float lightgunCx = mNormX[LIGHTGUN] * width;
         final float lightgunCy = mNormY[LIGHTGUN] * height;
         lightgun.bounds.set(lightgunCx - lightgunHalfWidth, lightgunCy - lightgunHalfHeight,
@@ -2094,11 +2094,9 @@ public final class TouchControlsView extends View {
             return;
 
         if (Prefs.getLightgunLongPressMode(getContext()) == Prefs.LIGHTGUN_LONG_PRESS_HOLD) {
-            // While held: button two replaces the trigger until the finger is released.
-            if (!mLightgunSecondHeld) {
-                setLightgunTrigger(false);
+            // While held: button two is held in addition to the trigger, until the finger is released.
+            if (!mLightgunSecondHeld)
                 setLightgunSecond(true);
-            }
             return;
         }
 
