@@ -673,7 +673,7 @@ public final class TouchControlsView extends View {
                     return mPadMode != Prefs.PAD_MODE_DIGITAL;
                 return group == VirtualPad.UP || group == VirtualPad.START || group == VirtualPad.COIN ||
                        (group >= VirtualPad.BUTTON_1 && group <= VirtualPad.BUTTON_6) ||
-                       group == EXTRA_BUTTON_7 || group == EXTRA_BUTTON_8;
+                       group == EXTRA_BUTTON_7 || group == EXTRA_BUTTON_8 || group == ANALOG_BUTTON;
 
             default:
                 return true;
