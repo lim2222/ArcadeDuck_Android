@@ -9,49 +9,34 @@ endif()
 set(THREADS_PREFER_PTHREAD_FLAG ON)
 find_package(Threads REQUIRED)
 
-find_package(SDL2 2.30.6 REQUIRED)
-find_package(Zstd 1.5.6 REQUIRED)
-find_package(WebP REQUIRED) # v1.4.0, spews an error on Linux because no pkg-config.
 if(ANDROID)
-  # The libwebp encoder calls into SharpYUV, which upstream ships as a separate
-  # static archive. CMake's FindWebP does not surface it, so attach it to the
-  # imported target.
-  find_library(SHARPYUV_LIBRARY NAMES sharpyuv REQUIRED)
-  set_property(TARGET WebP::libwebp APPEND PROPERTY INTERFACE_LINK_LIBRARIES "${SHARPYUV_LIBRARY}")
-endif()
-find_package(ZLIB REQUIRED) # 1.3, but Mac currently doesn't use it.
-find_package(PNG 1.6.40 REQUIRED)
-find_package(JPEG REQUIRED)
-find_package(Freetype 2.13.2 REQUIRED) # 2.13.3, but flatpak is still on 2.13.2.
-if(USE_PLUTOSVG)
-  find_package(plutosvg 0.0.7 REQUIRED)
-elseif(NOT ANDROID)
-  # Official lunasvg does not ship the C wrapper used by ImGui's SVG-in-font
-  # renderer, which is disabled on Android.
-  find_package(lunasvg 2.4.1 REQUIRED)
-endif()
-find_package(cpuinfo REQUIRED)
-if(ENABLE_DISCORD_PRESENCE AND NOT ANDROID)
-  find_package(DiscordRPC 3.4.0 REQUIRED)
-endif()
-find_package(SoundTouch 2.3.3 REQUIRED)
+  # Third-party libraries are fetched and built from source by this module.
+  include(AndroidDependencies)
+else()
+  find_package(SDL2 2.30.6 REQUIRED)
+  find_package(Zstd 1.5.6 REQUIRED)
+  find_package(WebP REQUIRED) # v1.4.0, spews an error on Linux because no pkg-config.
+  find_package(ZLIB REQUIRED) # 1.3, but Mac currently doesn't use it.
+  find_package(PNG 1.6.40 REQUIRED)
+  find_package(JPEG REQUIRED)
+  find_package(Freetype 2.13.2 REQUIRED) # 2.13.3, but flatpak is still on 2.13.2.
+  if(USE_PLUTOSVG)
+    find_package(plutosvg 0.0.7 REQUIRED)
+  else()
+    find_package(lunasvg 2.4.1 REQUIRED)
+  endif()
+  find_package(cpuinfo REQUIRED)
+  if(ENABLE_DISCORD_PRESENCE)
+    find_package(DiscordRPC 3.4.0 REQUIRED)
+  endif()
+  find_package(SoundTouch 2.3.3 REQUIRED)
 
-if(ANDROID)
-  # The Android dependency build compiles SoundTouch's C wrapper into a static
-  # archive (the upstream project only installs it as a shared DLL). Expose it
-  # under the same target name the desktop builds use.
-  find_library(SOUNDTOUCHDLL_LIBRARY NAMES SoundTouchDLL REQUIRED)
-  add_library(SoundTouch::SoundTouchDLL STATIC IMPORTED)
-  set_target_properties(SoundTouch::SoundTouchDLL PROPERTIES
-    IMPORTED_LOCATION "${SOUNDTOUCHDLL_LIBRARY}"
-    INTERFACE_LINK_LIBRARIES SoundTouch::SoundTouch)
-endif()
-
-if(USE_SYSTEM_LIBS)
-  find_package(fmt 12.1.0 REQUIRED)
-  find_package(PkgConfig REQUIRED)
-  pkg_check_modules(XXHASH REQUIRED IMPORTED_TARGET libxxhash)
-  pkg_check_modules(MINIZIP REQUIRED IMPORTED_TARGET minizip)
+  if(USE_SYSTEM_LIBS)
+    find_package(fmt 12.1.0 REQUIRED)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(XXHASH REQUIRED IMPORTED_TARGET libxxhash)
+    pkg_check_modules(MINIZIP REQUIRED IMPORTED_TARGET minizip)
+  endif()
 endif()
 
 if(NOT WIN32 AND NOT ANDROID)
