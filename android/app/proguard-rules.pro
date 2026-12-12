@@ -11,4 +11,5 @@
 -keepclassmembers class org.arcadeduck.NativeBridge {
     private static void onHostMessage(java.lang.String);
     private static void onOSDMessage(int, java.lang.String, java.lang.String, float);
+    private static void onPerformanceStats(java.lang.String);
 }

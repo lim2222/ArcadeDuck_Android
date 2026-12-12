@@ -56,6 +56,25 @@ public final class NativeBridge {
             listener.onOSDMessage(action, key, message, duration);
     }
 
+    /** Receives the FPS/speed/CPU/GPU overlay text; null or empty hides it. */
+    public interface PerformanceStatsListener {
+        void onPerformanceStats(String text);
+    }
+
+    private static volatile PerformanceStatsListener sPerformanceStatsListener;
+
+    public static void setPerformanceStatsListener(PerformanceStatsListener listener) {
+        sPerformanceStatsListener = listener;
+    }
+
+    /** Called from JNI_OnLoad()-registered native code. Keep the name and signature. */
+    @SuppressWarnings("unused")
+    private static void onPerformanceStats(String text) {
+        final PerformanceStatsListener listener = sPerformanceStatsListener;
+        if (listener != null)
+            listener.onPerformanceStats(text);
+    }
+
     private NativeBridge() {}
 
     /**

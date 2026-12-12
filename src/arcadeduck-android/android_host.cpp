@@ -450,6 +450,16 @@ bool Initialize()
     [](ImGuiManager::OSDMessageAction action, std::string_view key, std::string_view message, float duration) {
       ReportOSDMessage(static_cast<int>(action), std::string(key), std::string(message), duration);
     });
+  ImGuiManager::SetPerformanceOverlayCallback([](const std::vector<std::string>& lines) {
+    std::string text;
+    for (const std::string& line : lines)
+    {
+      if (!text.empty())
+        text.push_back('\n');
+      text += line;
+    }
+    ReportPerformanceStats(text);
+  });
 
   CrashHandler::SetWriteDirectory(EmuFolders::DataRoot);
 

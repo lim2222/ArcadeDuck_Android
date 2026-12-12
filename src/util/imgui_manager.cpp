@@ -132,6 +132,8 @@ static std::deque<OSDMessage> s_osd_posted_messages;
 static std::mutex s_osd_messages_lock;
 static bool s_show_osd_messages = true;
 static ImGuiManager::OSDMessageCallback s_osd_message_callback;
+static ImGuiManager::PerformanceOverlayCallback s_performance_overlay_callback;
+static Common::Timer::Value s_last_performance_overlay_time;
 static bool s_scale_changed = false;
 
 static BezelOverlay s_bezel_overlay;
@@ -266,6 +268,35 @@ void ImGuiManager::SetShowOSDMessages(bool enable)
 void ImGuiManager::SetOSDMessageCallback(OSDMessageCallback callback)
 {
   s_osd_message_callback = std::move(callback);
+}
+
+void ImGuiManager::SetPerformanceOverlayCallback(PerformanceOverlayCallback callback)
+{
+  s_performance_overlay_callback = std::move(callback);
+  s_last_performance_overlay_time = 0;
+}
+
+bool ImGuiManager::HasPerformanceOverlayCallback()
+{
+  return static_cast<bool>(s_performance_overlay_callback);
+}
+
+void ImGuiManager::SendPerformanceOverlay(const std::vector<std::string>& lines)
+{
+  if (!s_performance_overlay_callback)
+    return;
+
+  // Updating a few times per second is enough for a text overlay and avoids
+  // crossing the JNI boundary on every frame.
+  const Common::Timer::Value now = Common::Timer::GetCurrentValue();
+  if (s_last_performance_overlay_time != 0 &&
+      now - s_last_performance_overlay_time < Common::Timer::ConvertSecondsToValue(0.25))
+  {
+    return;
+  }
+
+  s_last_performance_overlay_time = now;
+  s_performance_overlay_callback(lines);
 }
 
 bool ImGuiManager::Initialize(float global_scale, bool show_osd_messages, Error* error)

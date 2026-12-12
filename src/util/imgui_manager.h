@@ -50,6 +50,12 @@ using OSDMessageCallback =
   std::function<void(OSDMessageAction action, std::string_view key, std::string_view message, float duration)>;
 void SetOSDMessageCallback(OSDMessageCallback callback);
 
+/// Optional frontend hook for the FPS/speed/CPU/GPU overlay lines.
+using PerformanceOverlayCallback = std::function<void(const std::vector<std::string>& lines)>;
+void SetPerformanceOverlayCallback(PerformanceOverlayCallback callback);
+bool HasPerformanceOverlayCallback();
+void SendPerformanceOverlay(const std::vector<std::string>& lines);
+
 /// Initializes ImGui, creates fonts, etc.
 bool Initialize(float global_scale, bool show_osd_messages, Error* error);
 

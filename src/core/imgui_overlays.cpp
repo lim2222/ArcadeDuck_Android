@@ -670,6 +670,8 @@ void ImGuiManager::DrawPerformanceOverlay(float& position_y, float scale, float 
         (g_settings.display_show_status_indicators &&
          (System::IsPaused() || System::IsFastForwardEnabled() || System::IsTurboEnabled()))))
   {
+    if (ImGuiManager::HasPerformanceOverlayCallback())
+      ImGuiManager::SendPerformanceOverlay({});
     return;
   }
 
@@ -679,19 +681,29 @@ void ImGuiManager::DrawPerformanceOverlay(float& position_y, float scale, float 
   ImDrawList* dl = ImGui::GetBackgroundDrawList();
   SmallString text;
   ImVec2 text_size;
+  std::vector<std::string> lines;
 
 #define DRAW_LINE(font, text, color)                                                                                   \
   do                                                                                                                   \
   {                                                                                                                    \
-    text_size =                                                                                                        \
-      font->CalcTextSizeA(font->FontSize, std::numeric_limits<float>::max(), -1.0f, (text), nullptr, nullptr);         \
-    dl->AddText(                                                                                                       \
-      font, font->FontSize,                                                                                            \
-      ImVec2(ImGui::GetIO().DisplaySize.x - margin - text_size.x + shadow_offset, position_y + shadow_offset),         \
-      IM_COL32(0, 0, 0, 100), text.c_str(), text.end_ptr());                                                           \
-    dl->AddText(font, font->FontSize, ImVec2(ImGui::GetIO().DisplaySize.x - margin - text_size.x, position_y), color,  \
-                (text));                                                                                               \
-    position_y += text_size.y + spacing;                                                                               \
+    if (ImGuiManager::HasPerformanceOverlayCallback())                                                                 \
+    {                                                                                                                  \
+      if (!(text).empty())                                                                                             \
+        lines.push_back(std::string((text).c_str()));                                                                  \
+      position_y += (font)->FontSize + spacing;                                                                        \
+    }                                                                                                                  \
+    else                                                                                                               \
+    {                                                                                                                  \
+      text_size =                                                                                                      \
+        (font)->CalcTextSizeA((font)->FontSize, std::numeric_limits<float>::max(), -1.0f, (text), nullptr, nullptr);   \
+      dl->AddText(                                                                                                     \
+        (font), (font)->FontSize,                                                                                       \
+        ImVec2(ImGui::GetIO().DisplaySize.x - margin - text_size.x + shadow_offset, position_y + shadow_offset),       \
+        IM_COL32(0, 0, 0, 100), (text).c_str(), (text).end_ptr());                                                      \
+      dl->AddText((font), (font)->FontSize, ImVec2(ImGui::GetIO().DisplaySize.x - margin - text_size.x, position_y),   \
+                  color, (text));                                                                                      \
+      position_y += text_size.y + spacing;                                                                              \
+    }                                                                                                                  \
   } while (0)
 
   const System::State state = System::GetState();
@@ -842,6 +854,9 @@ void ImGuiManager::DrawPerformanceOverlay(float& position_y, float scale, float 
     text.assign(ICON_EMOJI_PAUSE);
     DRAW_LINE(standard_font, text, IM_COL32(255, 255, 255, 255));
   }
+
+  if (ImGuiManager::HasPerformanceOverlayCallback())
+    ImGuiManager::SendPerformanceOverlay(lines);
 
 #undef DRAW_LINE
 }

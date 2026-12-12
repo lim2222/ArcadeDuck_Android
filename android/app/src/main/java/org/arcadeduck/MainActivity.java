@@ -90,6 +90,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TouchControlsView mTouchControls;
     private FrameLayout mMenuOverlay;
     private LinearLayout mOsdContainer;
+    private TextView mPerformanceView;
     private final Map<String, TextView> mOsdViews = new HashMap<>();
     private final Handler mOsdHandler = new Handler(Looper.getMainLooper());
     private int mOsdCounter;
@@ -150,6 +151,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         NativeBridge.setOSDMessageListener(
             (action, key, message, duration) -> mainHandler.post(
                 () -> handleOSDMessage(action, key, message, duration)));
+        NativeBridge.setPerformanceStatsListener(
+            text -> mainHandler.post(() -> updatePerformanceStats(text)));
 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         buildLayout();
@@ -400,7 +403,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         // 0 = add, 1 = remove, 2 = clear.
         if (action == 2) {
             mOsdHandler.removeCallbacksAndMessages(null);
-            mOsdContainer.removeAllViews();
+            for (int i = mOsdContainer.getChildCount() - 1; i >= 0; i--) {
+                if (mOsdContainer.getChildAt(i) != mPerformanceView)
+                    mOsdContainer.removeViewAt(i);
+            }
             mOsdViews.clear();
             return;
         }
@@ -422,12 +428,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         TextView view = mOsdViews.get(entryKey);
         if (view == null) {
             // Keep a short stack so simultaneous messages do not fill the screen.
-            while (mOsdContainer.getChildCount() >= 4) {
-                final TextView oldest = (TextView) mOsdContainer.getChildAt(0);
+            // The performance view stays at index 0.
+            while (mOsdViews.size() >= 4) {
+                final TextView oldest = (TextView) mOsdContainer.getChildAt(1);
                 final Object tag = oldest.getTag();
                 if (tag instanceof Runnable)
                     mOsdHandler.removeCallbacks((Runnable) tag);
-                mOsdContainer.removeViewAt(0);
+                mOsdContainer.removeView(oldest);
                 mOsdViews.values().remove(oldest);
             }
 
@@ -459,6 +466,20 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         };
         view.setTag(hide);
         mOsdHandler.postDelayed(hide, Math.max(500L, (long) ((duration > 0.0f ? duration : 2.0f) * 1000.0f)));
+    }
+
+    private void updatePerformanceStats(String text) {
+        if (mPerformanceView == null)
+            return;
+
+        if (text == null || text.isEmpty()) {
+            mPerformanceView.setText("");
+            mPerformanceView.setVisibility(View.GONE);
+            return;
+        }
+
+        mPerformanceView.setText(text);
+        mPerformanceView.setVisibility(View.VISIBLE);
     }
 
     private void updateControllerButtons() {
@@ -581,6 +602,19 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                                          FrameLayout.LayoutParams.WRAP_CONTENT);
         osdParams.gravity = Gravity.TOP | Gravity.START;
         root.addView(mOsdContainer, osdParams);
+
+        mPerformanceView = new TextView(this);
+        mPerformanceView.setTextColor(Color.WHITE);
+        mPerformanceView.setTextSize(11.0f);
+        mPerformanceView.setBackground(Ui.rounded(this, 0x99000000, 8.0f));
+        final int performancePadding = dp(8);
+        mPerformanceView.setPadding(performancePadding, dp(4), performancePadding, dp(4));
+        mPerformanceView.setVisibility(View.GONE);
+        final LinearLayout.LayoutParams performanceParams =
+            new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                                          LinearLayout.LayoutParams.WRAP_CONTENT);
+        performanceParams.topMargin = dp(4);
+        mOsdContainer.addView(mPerformanceView, performanceParams);
         applyOsdPosition();
         mOsdContainer.setVisibility(View.GONE);
 

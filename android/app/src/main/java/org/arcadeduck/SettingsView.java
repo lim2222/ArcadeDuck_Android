@@ -142,6 +142,14 @@ public final class SettingsView extends FrameLayout {
                      new String[]{getResources().getString(R.string.osd_top_left),
                                   getResources().getString(R.string.osd_top_right)},
                      Prefs.getOsdPosition(context), index -> Prefs.setOsdPosition(context, index));
+        addCoreSwitchRow(osdCard, R.string.osd_show_fps, "Display", "ShowFPS", false, false);
+        addCoreSwitchRow(osdCard, R.string.osd_show_speed, "Display", "ShowSpeed", false, false);
+        addCoreSwitchRow(osdCard, R.string.osd_show_cpu, "Display", "ShowCPU", false, false);
+        addCoreSwitchRow(osdCard, R.string.osd_show_gpu, "Display", "ShowGPU", false, false);
+        addCoreSwitchRow(osdCard, R.string.osd_show_gpu_stats, "Display", "ShowGPUStatistics", false, false);
+        addCoreSwitchRow(osdCard, R.string.osd_show_frame_times, "Display", "ShowFrameTimes", false, false);
+        addCoreSwitchRow(osdCard, R.string.osd_show_resolution, "Display", "ShowResolution", false, false);
+        addCoreSwitchRow(osdCard, R.string.osd_show_latency, "Display", "ShowLatencyStatistics", false, false);
 
         // Rendering, mirroring the core's Graphics > Rendering settings.
         addSection(content, getResources().getString(R.string.section_rendering));

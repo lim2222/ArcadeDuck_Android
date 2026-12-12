@@ -116,6 +116,14 @@
     <string name="osd_position">OSD position</string>
     <string name="osd_top_left">Top left</string>
     <string name="osd_top_right">Top right</string>
+    <string name="osd_show_fps">Show FPS</string>
+    <string name="osd_show_speed">Show emulation speed</string>
+    <string name="osd_show_cpu">Show CPU usage</string>
+    <string name="osd_show_gpu">Show GPU usage</string>
+    <string name="osd_show_gpu_stats">Show GPU statistics</string>
+    <string name="osd_show_frame_times">Show frame times</string>
+    <string name="osd_show_resolution">Show resolution</string>
+    <string name="osd_show_latency">Show latency statistics</string>
     <string name="menu_osd_on">OSD: On</string>
     <string name="menu_osd_off">OSD: Off</string>
     <string name="osd_test_message">OSD is on</string>

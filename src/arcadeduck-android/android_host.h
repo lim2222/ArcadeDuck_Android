@@ -45,6 +45,9 @@ void ReportHostMessage(const std::string& message);
 /// Sends an OSD message to the Java UI. action: 0 = add, 1 = remove, 2 = clear.
 void ReportOSDMessage(int action, const std::string& key, const std::string& message, float duration);
 
+/// Sends the FPS/speed/CPU/GPU overlay text to the Java UI. Empty hides it.
+void ReportPerformanceStats(const std::string& text);
+
 /// Boots an arcade ROM archive on the emulation thread. Blocking.
 bool BootArcade(const std::string& rom_path);
 
