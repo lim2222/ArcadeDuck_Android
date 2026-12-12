@@ -229,6 +229,40 @@ public final class Prefs {
         get(context).edit().putBoolean("haptics", value).apply();
     }
 
+    /** OSD visibility and corner. */
+    public static final int OSD_POSITION_TOP_LEFT = 0;
+    public static final int OSD_POSITION_TOP_RIGHT = 1;
+
+    public static boolean getOsdEnabled(Context context) {
+        final Boolean override = getOverrideBool("osd_enabled");
+        return (override != null) ? override : get(context).getBoolean("osd_enabled", true);
+    }
+
+    public static void setOsdEnabled(Context context, boolean value) {
+        if (sEditingOverrides) {
+            sOverrides.put("osd_enabled", Boolean.toString(value));
+            return;
+        }
+        get(context).edit().putBoolean("osd_enabled", value).apply();
+        if (sOverrides != null)
+            sOverrides.put("osd_enabled", Boolean.toString(value));
+    }
+
+    public static int getOsdPosition(Context context) {
+        final Integer override = getOverrideInt("osd_position");
+        return (override != null) ? override : get(context).getInt("osd_position", OSD_POSITION_TOP_LEFT);
+    }
+
+    public static void setOsdPosition(Context context, int value) {
+        if (sEditingOverrides) {
+            sOverrides.put("osd_position", Integer.toString(value));
+            return;
+        }
+        get(context).edit().putInt("osd_position", value).apply();
+        if (sOverrides != null)
+            sOverrides.put("osd_position", Integer.toString(value));
+    }
+
     /** Touch light gun long-press modes. */
     public static final int LIGHTGUN_LONG_PRESS_OFF = 0;
     public static final int LIGHTGUN_LONG_PRESS_HOLD = 1;

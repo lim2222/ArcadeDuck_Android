@@ -10,4 +10,5 @@
 # Called by name from JNI_OnLoad()/native code.
 -keepclassmembers class org.arcadeduck.NativeBridge {
     private static void onHostMessage(java.lang.String);
+    private static void onOSDMessage(int, java.lang.String, java.lang.String, float);
 }

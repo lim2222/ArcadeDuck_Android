@@ -37,6 +37,25 @@ public final class NativeBridge {
             listener.onHostMessage(message);
     }
 
+    /** Receives OSD messages: action 0 = add, 1 = remove, 2 = clear. */
+    public interface OSDMessageListener {
+        void onOSDMessage(int action, String key, String message, float duration);
+    }
+
+    private static volatile OSDMessageListener sOSDMessageListener;
+
+    public static void setOSDMessageListener(OSDMessageListener listener) {
+        sOSDMessageListener = listener;
+    }
+
+    /** Called from JNI_OnLoad()-registered native code. Keep the name and signature. */
+    @SuppressWarnings("unused")
+    private static void onOSDMessage(int action, String key, String message, float duration) {
+        final OSDMessageListener listener = sOSDMessageListener;
+        if (listener != null)
+            listener.onOSDMessage(action, key, message, duration);
+    }
+
     private NativeBridge() {}
 
     /**

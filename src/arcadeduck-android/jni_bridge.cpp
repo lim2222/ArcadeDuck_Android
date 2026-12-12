@@ -22,6 +22,7 @@ namespace {
 JavaVM* s_java_vm = nullptr;
 jclass s_native_bridge_class = nullptr;
 jmethodID s_on_host_message = nullptr;
+jmethodID s_on_osd_message = nullptr;
 
 std::string JStringToStdString(JNIEnv* env, jstring value)
 {
@@ -60,6 +61,32 @@ void AndroidHost::ReportHostMessage(const std::string& message)
 
   jstring jmessage = env->NewStringUTF(message.c_str());
   env->CallStaticVoidMethod(s_native_bridge_class, s_on_host_message, jmessage);
+  env->DeleteLocalRef(jmessage);
+  if (env->ExceptionCheck())
+    env->ExceptionClear();
+  if (attached)
+    s_java_vm->DetachCurrentThread();
+}
+
+void AndroidHost::ReportOSDMessage(int action, const std::string& key, const std::string& message, float duration)
+{
+  if (!s_java_vm || !s_native_bridge_class || !s_on_osd_message)
+    return;
+
+  JNIEnv* env = nullptr;
+  bool attached = false;
+  if (s_java_vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK)
+  {
+    if (s_java_vm->AttachCurrentThread(&env, nullptr) != JNI_OK)
+      return;
+    attached = true;
+  }
+
+  jstring jkey = env->NewStringUTF(key.c_str());
+  jstring jmessage = env->NewStringUTF(message.c_str());
+  env->CallStaticVoidMethod(s_native_bridge_class, s_on_osd_message, static_cast<jint>(action), jkey, jmessage,
+                           static_cast<jfloat>(duration));
+  env->DeleteLocalRef(jkey);
   env->DeleteLocalRef(jmessage);
   if (env->ExceptionCheck())
     env->ExceptionClear();
@@ -409,8 +436,10 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved)
   s_java_vm = vm;
   s_native_bridge_class = static_cast<jclass>(env->NewGlobalRef(native_bridge));
   s_on_host_message = env->GetStaticMethodID(native_bridge, "onHostMessage", "(Ljava/lang/String;)V");
+  s_on_osd_message =
+    env->GetStaticMethodID(native_bridge, "onOSDMessage", "(ILjava/lang/String;Ljava/lang/String;F)V");
   env->DeleteLocalRef(native_bridge);
-  if (!s_on_host_message)
+  if (!s_on_host_message || !s_on_osd_message)
     return JNI_ERR;
 
   return JNI_VERSION_1_6;

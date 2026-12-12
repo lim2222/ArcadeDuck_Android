@@ -112,6 +112,13 @@
     <string name="section_display">Display</string>
     <string name="section_emulation">Emulation</string>
     <string name="section_rendering">Rendering</string>
+    <string name="section_osd">OSD</string>
+    <string name="osd_position">OSD position</string>
+    <string name="osd_top_left">Top left</string>
+    <string name="osd_top_right">Top right</string>
+    <string name="menu_osd_on">OSD: On</string>
+    <string name="menu_osd_off">OSD: Off</string>
+    <string name="osd_test_message">OSD is on</string>
     <string name="section_memory_cards">Memory cards</string>
     <string name="render_texture_filter">Texture filtering</string>
     <string name="render_sprite_filter">Sprite texture filtering</string>

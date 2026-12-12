@@ -445,6 +445,12 @@ bool Initialize()
   Host::Internal::SetBaseSettingsLayer(s_base_settings_interface.get());
   InstallDefaultSettings();
 
+  // The Android frontend has its own OSD; forward core OSD messages to it.
+  ImGuiManager::SetOSDMessageCallback(
+    [](ImGuiManager::OSDMessageAction action, std::string_view key, std::string_view message, float duration) {
+      ReportOSDMessage(static_cast<int>(action), std::string(key), std::string(message), duration);
+    });
+
   CrashHandler::SetWriteDirectory(EmuFolders::DataRoot);
 
   s_thread_exit.store(false);

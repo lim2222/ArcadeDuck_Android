@@ -135,6 +135,14 @@ public final class SettingsView extends FrameLayout {
                      getResources().getString(R.string.pause_on_background_summary),
                      Prefs.getPauseOnBackground(context), checked -> Prefs.setPauseOnBackground(context, checked));
 
+        // OSD.
+        addSection(content, getResources().getString(R.string.section_osd));
+        final LinearLayout osdCard = addCard(content);
+        addChoiceRow(osdCard, getResources().getString(R.string.osd_position),
+                     new String[]{getResources().getString(R.string.osd_top_left),
+                                  getResources().getString(R.string.osd_top_right)},
+                     Prefs.getOsdPosition(context), index -> Prefs.setOsdPosition(context, index));
+
         // Rendering, mirroring the core's Graphics > Rendering settings.
         addSection(content, getResources().getString(R.string.section_rendering));
 

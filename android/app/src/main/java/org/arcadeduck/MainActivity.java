@@ -21,6 +21,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
@@ -52,7 +53,9 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Android frontend: a game library backed by the native arcade database, a settings screen,
@@ -86,6 +89,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private SurfaceView mSurfaceView;
     private TouchControlsView mTouchControls;
     private FrameLayout mMenuOverlay;
+    private LinearLayout mOsdContainer;
+    private final Map<String, TextView> mOsdViews = new HashMap<>();
+    private final Handler mOsdHandler = new Handler(Looper.getMainLooper());
+    private int mOsdCounter;
+    private TextView mOsdButton;
     private View mEdgeSwipeZone;
     private LinearLayout mMenuPanel;
     private View mMenuScrim;
@@ -139,6 +147,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         final Context appContext = getApplicationContext();
         NativeBridge.setHostMessageListener(
             message -> mainHandler.post(() -> Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()));
+        NativeBridge.setOSDMessageListener(
+            (action, key, message, duration) -> mainHandler.post(
+                () -> handleOSDMessage(action, key, message, duration)));
 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         buildLayout();
@@ -355,6 +366,101 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mHapticsButton.setText(Prefs.getHaptics(this) ? R.string.menu_haptics_on : R.string.menu_haptics_off);
     }
 
+    private void toggleOsd() {
+        final boolean enabled = !Prefs.getOsdEnabled(this);
+        Prefs.setOsdEnabled(this, enabled);
+        updateOsdButton();
+        if (mOsdContainer != null)
+            mOsdContainer.setVisibility(enabled ? View.VISIBLE : View.GONE);
+        if (enabled)
+            handleOSDMessage(0, "osd_toggle", getString(R.string.osd_test_message), 3.0f);
+    }
+
+    private void updateOsdButton() {
+        if (mOsdButton != null)
+            mOsdButton.setText(Prefs.getOsdEnabled(this) ? R.string.menu_osd_on : R.string.menu_osd_off);
+    }
+
+    private void applyOsdPosition() {
+        if (mOsdContainer == null)
+            return;
+
+        final boolean right = Prefs.getOsdPosition(this) == Prefs.OSD_POSITION_TOP_RIGHT;
+        final FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) mOsdContainer.getLayoutParams();
+        params.gravity = Gravity.TOP | (right ? Gravity.END : Gravity.START);
+        mOsdContainer.setLayoutParams(params);
+        mOsdContainer.setGravity(right ? Gravity.END : Gravity.START);
+    }
+
+    /** Called on the UI thread from the native OSD callback. */
+    private void handleOSDMessage(int action, String key, String message, float duration) {
+        if (mOsdContainer == null)
+            return;
+
+        // 0 = add, 1 = remove, 2 = clear.
+        if (action == 2) {
+            mOsdHandler.removeCallbacksAndMessages(null);
+            mOsdContainer.removeAllViews();
+            mOsdViews.clear();
+            return;
+        }
+        if (action == 1) {
+            final TextView view = (key != null) ? mOsdViews.remove(key) : null;
+            if (view != null) {
+                final Object tag = view.getTag();
+                if (tag instanceof Runnable)
+                    mOsdHandler.removeCallbacks((Runnable) tag);
+                mOsdContainer.removeView(view);
+            }
+            return;
+        }
+
+        if (!Prefs.getOsdEnabled(this) || message == null)
+            return;
+
+        final String entryKey = (key == null || key.isEmpty()) ? ("@osd" + (++mOsdCounter)) : key;
+        TextView view = mOsdViews.get(entryKey);
+        if (view == null) {
+            // Keep a short stack so simultaneous messages do not fill the screen.
+            while (mOsdContainer.getChildCount() >= 4) {
+                final TextView oldest = (TextView) mOsdContainer.getChildAt(0);
+                final Object tag = oldest.getTag();
+                if (tag instanceof Runnable)
+                    mOsdHandler.removeCallbacks((Runnable) tag);
+                mOsdContainer.removeViewAt(0);
+                mOsdViews.values().remove(oldest);
+            }
+
+            view = new TextView(this);
+            view.setTextColor(Color.WHITE);
+            view.setTextSize(12.0f);
+            view.setBackground(Ui.rounded(this, 0x99000000, 8.0f));
+            final int padding = dp(8);
+            view.setPadding(padding, dp(4), padding, dp(4));
+            view.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.72f));
+            final LinearLayout.LayoutParams params =
+                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                                               LinearLayout.LayoutParams.WRAP_CONTENT);
+            params.topMargin = dp(4);
+            mOsdContainer.addView(view, params);
+            mOsdViews.put(entryKey, view);
+        }
+
+        view.setText(message);
+        final Object oldTag = view.getTag();
+        if (oldTag instanceof Runnable)
+            mOsdHandler.removeCallbacks((Runnable) oldTag);
+
+        final TextView target = view;
+        final String targetKey = entryKey;
+        final Runnable hide = () -> {
+            mOsdContainer.removeView(target);
+            mOsdViews.remove(targetKey);
+        };
+        view.setTag(hide);
+        mOsdHandler.postDelayed(hide, Math.max(500L, (long) ((duration > 0.0f ? duration : 2.0f) * 1000.0f)));
+    }
+
     private void updateControllerButtons() {
         final int preset = Prefs.getControllerPreset(this, sCurrentGameId);
         stylePresetButton(mControllerDrumButton, preset == TouchControlsView.CONTROLLER_DRUM);
@@ -464,6 +570,19 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mTouchControls.setLayout(Prefs.getTouchLayout(this, null, isLandscape()));
         root.addView(mTouchControls, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                                                                   FrameLayout.LayoutParams.MATCH_PARENT));
+
+        mOsdContainer = new LinearLayout(this);
+        mOsdContainer.setOrientation(LinearLayout.VERTICAL);
+        mOsdContainer.setPadding(dp(12), dp(40), dp(12), 0);
+        mOsdContainer.setClickable(false);
+        mOsdContainer.setFocusable(false);
+        final FrameLayout.LayoutParams osdParams =
+            new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
+                                         FrameLayout.LayoutParams.WRAP_CONTENT);
+        osdParams.gravity = Gravity.TOP | Gravity.START;
+        root.addView(mOsdContainer, osdParams);
+        applyOsdPosition();
+        mOsdContainer.setVisibility(View.GONE);
 
         mEditBar = buildEditBar();
         mEditBar.setVisibility(View.GONE);
@@ -579,6 +698,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mMenuOverlay.setVisibility(View.GONE);
         if (mEditBar != null)
             mEditBar.setVisibility(View.GONE);
+        if (mOsdContainer != null)
+            mOsdContainer.setVisibility(View.GONE);
         mTouchControls.setEditMode(false);
         applyTouchSettings();
         refreshLibrary();
@@ -650,6 +771,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (mSetupView != null)
             mSetupView.setVisibility(View.GONE);
         mMenuOverlay.setVisibility(View.GONE);
+        if (mOsdContainer != null)
+            mOsdContainer.setVisibility(View.GONE);
     }
 
     private void openGameSettings(GameInfo game) {
@@ -665,6 +788,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mLibraryView.setVisibility(View.GONE);
         if (mSettingsView != null)
             mSettingsView.setVisibility(View.GONE);
+        if (mOsdContainer != null)
+            mOsdContainer.setVisibility(View.GONE);
         mSetupView.setVisibility(View.VISIBLE);
         mSetupStep = 0;
         mSetupView.setStep(0);
@@ -731,6 +856,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mLibraryView.setVisibility(View.GONE);
         if (mSettingsView != null)
             mSettingsView.setVisibility(View.GONE);
+        if (mOsdContainer != null) {
+            applyOsdPosition();
+            mOsdContainer.setVisibility(Prefs.getOsdEnabled(this) ? View.VISIBLE : View.GONE);
+        }
         mTouchControls.setVisibility(View.VISIBLE);
         mEdgeSwipeZone.setVisibility(View.VISIBLE);
         mMenuOverlay.setVisibility(View.GONE);
@@ -1037,6 +1166,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         addMenuAction(content, R.string.menu_edit_controls, false, v -> startEditingControls());
         mHapticsButton = addMenuAction(content, R.string.menu_haptics_on, false, v -> toggleHaptics());
         updateHapticsButton();
+        mOsdButton = addMenuAction(content, R.string.menu_osd_on, false, v -> toggleOsd());
+        updateOsdButton();
         mStickAsDpadButton = addMenuAction(content, R.string.stick_as_dpad_off, false, v -> toggleStickAsDpad());
         updateStickAsDpadButton();
 

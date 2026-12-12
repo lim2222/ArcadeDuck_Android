@@ -39,6 +39,17 @@ void SetGlobalScale(float global_scale);
 /// Changes whether OSD messages are silently dropped.
 void SetShowOSDMessages(bool enable);
 
+/// Optional frontend hook for OSD messages (used by Android, which has no ImGui OSD).
+enum class OSDMessageAction : u8
+{
+  Add,
+  Remove,
+  Clear
+};
+using OSDMessageCallback =
+  std::function<void(OSDMessageAction action, std::string_view key, std::string_view message, float duration)>;
+void SetOSDMessageCallback(OSDMessageCallback callback);
+
 /// Initializes ImGui, creates fonts, etc.
 bool Initialize(float global_scale, bool show_osd_messages, Error* error);
 

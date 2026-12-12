@@ -131,6 +131,7 @@ static std::deque<OSDMessage> s_osd_active_messages;
 static std::deque<OSDMessage> s_osd_posted_messages;
 static std::mutex s_osd_messages_lock;
 static bool s_show_osd_messages = true;
+static ImGuiManager::OSDMessageCallback s_osd_message_callback;
 static bool s_scale_changed = false;
 
 static BezelOverlay s_bezel_overlay;
@@ -260,6 +261,11 @@ void ImGuiManager::SetShowOSDMessages(bool enable)
   s_show_osd_messages = enable;
   if (!enable)
     Host::ClearOSDMessages();
+}
+
+void ImGuiManager::SetOSDMessageCallback(OSDMessageCallback callback)
+{
+  s_osd_message_callback = std::move(callback);
 }
 
 bool ImGuiManager::Initialize(float global_scale, bool show_osd_messages, Error* error)
@@ -818,6 +824,9 @@ void Host::AddKeyedOSDMessage(std::string key, std::string message, float durati
   else
     INFO_LOG("OSD: {}", message);
 
+  if (ImGuiManager::s_osd_message_callback)
+    ImGuiManager::s_osd_message_callback(ImGuiManager::OSDMessageAction::Add, key, message, duration);
+
   if (!ImGuiManager::s_show_osd_messages)
     return;
 
@@ -843,6 +852,9 @@ void Host::AddIconOSDMessage(std::string key, const char* icon, std::string mess
 
 void Host::RemoveKeyedOSDMessage(std::string key)
 {
+  if (ImGuiManager::s_osd_message_callback)
+    ImGuiManager::s_osd_message_callback(ImGuiManager::OSDMessageAction::Remove, key, {}, 0.0f);
+
   if (!ImGuiManager::s_show_osd_messages)
     return;
 
@@ -856,6 +868,9 @@ void Host::RemoveKeyedOSDMessage(std::string key)
 
 void Host::ClearOSDMessages()
 {
+  if (ImGuiManager::s_osd_message_callback)
+    ImGuiManager::s_osd_message_callback(ImGuiManager::OSDMessageAction::Clear, {}, {}, 0.0f);
+
   {
     std::unique_lock<std::mutex> lock(ImGuiManager::s_osd_messages_lock);
     ImGuiManager::s_osd_posted_messages.clear();
