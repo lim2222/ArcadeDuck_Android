@@ -1718,7 +1718,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         "Button 5 (L1)",    "Button 6 (R1)",    "Start",            "Select / Coin",
         "L2",               "R2",               "L3",               "R3",
         "Test",             "Service",          "Button 7",         "Button 8",
-        "P2 Start",         "P2 Coin",
+        "P2 Start",         "P2 Coin",          "DS Cross",         "DS Circle",
+        "DS Square",        "DS Triangle",      "DS Start",         "DS Select",
     };
 
     private static final String[] AXIS_TARGET_NAMES = {

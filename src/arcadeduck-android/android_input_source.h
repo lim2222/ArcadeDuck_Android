@@ -39,7 +39,13 @@ enum : u32
   BUTTON_8 = 19,
   START_2 = 20,
   COIN_2 = 21,
-  NUM_BUTTONS = 22,
+  BUTTON_DS_CROSS = 22,
+  BUTTON_DS_CIRCLE = 23,
+  BUTTON_DS_SQUARE = 24,
+  BUTTON_DS_TRIANGLE = 25,
+  BUTTON_DS_START = 26,
+  BUTTON_DS_SELECT = 27,
+  NUM_BUTTONS = 28,
 };
 
 /// Virtual pad axis indices shared with the Java frontend.

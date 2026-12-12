@@ -74,6 +74,18 @@ GenericInputBinding GetGenericBindingForButton(u32 button)
       return GenericInputBinding::L3;
     case AndroidInput::BUTTON_R3:
       return GenericInputBinding::R3;
+    case AndroidInput::BUTTON_DS_CROSS:
+      return GenericInputBinding::Cross;
+    case AndroidInput::BUTTON_DS_CIRCLE:
+      return GenericInputBinding::Circle;
+    case AndroidInput::BUTTON_DS_SQUARE:
+      return GenericInputBinding::Square;
+    case AndroidInput::BUTTON_DS_TRIANGLE:
+      return GenericInputBinding::Triangle;
+    case AndroidInput::BUTTON_DS_START:
+      return GenericInputBinding::Start;
+    case AndroidInput::BUTTON_DS_SELECT:
+      return GenericInputBinding::Select;
     default:
       return GenericInputBinding::Unknown;
   }

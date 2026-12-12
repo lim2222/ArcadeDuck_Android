@@ -34,6 +34,14 @@ public final class VirtualPad {
     public static final int START2 = 20;
     public static final int COIN2 = 21;
 
+    // Separate virtual buttons for the standalone DualShock touch controls.
+    public static final int DS_CROSS = 22;
+    public static final int DS_CIRCLE = 23;
+    public static final int DS_SQUARE = 24;
+    public static final int DS_TRIANGLE = 25;
+    public static final int DS_START = 26;
+    public static final int DS_SELECT = 27;
+
     // Axes.
     public static final int AXIS_LEFT_X = 0;
     public static final int AXIS_LEFT_Y = 1;

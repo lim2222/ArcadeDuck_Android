@@ -487,7 +487,7 @@ public final class TouchControlsView extends View {
         mItemVisible[L3_BUTTON] = (preset == CONTROLLER_DUALSHOCK || custom);
         mItemVisible[R3_BUTTON] = (preset == CONTROLLER_DUALSHOCK || custom);
         // The Analog toggle is the equivalent of the DualShock's Analog button.
-        mItemVisible[ANALOG_BUTTON] = (preset == CONTROLLER_DUALSHOCK || custom);
+        mItemVisible[ANALOG_BUTTON] = (preset == CONTROLLER_DUALSHOCK);
         // Buttons 7/8 only on the full button panels; P2 start/coin are always available.
         final boolean fullPad = (preset == CONTROLLER_STICK || preset == CONTROLLER_TWIN_STICK ||
                                  preset == CONTROLLER_DPAD || preset == CONTROLLER_WHEEL ||
@@ -2327,17 +2327,17 @@ public final class TouchControlsView extends View {
             case R3_BUTTON:
                 return VirtualPad.R3;
             case DS_CROSS:
-                return VirtualPad.BUTTON_1;
+                return VirtualPad.DS_CROSS;
             case DS_CIRCLE:
-                return VirtualPad.BUTTON_2;
+                return VirtualPad.DS_CIRCLE;
             case DS_SQUARE:
-                return VirtualPad.BUTTON_3;
+                return VirtualPad.DS_SQUARE;
             case DS_TRIANGLE:
-                return VirtualPad.BUTTON_4;
+                return VirtualPad.DS_TRIANGLE;
             case DS_START:
-                return VirtualPad.START;
+                return VirtualPad.DS_START;
             case DS_SELECT:
-                return VirtualPad.COIN;
+                return VirtualPad.DS_SELECT;
             case START2:
                 return VirtualPad.START2;
             case COIN2:
