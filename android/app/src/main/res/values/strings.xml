@@ -155,9 +155,8 @@
     <string name="renderer_gl">OpenGL ES</string>
     <string name="renderer_vk">Vulkan</string>
     <string name="renderer_sw">Software</string>
-    <string name="renderer_vk_custom">Vulkan (Custom)</string>
     <string name="section_custom_driver">Custom Vulkan Driver</string>
-    <string name="custom_driver_note">Experimental. Verified on Adreno; other GPUs are untested.</string>
+    <string name="custom_driver_note">Experimental. The selected driver is used automatically by Vulkan. Verified on Adreno; other GPUs are untested.</string>
     <string name="select_driver">Select driver</string>
     <string name="import_driver">Import driver package</string>
     <string name="import_driver_summary">Choose a .zip containing meta.json and the driver library</string>

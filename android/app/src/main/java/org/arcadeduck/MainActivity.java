@@ -905,7 +905,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void applyCustomDriver() {
-        final boolean custom = Prefs.getRenderer(this) == Prefs.RENDERER_VULKAN_CUSTOM;
+        // A selected driver is used automatically by Vulkan; there is no separate mode.
+        final boolean custom = Prefs.getRenderer(this) == Prefs.RENDERER_VULKAN;
         final DriverInfo driver = custom ? DriverStore.getSelected(this) : null;
         final boolean enabled = driver != null;
         final String driverDir =
@@ -924,8 +925,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         //noinspection ResultOfMethodCallIgnored
         marker.delete();
-        if (Prefs.getRenderer(this) == Prefs.RENDERER_VULKAN_CUSTOM) {
-            Prefs.setRenderer(this, Prefs.RENDERER_VULKAN);
+        if (Prefs.getCustomDriverFolder(this) != null) {
+            // Keep Vulkan selected; fall back to the system driver instead.
+            Prefs.setCustomDriverFolder(this, null);
             Toast.makeText(this, R.string.custom_driver_crash, Toast.LENGTH_LONG).show();
         }
     }

@@ -98,8 +98,10 @@ The renderer can load a user-supplied Vulkan driver through libadrenotools. This
 experimental. It has been verified on Adreno (Snapdragon, Adreno 650); Mali, PowerVR and
 other GPUs are unverified. No driver is bundled with the app.
 
-Open **Settings → Custom Vulkan Driver** to import, select or delete a driver, and set
-**Renderer** to **Vulkan (Custom)**. The driver takes effect on the next game launch.
+Open **Settings → Custom Vulkan Driver** to import, select or delete a driver.
+**Renderer → Vulkan** then uses the selected driver automatically, falling back to the
+system Vulkan driver if it cannot be loaded (and to OpenGL ES if Vulkan itself fails).
+The driver takes effect on the next game launch.
 
 ### Driver package format
 

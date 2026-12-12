@@ -128,15 +128,20 @@ public final class Prefs {
     public static int getRenderer(Context context) {
         final Integer override = getOverrideInt("renderer");
         if (override != null)
-            return override;
+            return (override == RENDERER_VULKAN_CUSTOM) ? RENDERER_VULKAN : override;
 
         final SharedPreferences prefs = get(context);
-        if (prefs.contains("renderer"))
-            return prefs.getInt("renderer", RENDERER_OPENGL);
+        if (prefs.contains("renderer")) {
+            final int value = prefs.getInt("renderer", RENDERER_OPENGL);
+            // Older builds exposed a separate "Vulkan (Custom)" choice.
+            return (value == RENDERER_VULKAN_CUSTOM) ? RENDERER_VULKAN : value;
+        }
         return prefs.getBoolean("software_renderer", false) ? RENDERER_SOFTWARE : RENDERER_OPENGL;
     }
 
     public static void setRenderer(Context context, int value) {
+        if (value == RENDERER_VULKAN_CUSTOM)
+            value = RENDERER_VULKAN;
         if (sEditingOverrides) {
             sOverrides.put("renderer", Integer.toString(value));
             return;

@@ -125,8 +125,7 @@ public final class SettingsView extends FrameLayout {
         addSelectRow(emulationCard, getResources().getString(R.string.renderer),
                      new String[]{getResources().getString(R.string.renderer_gl),
                                   getResources().getString(R.string.renderer_vk),
-                                  getResources().getString(R.string.renderer_sw),
-                                  getResources().getString(R.string.renderer_vk_custom)},
+                                  getResources().getString(R.string.renderer_sw)},
                      Prefs.getRenderer(context), index -> Prefs.setRenderer(context, index));
         addDivider(emulationCard);
         addSeekRow(emulationCard, getResources().getString(R.string.resolution_scale), 1, 4,
