@@ -6,42 +6,65 @@ settings and in-game menu backed by the native arcade database.
 
 ## Requirements
 
-- Android SDK with platform 36 (`compileSdk 36`) and matching build-tools
-- JDK 17
-- Gradle 8.13 or newer (the build uses Android Gradle Plugin 8.13.2)
+- Android Studio (with SDK platform 36)
+- Git
+- JDK 17 (Android Studio's bundled JBR works)
 - An `arm64-v8a` device running Android 8.0 (API 26) or newer with OpenGL ES 3.1
   (Vulkan is supported as an alternative renderer on devices that provide it)
 
-## Building
+The Android SDK, NDK and CMake are downloaded automatically by the Android Gradle
+Plugin. The Gradle wrapper is committed, so no Gradle installation is needed.
 
-1. Build the native layer first (Linux/WSL with the NDK, see `scripts/build-android.sh`):
+## Building from source (Android)
+
+1. Clone the repository (a short path such as `C:\ArcadeDuck` avoids Windows long-path
+   problems):
 
    ```sh
-   bash scripts/build-android.sh
+   git clone <repository> ArcadeDuck
    ```
 
-   This produces `build-android/src/arcadeduck-android/libarcadeduck.so`.
-
-2. Point the app at your SDK, either with `ANDROID_HOME` or with `android/local.properties`:
-
-   ```properties
-   sdk.dir=/path/to/Android/Sdk
-   ```
-
-3. Build the APK:
+2. Open the `android/` directory in Android Studio, or build from a terminal:
 
    ```sh
    cd android
-   gradle :app:assembleDebug
+   ./gradlew assembleDebug
    ```
 
-   The APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`.
+   On Windows PowerShell, `.\gradlew.bat assembleDebug` works as well.
 
-4. Install and run on a connected device:
+3. The first build needs internet access: it downloads Gradle, the Android Gradle
+   Plugin, NDK `27.2.12479018`, CMake `3.22.1`, and every third-party dependency
+   (SDL2, zstd, libwebp, libpng, libjpeg-turbo, freetype, cpuinfo, SoundTouch,
+   Shaderc and its SPIR-V dependencies), then builds them from source. Expect roughly
+   30-40 minutes on an 8-core machine. Later builds are incremental (about a minute).
+
+4. The APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`.
+   Install it on a connected device with:
 
    ```sh
    adb install -r android/app/build/outputs/apk/debug/app-debug.apk
    ```
+
+Dependency sources are cached in `build/android-deps`. Delete that directory to force a
+clean dependency download/build. The native object files live in `android/app/.cxx`.
+
+`scripts/build-android.sh` and `scripts/deps/build-dependencies-android.sh` are kept as
+optional manual/WSL build helpers; they are no longer required to build the APK.
+
+### Common errors
+
+- **Path too long (Windows)**: enable long paths (`HKLM\SYSTEM\CurrentControlSet\Control\FileSystem\LongPathsEnabled=1`)
+  or clone to a short path. The dependency sources use `build/android-deps`, but the
+  `.cxx` output tree is still deep.
+- **`gradlew` will not run**: line endings are normalized by `.gitattributes`
+  (`gradlew` LF, `gradlew.bat` CRLF). If your checkout is old, run
+  `git config core.autocrlf` and re-checkout.
+- **NDK/CMake not found**: Android Studio downloads them automatically. If not, install
+  NDK `27.2.12479018` and CMake `3.22.1` from the SDK Manager.
+- **Dependency download fails**: the first build needs access to GitHub,
+  sourceforge, savannah and codeberg. A proxy or offline machine will fail in
+  `FetchContent`.
 
 Then push a ROM folder (for example `adb push roms /sdcard/Download/`), open ArcadeDuck, tap **+**
 and pick the folder. It is scanned in place and its games appear in the library; tap a card to
@@ -56,7 +79,7 @@ boot one. Nothing is copied into app storage.
 - `app/src/main/java/org/arcadeduck/LibraryView.java` – game grid with add-ROM and settings
   actions.
 - `app/src/main/java/org/arcadeduck/GameCoverView.java` – generated gradient covers, or a user
-  image from `filesDir/covers/<game id>.png` (`.jpg`/`.webp` also work).
+  image from `<application folder>/covers/<game id>.png` (`.jpg`/`.webp` also work).
 - `app/src/main/java/org/arcadeduck/SettingsView.java` – audio, display and emulation settings.
 - `app/src/main/java/org/arcadeduck/GameInfo.java` / `Prefs.java` / `Ui.java` – library model,
   persisted settings and the shared design tokens.
@@ -64,15 +87,16 @@ boot one. Nothing is copied into app storage.
   Start and Coin.
 - `app/src/main/java/org/arcadeduck/VirtualPad.java` – button/axis indices shared with
   `src/arcadeduck-android/android_input_source.h`.
-- `app/build.gradle` – packages `libarcadeduck.so` from `build-android/` and the resources from
-  `data/resources/` into the APK.
+- `app/build.gradle` – builds the native layer with `externalNativeBuild` and packages the
+  resources from `data/resources/` into the APK.
 
 ## How it works
 
 - `surfaceChanged()` calls `setSurface()`, `surfaceDestroyed()` calls `clearSurface()`. Both
   block until the render thread has processed the change, as the Android Surface lifecycle
   requires.
-- On first launch the native layer extracts the APK assets into `filesDir/resources`.
+- On first launch the native layer extracts the APK assets into the application data
+  folder's `resources` directory.
 - The ROM folder picker selects a directory. Android 11+ needs "All files access"
   (`MANAGE_EXTERNAL_STORAGE`) to read it; Android 10 and older use the read-storage permission.
 - The library scans that directory (recursively) in place through the native arcade database and
