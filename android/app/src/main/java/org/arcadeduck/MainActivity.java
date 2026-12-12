@@ -134,6 +134,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        final Handler mainHandler = new Handler(getMainLooper());
+        final Context appContext = getApplicationContext();
+        NativeBridge.setHostMessageListener(
+            message -> mainHandler.post(() -> Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()));
+
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         buildLayout();
         hideSystemUi();

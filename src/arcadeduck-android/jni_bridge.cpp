@@ -19,6 +19,10 @@ static constexpr const char* NATIVE_BRIDGE_CLASS = "org/arcadeduck/NativeBridge"
 
 namespace {
 
+JavaVM* s_java_vm = nullptr;
+jclass s_native_bridge_class = nullptr;
+jmethodID s_on_host_message = nullptr;
+
 std::string JStringToStdString(JNIEnv* env, jstring value)
 {
   if (!value)
@@ -39,6 +43,29 @@ jstring StdStringToJString(JNIEnv* env, const std::string& value)
 }
 
 } // namespace
+
+void AndroidHost::ReportHostMessage(const std::string& message)
+{
+  if (!s_java_vm || !s_native_bridge_class || !s_on_host_message)
+    return;
+
+  JNIEnv* env = nullptr;
+  bool attached = false;
+  if (s_java_vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK)
+  {
+    if (s_java_vm->AttachCurrentThread(&env, nullptr) != JNI_OK)
+      return;
+    attached = true;
+  }
+
+  jstring jmessage = env->NewStringUTF(message.c_str());
+  env->CallStaticVoidMethod(s_native_bridge_class, s_on_host_message, jmessage);
+  env->DeleteLocalRef(jmessage);
+  if (env->ExceptionCheck())
+    env->ExceptionClear();
+  if (attached)
+    s_java_vm->DetachCurrentThread();
+}
 
 static jboolean JNI_init(JNIEnv* env, jclass clazz, jstring data_root, jstring resources_root)
 {
@@ -359,6 +386,18 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved)
   const jint result =
     env->RegisterNatives(native_bridge, s_native_methods,
                          static_cast<jint>(sizeof(s_native_methods) / sizeof(s_native_methods[0])));
+  if (result != JNI_OK)
+  {
+    env->DeleteLocalRef(native_bridge);
+    return JNI_ERR;
+  }
+
+  s_java_vm = vm;
+  s_native_bridge_class = static_cast<jclass>(env->NewGlobalRef(native_bridge));
+  s_on_host_message = env->GetStaticMethodID(native_bridge, "onHostMessage", "(Ljava/lang/String;)V");
   env->DeleteLocalRef(native_bridge);
-  return (result == JNI_OK) ? JNI_VERSION_1_6 : JNI_ERR;
+  if (!s_on_host_message)
+    return JNI_ERR;
+
+  return JNI_VERSION_1_6;
 }

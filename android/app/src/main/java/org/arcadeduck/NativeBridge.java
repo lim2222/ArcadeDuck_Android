@@ -18,6 +18,25 @@ public final class NativeBridge {
         System.loadLibrary("arcadeduck");
     }
 
+    /** Receives messages the native layer wants to show in the UI. */
+    public interface HostMessageListener {
+        void onHostMessage(String message);
+    }
+
+    private static volatile HostMessageListener sHostMessageListener;
+
+    public static void setHostMessageListener(HostMessageListener listener) {
+        sHostMessageListener = listener;
+    }
+
+    /** Called from JNI_OnLoad()-registered native code. Keep the name and signature. */
+    @SuppressWarnings("unused")
+    private static void onHostMessage(String message) {
+        final HostMessageListener listener = sHostMessageListener;
+        if (listener != null)
+            listener.onHostMessage(message);
+    }
+
     private NativeBridge() {}
 
     /**

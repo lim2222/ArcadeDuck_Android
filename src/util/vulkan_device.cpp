@@ -178,6 +178,15 @@ VkInstance VulkanDevice::CreateVulkanInstance(const WindowInfo& wi, OptionalExte
   instance_create_info.pApplicationInfo = &app_info;
   instance_create_info.enabledExtensionCount = static_cast<uint32_t>(enabled_extensions.size());
   instance_create_info.ppEnabledExtensionNames = enabled_extensions.data();
+
+  std::string enabled_extension_list;
+  for (const char* name : enabled_extensions)
+  {
+    if (!enabled_extension_list.empty())
+      enabled_extension_list.append(", ");
+    enabled_extension_list.append(name);
+  }
+  INFO_LOG("Enabled instance extensions: {}", enabled_extension_list);
   instance_create_info.enabledLayerCount = 0;
   instance_create_info.ppEnabledLayerNames = nullptr;
 
@@ -621,6 +630,15 @@ bool VulkanDevice::CreateDevice(VkSurfaceKHR surface, bool enable_validation_lay
 
   device_info.enabledExtensionCount = static_cast<uint32_t>(enabled_extensions.size());
   device_info.ppEnabledExtensionNames = enabled_extensions.data();
+
+  std::string enabled_device_extension_list;
+  for (const char* name : enabled_extensions)
+  {
+    if (!enabled_device_extension_list.empty())
+      enabled_device_extension_list.append(", ");
+    enabled_device_extension_list.append(name);
+  }
+  INFO_LOG("Enabled device extensions: {}", enabled_device_extension_list);
 
   // Check for required features before creating.
   VkPhysicalDeviceFeatures available_features;
@@ -1470,6 +1488,12 @@ void VulkanDevice::DoPresent(VulkanSwapChain* present_swap_chain)
     // VK_ERROR_OUT_OF_DATE_KHR is not fatal, just means we need to recreate our swap chain.
     if (res == VK_ERROR_OUT_OF_DATE_KHR)
       ResizeWindow(0, 0, m_window_info.surface_scale);
+    else if (res == VK_ERROR_SURFACE_LOST_KHR)
+    {
+      WARNING_LOG("Surface lost on present, recreating");
+      if (!m_swap_chain->RecreateSurface(m_window_info))
+        LOG_VULKAN_ERROR(res, "Failed to recreate surface after present: ");
+    }
     else
       LOG_VULKAN_ERROR(res, "vkQueuePresentKHR failed: ");
 
@@ -2300,6 +2324,15 @@ bool VulkanDevice::UpdateWindow()
   if (m_window_info.IsSurfaceless())
     return true;
 
+  if (m_window_info.surface_width == 0 || m_window_info.surface_height == 0)
+  {
+    // Backgrounded/minimized: keep no swap chain around until a real surface returns.
+    WARNING_LOG("Window surface is {}x{}, suspending rendering", m_window_info.surface_width,
+                m_window_info.surface_height);
+    m_swap_chain.reset();
+    return true;
+  }
+
   // make sure previous frames are presented
   if (InRenderPass())
     EndRenderPass();
@@ -2369,22 +2402,24 @@ std::string VulkanDevice::GetDriverInfo() const
   std::string ret;
   const u32 api_version = m_device_properties.apiVersion;
   const u32 driver_version = m_device_properties.driverVersion;
+  const u32 vendor_id = m_device_properties.vendorID;
   if (m_optional_extensions.vk_khr_driver_properties)
   {
     const VkPhysicalDeviceDriverProperties& props = m_device_driver_properties;
-    ret = fmt::format(
-      "Driver {}.{}.{}\nVulkan {}.{}.{}\nConformance Version {}.{}.{}.{}\n{}\n{}\n{}", VK_VERSION_MAJOR(driver_version),
-      VK_VERSION_MINOR(driver_version), VK_VERSION_PATCH(driver_version), VK_API_VERSION_MAJOR(api_version),
-      VK_API_VERSION_MINOR(api_version), VK_API_VERSION_PATCH(api_version), props.conformanceVersion.major,
-      props.conformanceVersion.minor, props.conformanceVersion.subminor, props.conformanceVersion.patch,
-      props.driverInfo, props.driverName, m_device_properties.deviceName);
+    ret = fmt::format("Driver {}.{}.{}\nVendor ID 0x{:04X}\nVulkan {}.{}.{}\nConformance Version {}.{}.{}.{}\n{}\n{}\n{}",
+                      VK_VERSION_MAJOR(driver_version), VK_VERSION_MINOR(driver_version),
+                      VK_VERSION_PATCH(driver_version), vendor_id, VK_API_VERSION_MAJOR(api_version),
+                      VK_API_VERSION_MINOR(api_version), VK_API_VERSION_PATCH(api_version),
+                      props.conformanceVersion.major, props.conformanceVersion.minor,
+                      props.conformanceVersion.subminor, props.conformanceVersion.patch, props.driverInfo,
+                      props.driverName, m_device_properties.deviceName);
   }
   else
   {
-    ret =
-      fmt::format("Driver {}.{}.{}\nVulkan {}.{}.{}\n{}", VK_VERSION_MAJOR(driver_version),
-                  VK_VERSION_MINOR(driver_version), VK_VERSION_PATCH(driver_version), VK_API_VERSION_MAJOR(api_version),
-                  VK_API_VERSION_MINOR(api_version), VK_API_VERSION_PATCH(api_version), m_device_properties.deviceName);
+    ret = fmt::format("Driver {}.{}.{}\nVendor ID 0x{:04X}\nVulkan {}.{}.{}\n{}", VK_VERSION_MAJOR(driver_version),
+                      VK_VERSION_MINOR(driver_version), VK_VERSION_PATCH(driver_version), vendor_id,
+                      VK_API_VERSION_MAJOR(api_version), VK_API_VERSION_MINOR(api_version),
+                      VK_API_VERSION_PATCH(api_version), m_device_properties.deviceName);
   }
 
   return ret;

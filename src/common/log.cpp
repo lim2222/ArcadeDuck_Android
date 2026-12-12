@@ -15,6 +15,9 @@
 
 #if defined(_WIN32)
 #include "windows_headers.h"
+#elif defined(__ANDROID__)
+#include <android/log.h>
+#include <unistd.h>
 #else
 #include <unistd.h>
 #endif
@@ -272,6 +275,17 @@ void Log::ConsoleOutputLogCallback(void* pUserParam, const char* channelName, co
                               WriteConsoleW(hOutput, message.data(), static_cast<DWORD>(message.length()),
                                             &chars_written, nullptr);
                             });
+#elif defined(__ANDROID__)
+  FormatLogMessageAndPrint(channelName, functionName, level, message, s_console_output_timestamps, true, true,
+                           [level](std::string_view message) {
+                             const int priority = (level <= LOGLEVEL_ERROR)   ? ANDROID_LOG_ERROR :
+                                                  (level == LOGLEVEL_WARNING) ? ANDROID_LOG_WARN :
+                                                  (level == LOGLEVEL_INFO)    ? ANDROID_LOG_INFO :
+                                                  (level == LOGLEVEL_VERBOSE) ? ANDROID_LOG_VERBOSE :
+                                                                                ANDROID_LOG_DEBUG;
+                             __android_log_print(priority, "ArcadeDuck", "%.*s", static_cast<int>(message.size()),
+                                                 message.data());
+                           });
 #else
   FormatLogMessageAndPrint(channelName, functionName, level, message, s_console_output_timestamps, true, true,
                            [level](std::string_view message) {

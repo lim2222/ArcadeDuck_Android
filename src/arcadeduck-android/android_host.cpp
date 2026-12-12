@@ -299,7 +299,8 @@ static void InstallDefaultSettings()
   // the device cannot create a GLES hardware renderer.
   si.SetStringValue("GPU", "Renderer", Settings::GetRendererName(GPURenderer::HardwareOpenGL));
   si.SetBoolValue("GPU", "DisableShaderCache", true);
-  si.SetBoolValue("Logging", "LogToConsole", false);
+  // The console sink is routed to __android_log_print(), so logcat shows the same log as the file.
+  si.SetBoolValue("Logging", "LogToConsole", true);
   si.SetBoolValue("Logging", "LogToFile", true);
   si.SetStringValue("Logging", "LogLevel", Settings::GetLogLevelName(LOGLEVEL_INFO));
   si.SetBoolValue("Main", "ApplyGameSettings", false);
@@ -941,9 +942,15 @@ void Host::ReportFatalError(std::string_view title, std::string_view message)
 void Host::ReportErrorAsync(std::string_view title, std::string_view message)
 {
   if (!title.empty() && !message.empty())
+  {
     ERROR_LOG("ReportErrorAsync: {}: {}", title, message);
+    AndroidHost::ReportHostMessage(fmt::format("{}: {}", title, message));
+  }
   else if (!message.empty())
+  {
     ERROR_LOG("ReportErrorAsync: {}", message);
+    AndroidHost::ReportHostMessage(std::string(message));
+  }
 }
 
 bool Host::ConfirmMessage(std::string_view title, std::string_view message)

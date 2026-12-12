@@ -39,6 +39,9 @@ ANativeWindow* GetNativeWindow();
 /// Returns the last boot error string.
 const std::string& GetLastError();
 
+/// Sends a message to the Java UI. Implemented in jni_bridge.cpp.
+void ReportHostMessage(const std::string& message);
+
 /// Boots an arcade ROM archive on the emulation thread. Blocking.
 bool BootArcade(const std::string& rom_path);
 

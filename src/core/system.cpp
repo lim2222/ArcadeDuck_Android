@@ -2253,12 +2253,46 @@ bool System::Initialize(bool force_software_renderer, u32 ram_size, Error* error
 
   CPU::CodeCache::Initialize();
 
-  if (!CreateGPU(force_software_renderer ? GPURenderer::Software : g_settings.gpu_renderer, false, error))
+  const GPURenderer requested_renderer =
+    force_software_renderer ? GPURenderer::Software : g_settings.gpu_renderer;
+#ifdef __ANDROID__
+  bool gpu_created = CreateGPU(requested_renderer, false, error);
+  if (!gpu_created && requested_renderer == GPURenderer::HardwareVulkan)
+  {
+    // Vulkan is preferred, but GLES is the usable fallback on Android. This only affects
+    // the current boot; the saved renderer setting is left untouched.
+    const std::string vulkan_error = error ? error->GetDescription() : std::string();
+    WARNING_LOG("Vulkan initialization failed ({}), trying OpenGL ES", vulkan_error);
+
+    Error gl_error;
+    gpu_created = CreateGPU(GPURenderer::HardwareOpenGL, false, &gl_error);
+    if (gpu_created)
+    {
+      Host::ReportErrorAsync("Renderer fallback",
+                             fmt::format("Vulkan initialization failed, using OpenGL ES. {}",
+                                         vulkan_error));
+    }
+    else if (error)
+    {
+      Error::SetStringFmt(error, "Vulkan failed: {}\nOpenGL ES failed: {}", vulkan_error,
+                          gl_error.GetDescription());
+    }
+  }
+
+  if (!gpu_created)
   {
     Bus::Shutdown();
     CPU::Shutdown();
     return false;
   }
+#else
+  if (!CreateGPU(requested_renderer, false, error))
+  {
+    Bus::Shutdown();
+    CPU::Shutdown();
+    return false;
+  }
+#endif
 
   GTE::UpdateAspectRatio();
 
@@ -2860,6 +2894,16 @@ bool System::CreateGPU(GPURenderer renderer, bool is_switching, Error* error)
 
   if (!g_gpu)
   {
+#ifdef __ANDROID__
+    // Android retries with GLES at the boot site. Do not silently drop to software:
+    // arcade games are not playable with it.
+    if (renderer != GPURenderer::Software)
+    {
+      ERROR_LOG("Failed to initialize {} renderer", Settings::GetRendererName(renderer));
+      return false;
+    }
+#endif
+
     ERROR_LOG("Failed to initialize {} renderer, falling back to software renderer",
               Settings::GetRendererName(renderer));
     Host::AddOSDMessage(
