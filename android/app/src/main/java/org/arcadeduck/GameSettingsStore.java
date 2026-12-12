@@ -45,9 +45,37 @@ public final class GameSettingsStore {
         return new File(getDirectory(context), name + ".ini");
     }
 
+    /** Older PS1 builds keyed the INI by the disc file name instead of the full path. */
+    private static String[] getLegacyIds(String gameId) {
+        if (gameId == null || !gameId.startsWith("ps1:"))
+            return new String[0];
+
+        final int slash = Math.max(gameId.lastIndexOf('/'), gameId.lastIndexOf('\\'));
+        if (slash < 0 || (slash + 1) >= gameId.length())
+            return new String[0];
+
+        final String filename = gameId.substring(slash + 1);
+        final String withExtension = "ps1:" + filename;
+        final int dot = filename.lastIndexOf('.');
+        if (dot > 0) {
+            final String withoutExtension = "ps1:" + filename.substring(0, dot);
+            if (!withoutExtension.equals(withExtension))
+                return new String[]{withoutExtension, withExtension};
+        }
+        return new String[]{withExtension};
+    }
+
     public static Map<String, String> load(Context context, String gameId) {
         final Map<String, String> values = new HashMap<>();
-        final File file = getFile(context, gameId);
+        // Oldest keys first, then the current full-path file wins.
+        for (String legacy : getLegacyIds(gameId))
+            values.putAll(loadFile(getFile(context, legacy)));
+        values.putAll(loadFile(getFile(context, gameId)));
+        return values;
+    }
+
+    private static Map<String, String> loadFile(File file) {
+        final Map<String, String> values = new HashMap<>();
         if (!file.isFile())
             return values;
 
