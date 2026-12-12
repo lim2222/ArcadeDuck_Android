@@ -46,7 +46,7 @@ public final class TouchControlsView extends View {
         void onControlSelectedForMapping(int button);
     }
 
-    private static final int NUM_CONTROLS = 32;
+    private static final int NUM_CONTROLS = 38;
     private static final int STICK = 12;
     private static final int TATACON = 13;
     private static final int LIGHTGUN = 14;
@@ -67,6 +67,13 @@ public final class TouchControlsView extends View {
     private static final int L3_BUTTON = 29;
     private static final int R3_BUTTON = 30;
     private static final int ANALOG_BUTTON = 31;
+    // DualShock-specific controls, separate from the generic arcade buttons.
+    private static final int DS_CROSS = 32;
+    private static final int DS_CIRCLE = 33;
+    private static final int DS_SQUARE = 34;
+    private static final int DS_TRIANGLE = 35;
+    private static final int DS_START = 36;
+    private static final int DS_SELECT = 37;
     private static final float STEER_MAX_ROTATION_DEGREES = 90.0f;
     private static final long LIGHTGUN_LONG_PRESS_MS = 300L;
     private static final float STICK_DEADZONE = 0.12f;
@@ -241,6 +248,18 @@ public final class TouchControlsView extends View {
             return "R3";
         if (button == ANALOG_BUTTON)
             return "ANALOG";
+        if (button == DS_CROSS)
+            return "\u2715";
+        if (button == DS_CIRCLE)
+            return "\u25CB";
+        if (button == DS_SQUARE)
+            return "\u25A1";
+        if (button == DS_TRIANGLE)
+            return "\u25B3";
+        if (button == DS_START)
+            return "START";
+        if (button == DS_SELECT)
+            return "SELECT";
 
         switch (button) {
             case VirtualPad.UP:
@@ -338,6 +357,18 @@ public final class TouchControlsView extends View {
                 return "L3";
             case R3_BUTTON:
                 return "R3";
+            case DS_CROSS:
+                return "DS Cross";
+            case DS_CIRCLE:
+                return "DS Circle";
+            case DS_SQUARE:
+                return "DS Square";
+            case DS_TRIANGLE:
+                return "DS Triangle";
+            case DS_START:
+                return "DS Start";
+            case DS_SELECT:
+                return "DS Select";
             default:
                 return "Button " + (button - VirtualPad.BUTTON_1 + 1);
         }
@@ -439,6 +470,10 @@ public final class TouchControlsView extends View {
             mItemVisible[i] = true;
 
         final boolean custom = (preset == CONTROLLER_CUSTOM);
+        // The separate DualShock buttons belong to the custom layout; the DS preset
+        // keeps its labeled generic buttons.
+        for (int i = DS_CROSS; i <= DS_SELECT; i++)
+            mItemVisible[i] = custom;
         // The aiming surface only belongs to the light gun and custom presets.
         mItemVisible[LIGHTGUN] = (preset == CONTROLLER_LIGHTGUN || custom);
         // Driving controls belong to the steering wheel and custom presets.
@@ -674,8 +709,8 @@ public final class TouchControlsView extends View {
                        (group >= VirtualPad.BUTTON_1 && group <= VirtualPad.BUTTON_6);
 
             case CONTROLLER_LIGHTGUN:
-                // The aiming surface must not be moved, or the crosshair would be off.
-                return group == VirtualPad.START || group == VirtualPad.COIN;
+                // Selectable (so it can be seen in the editor), but dragging it is ignored.
+                return group == VirtualPad.START || group == VirtualPad.COIN || group == LIGHTGUN;
 
             case CONTROLLER_WHEEL:
                 return group == DRIVE_STEER || group == PEDAL_BRAKE || group == PEDAL_ACCEL ||
@@ -1094,6 +1129,22 @@ public final class TouchControlsView extends View {
             mNormX[ANALOG_BUTTON] = 0.50f;
             mNormY[ANALOG_BUTTON] = 0.70f;
             mItemScale[ANALOG_BUTTON] = getDefaultItemScale();
+
+            // Separate DualShock buttons for the custom layout.
+            mNormX[DS_CROSS] = 0.82f;
+            mNormY[DS_CROSS] = 0.58f;
+            mNormX[DS_CIRCLE] = 0.90f;
+            mNormY[DS_CIRCLE] = 0.50f;
+            mNormX[DS_SQUARE] = 0.74f;
+            mNormY[DS_SQUARE] = 0.50f;
+            mNormX[DS_TRIANGLE] = 0.82f;
+            mNormY[DS_TRIANGLE] = 0.42f;
+            mNormX[DS_START] = 0.46f;
+            mNormY[DS_START] = 0.08f;
+            mNormX[DS_SELECT] = 0.54f;
+            mNormY[DS_SELECT] = 0.08f;
+            for (int i = DS_CROSS; i <= DS_SELECT; i++)
+                mItemScale[i] = getDefaultItemScale();
             mNormX[START2] = mNormX[VirtualPad.START] - 0.12f;
             mNormY[START2] = mNormY[VirtualPad.START];
             mItemScale[START2] = getDefaultItemScale();
@@ -1195,7 +1246,7 @@ public final class TouchControlsView extends View {
             final float cx = mNormX[i] * width;
             final float cy = mNormY[i] * height;
             if (i == EXTRA_BUTTON_7 || i == EXTRA_BUTTON_8 || i == L3_BUTTON || i == R3_BUTTON ||
-                i == ANALOG_BUTTON) {
+                i == ANALOG_BUTTON || (i >= DS_CROSS && i <= DS_TRIANGLE)) {
                 control.circle = true;
                 final float circleRadius = dp(30) * scale * itemScale;
                 control.bounds.set(cx - circleRadius, cy - circleRadius, cx + circleRadius, cy + circleRadius);
@@ -1210,8 +1261,9 @@ public final class TouchControlsView extends View {
                 control.textSize = dp(20) * scale * Math.max(itemScale, 0.5f);
             } else {
                 control.circle = false;
-                final float halfW = ((i == START2 || i == COIN2) ? dp(46) : dp(34)) * scale * itemScale;
-                final float halfH = ((i == START2 || i == COIN2) ? dp(20) : dp(18)) * scale * itemScale;
+                final boolean wide = (i == START2 || i == COIN2 || i == DS_START || i == DS_SELECT);
+                final float halfW = (wide ? dp(46) : dp(34)) * scale * itemScale;
+                final float halfH = (wide ? dp(20) : dp(18)) * scale * itemScale;
                 control.bounds.set(cx - halfW, cy - halfH, cx + halfW, cy + halfH);
                 control.cornerRadius = halfH;
                 control.textSize = dp(11) * scale * Math.max(itemScale, 0.5f);
@@ -1902,6 +1954,11 @@ public final class TouchControlsView extends View {
                     if (button == null)
                         continue;
 
+                    // The light gun aiming surface must stay full-screen, or the crosshair
+                    // no longer matches where the user aims.
+                    if (button == LIGHTGUN)
+                        continue;
+
                     final float[] offset = mEditPointerOffsets.get(pointerId);
                     mNormX[button] = clamp((event.getX(i) - offset[0]) / getWidth(), 0.02f, 0.98f);
                     mNormY[button] = clamp((event.getY(i) - offset[1]) / getHeight(), 0.02f, 0.98f);
@@ -1938,7 +1995,8 @@ public final class TouchControlsView extends View {
     private static final int[] EXTRA_CONTROLS = {TEST,          SERVICE,   EXTRA_BUTTON_7, EXTRA_BUTTON_8,
                                                  START2,        COIN2,     DANCE_LEFT,    DANCE_DOWN,
                                                  DANCE_UP,      DANCE_RIGHT, L3_BUTTON,  R3_BUTTON,
-                                                 ANALOG_BUTTON};
+                                                 ANALOG_BUTTON, DS_CROSS,    DS_CIRCLE,  DS_SQUARE,
+                                                 DS_TRIANGLE,   DS_START,    DS_SELECT};
 
     /** Controls that hold a plain virtual-pad button, including the operator switches. */
     private static final int[] BUTTON_CONTROLS = {
@@ -1947,7 +2005,8 @@ public final class TouchControlsView extends View {
         TEST,                SERVICE,             EXTRA_BUTTON_7,      EXTRA_BUTTON_8,
         START2,              COIN2,               DANCE_LEFT,          DANCE_DOWN,
         DANCE_UP,            DANCE_RIGHT,         L3_BUTTON,           R3_BUTTON,
-        ANALOG_BUTTON,
+        ANALOG_BUTTON,       DS_CROSS,            DS_CIRCLE,           DS_SQUARE,
+        DS_TRIANGLE,         DS_START,            DS_SELECT,
     };
 
     /** Presses/releases the buttons needed for a pointer's desired mask. */
@@ -2267,6 +2326,18 @@ public final class TouchControlsView extends View {
                 return VirtualPad.L3;
             case R3_BUTTON:
                 return VirtualPad.R3;
+            case DS_CROSS:
+                return VirtualPad.BUTTON_1;
+            case DS_CIRCLE:
+                return VirtualPad.BUTTON_2;
+            case DS_SQUARE:
+                return VirtualPad.BUTTON_3;
+            case DS_TRIANGLE:
+                return VirtualPad.BUTTON_4;
+            case DS_START:
+                return VirtualPad.START;
+            case DS_SELECT:
+                return VirtualPad.COIN;
             case START2:
                 return VirtualPad.START2;
             case COIN2:
@@ -2346,7 +2417,7 @@ public final class TouchControlsView extends View {
         // Small controls first: the drum covers a large area and must not steal
         // touches from buttons placed on top of it.
         for (int i = mControls.length - 1; i >= 0; i--) {
-            if (i == TATACON || i == LIGHTGUN || i == DRIVE_STEER || !isEditable(i))
+            if (i == TATACON || i == DRIVE_STEER || !isEditable(i))
                 continue;
 
             final Control control = mControls[i];
