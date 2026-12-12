@@ -141,7 +141,7 @@ public final class SetupView extends FrameLayout {
 
         final int generation = ++addBiosListGeneration;
         new Thread(() -> {
-            final String[] images = ArcadeDuckNative.listBiosImages(folder);
+            final String[] images = NativeBridge.listBiosImages(folder);
             post(() -> {
                 if (generation == addBiosListGeneration)
                     showBiosImages(images);

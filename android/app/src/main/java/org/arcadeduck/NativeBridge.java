@@ -9,16 +9,16 @@ import android.view.Surface;
 /**
  * Thin Java binding for libarcadeduck.so.
  *
- * <p>The native methods are implemented in {@code src/arcadeduck-android/jni_bridge.cpp}. Keep
- * the names and signatures in sync with the JNI entry points there; adding an overload would
- * change the exported symbol name.
+ * <p>The native methods are implemented in {@code src/arcadeduck-android/jni_bridge.cpp} and
+ * registered by name from {@code JNI_OnLoad()}. If this class is renamed or moved, update the
+ * {@code NATIVE_BRIDGE_CLASS} constant there as well.
  */
-public final class ArcadeDuckNative {
+public final class NativeBridge {
     static {
         System.loadLibrary("arcadeduck");
     }
 
-    private ArcadeDuckNative() {}
+    private NativeBridge() {}
 
     /**
      * Initializes the emulator and starts its CPU thread. Resources are expected to be present

@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 lim2222
 // SPDX-License-Identifier: GPL-3.0
 //
-// JNI entry points for libarcadeduck.so. The Java/Kotlin side is expected to
-// declare a class named org.arcadeduck.ArcadeDuckNative with static native
-// methods matching the names below.
+// JNI entry points for libarcadeduck.so. They are registered by name from
+// JNI_OnLoad(), so the Kotlin/Java class can be renamed without touching every
+// function here.
 
 #include "android_host.h"
 #include "android_game_library.h"
@@ -12,6 +12,10 @@
 #include <jni.h>
 
 #include <string>
+#include <vector>
+
+// The only place the Java/Kotlin class path is written.
+static constexpr const char* NATIVE_BRIDGE_CLASS = "org/arcadeduck/NativeBridge";
 
 namespace {
 
@@ -36,146 +40,117 @@ jstring StdStringToJString(JNIEnv* env, const std::string& value)
 
 } // namespace
 
-// JNI_OnLoad is provided by SDL2's Android core, which is linked statically.
-// It caches the JavaVM and registers SDL's Java methods; defining our own here
-// would be a duplicate symbol.
-
-extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_init(JNIEnv* env, jclass clazz,
-                                                                                jstring data_root,
-                                                                                jstring resources_root)
+static jboolean JNI_init(JNIEnv* env, jclass clazz, jstring data_root, jstring resources_root)
 {
   AndroidHost::SetFolders(JStringToStdString(env, data_root), JStringToStdString(env, resources_root));
   return AndroidHost::Initialize() ? JNI_TRUE : JNI_FALSE;
 }
 
-extern "C" JNIEXPORT jboolean JNICALL
-Java_org_arcadeduck_ArcadeDuckNative_initWithAssets(JNIEnv* env, jclass clazz, jstring data_root,
-                                                    jstring resources_root, jobject asset_manager)
+static jboolean JNI_initWithAssets(JNIEnv* env, jclass clazz, jstring data_root, jstring resources_root,
+                                   jobject asset_manager)
 {
   AndroidHost::SetFolders(JStringToStdString(env, data_root), JStringToStdString(env, resources_root));
   AndroidHost::SetAssetManager(env, asset_manager);
   return AndroidHost::Initialize() ? JNI_TRUE : JNI_FALSE;
 }
 
-extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_bootArcade(JNIEnv* env, jclass clazz,
-                                                                                      jstring rom_path)
+static jboolean JNI_bootArcade(JNIEnv* env, jclass clazz, jstring rom_path)
 {
   return AndroidHost::BootArcade(JStringToStdString(env, rom_path)) ? JNI_TRUE : JNI_FALSE;
 }
 
-extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_stop(JNIEnv* env, jclass clazz)
+static void JNI_stop(JNIEnv* env, jclass clazz)
 {
   AndroidHost::Stop();
 }
 
-extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_shutdown(JNIEnv* env, jclass clazz)
+static void JNI_shutdown(JNIEnv* env, jclass clazz)
 {
   AndroidHost::Shutdown();
 }
 
-extern "C" JNIEXPORT jint JNICALL Java_org_arcadeduck_ArcadeDuckNative_setSurface(JNIEnv* env, jclass clazz,
-                                                                              jobject surface, jint width,
-                                                                              jint height)
+static jint JNI_setSurface(JNIEnv* env, jclass clazz, jobject surface, jint width, jint height)
 {
   ANativeWindow* window = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
   return static_cast<jint>(AndroidHost::SetNativeWindow(window, static_cast<u32>(width), static_cast<u32>(height)));
 }
 
-extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_clearSurface(JNIEnv* env, jclass clazz,
-                                                                                  jint generation)
+static void JNI_clearSurface(JNIEnv* env, jclass clazz, jint generation)
 {
   AndroidHost::ClearNativeWindow(static_cast<u32>(generation));
 }
 
-extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setButton(JNIEnv* env, jclass clazz,
-                                                                               jint button, jboolean pressed)
+static void JNI_setButton(JNIEnv* env, jclass clazz, jint button, jboolean pressed)
 {
   AndroidInput::PushButtonEvent(static_cast<u32>(button), pressed == JNI_TRUE);
 }
 
-extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setAxis(JNIEnv* env, jclass clazz, jint axis,
-                                                                             jfloat value)
+static void JNI_setAxis(JNIEnv* env, jclass clazz, jint axis, jfloat value)
 {
   AndroidInput::PushAxisEvent(static_cast<u32>(axis), value);
 }
 
-extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_releaseAllInputs(JNIEnv* env, jclass clazz)
+static void JNI_releaseAllInputs(JNIEnv* env, jclass clazz)
 {
   AndroidInput::ReleaseAllEvents();
 }
 
-extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setPaused(JNIEnv* env, jclass clazz,
-                                                                               jboolean paused)
+static void JNI_setPaused(JNIEnv* env, jclass clazz, jboolean paused)
 {
   AndroidHost::SetPaused(paused == JNI_TRUE);
 }
 
-extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setVolume(JNIEnv* env, jclass clazz,
-                                                                               jint volume)
+static void JNI_setVolume(JNIEnv* env, jclass clazz, jint volume)
 {
   AndroidHost::SetVolume(volume);
 }
 
-extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setMuted(JNIEnv* env, jclass clazz,
-                                                                              jboolean muted)
+static void JNI_setMuted(JNIEnv* env, jclass clazz, jboolean muted)
 {
   AndroidHost::SetMuted(muted == JNI_TRUE);
 }
 
-extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_saveState(JNIEnv* env, jclass clazz,
-                                                                                   jint slot)
+static jboolean JNI_saveState(JNIEnv* env, jclass clazz, jint slot)
 {
   return AndroidHost::SaveState(slot) ? JNI_TRUE : JNI_FALSE;
 }
 
-extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_loadState(JNIEnv* env, jclass clazz,
-                                                                                   jint slot)
+static jboolean JNI_loadState(JNIEnv* env, jclass clazz, jint slot)
 {
   return AndroidHost::LoadState(slot) ? JNI_TRUE : JNI_FALSE;
 }
 
-extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setRendererPreference(
-  JNIEnv* env, jclass clazz, jint renderer)
+static void JNI_setRendererPreference(JNIEnv* env, jclass clazz, jint renderer)
 {
   AndroidHost::SetRendererPreference(renderer);
 }
 
-extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setResolutionScale(JNIEnv* env, jclass clazz,
-                                                                                        jint scale)
+static void JNI_setResolutionScale(JNIEnv* env, jclass clazz, jint scale)
 {
   AndroidHost::SetResolutionScale(scale);
 }
 
-extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setDisplayAlignment(JNIEnv* env,
-                                                                                          jclass clazz,
-                                                                                          jboolean top)
+static void JNI_setDisplayAlignment(JNIEnv* env, jclass clazz, jboolean top)
 {
   AndroidHost::SetDisplayAlignment(top == JNI_TRUE);
 }
 
-extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setPointerPosition(JNIEnv* env,
-                                                                                          jclass clazz,
-                                                                                          jfloat x, jfloat y)
+static void JNI_setPointerPosition(JNIEnv* env, jclass clazz, jfloat x, jfloat y)
 {
   AndroidHost::SetPointerPosition(x, y);
 }
 
-extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setDisplayAspectRatio(JNIEnv* env,
-                                                                                            jclass clazz,
-                                                                                            jint index)
+static void JNI_setDisplayAspectRatio(JNIEnv* env, jclass clazz, jint index)
 {
   AndroidHost::SetDisplayAspectRatio(index);
 }
 
-extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setBiosFolder(JNIEnv* env, jclass clazz,
-                                                                                    jstring path)
+static void JNI_setBiosFolder(JNIEnv* env, jclass clazz, jstring path)
 {
   AndroidHost::SetBiosFolder(JStringToStdString(env, path));
 }
 
-extern "C" JNIEXPORT jobjectArray JNICALL Java_org_arcadeduck_ArcadeDuckNative_listBiosImages(JNIEnv* env,
-                                                                                              jclass clazz,
-                                                                                              jstring folder)
+static jobjectArray JNI_listBiosImages(JNIEnv* env, jclass clazz, jstring folder)
 {
   const std::vector<std::string> images = AndroidHost::ListBiosImages(JStringToStdString(env, folder));
 
@@ -191,28 +166,22 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_org_arcadeduck_ArcadeDuckNative_l
   return result;
 }
 
-extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setBiosImage(JNIEnv* env, jclass clazz,
-                                                                                   jint region,
-                                                                                   jstring filename)
+static void JNI_setBiosImage(JNIEnv* env, jclass clazz, jint region, jstring filename)
 {
   AndroidHost::SetBiosImage(region, JStringToStdString(env, filename));
 }
 
-extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setMemoryCardPaths(JNIEnv* env, jclass clazz,
-                                                                                          jstring slot1,
-                                                                                          jstring slot2)
+static void JNI_setMemoryCardPaths(JNIEnv* env, jclass clazz, jstring slot1, jstring slot2)
 {
   AndroidHost::SetMemoryCardPaths(JStringToStdString(env, slot1), JStringToStdString(env, slot2));
 }
 
-extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setPadMode(JNIEnv* env, jclass clazz,
-                                                                                  jint mode)
+static void JNI_setPadMode(JNIEnv* env, jclass clazz, jint mode)
 {
   AndroidHost::SetPadMode(mode);
 }
 
-extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setCoreSettings(JNIEnv* env, jclass clazz,
-                                                                                        jobjectArray records)
+static void JNI_setCoreSettings(JNIEnv* env, jclass clazz, jobjectArray records)
 {
   std::vector<std::string> values;
   const jsize count = records ? env->GetArrayLength(records) : 0;
@@ -227,15 +196,12 @@ extern "C" JNIEXPORT void JNICALL Java_org_arcadeduck_ArcadeDuckNative_setCoreSe
   AndroidHost::SetCoreSettings(values);
 }
 
-extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_createMemoryCard(JNIEnv* env, jclass clazz,
-                                                                                            jstring path)
+static jboolean JNI_createMemoryCard(JNIEnv* env, jclass clazz, jstring path)
 {
   return AndroidHost::CreateMemoryCardFile(JStringToStdString(env, path)) ? JNI_TRUE : JNI_FALSE;
 }
 
-extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_importMemoryCard(JNIEnv* env, jclass clazz,
-                                                                                            jstring source,
-                                                                                            jstring destination)
+static jboolean JNI_importMemoryCard(JNIEnv* env, jclass clazz, jstring source, jstring destination)
 {
   return AndroidHost::ImportMemoryCardFile(JStringToStdString(env, source),
                                            JStringToStdString(env, destination)) ?
@@ -243,14 +209,12 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_impor
            JNI_FALSE;
 }
 
-extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_validateMemoryCard(JNIEnv* env, jclass clazz,
-                                                                                              jstring path)
+static jboolean JNI_validateMemoryCard(JNIEnv* env, jclass clazz, jstring path)
 {
   return AndroidHost::ValidateMemoryCardFile(JStringToStdString(env, path)) ? JNI_TRUE : JNI_FALSE;
 }
 
-extern "C" JNIEXPORT jobjectArray JNICALL Java_org_arcadeduck_ArcadeDuckNative_getArcadeInputTargets(
-  JNIEnv* env, jclass clazz)
+static jobjectArray JNI_getArcadeInputTargets(JNIEnv* env, jclass clazz)
 {
   const std::vector<std::string> records = AndroidHost::GetArcadeInputTargets();
 
@@ -266,8 +230,7 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_org_arcadeduck_ArcadeDuckNative_g
   return result;
 }
 
-extern "C" JNIEXPORT jobjectArray JNICALL Java_org_arcadeduck_ArcadeDuckNative_getGameLibrary(
-  JNIEnv* env, jclass clazz, jstring roms_directory)
+static jobjectArray JNI_getGameLibrary(JNIEnv* env, jclass clazz, jstring roms_directory)
 {
   const std::vector<std::string> records =
     AndroidGameLibrary::Scan(JStringToStdString(env, roms_directory));
@@ -284,8 +247,7 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_org_arcadeduck_ArcadeDuckNative_g
   return result;
 }
 
-extern "C" JNIEXPORT jobjectArray JNICALL Java_org_arcadeduck_ArcadeDuckNative_getPS1Library(
-  JNIEnv* env, jclass clazz, jstring games_directory)
+static jobjectArray JNI_getPS1Library(JNIEnv* env, jclass clazz, jstring games_directory)
 {
   const std::vector<std::string> records = AndroidGameLibrary::ScanPS1(JStringToStdString(env, games_directory));
 
@@ -301,26 +263,102 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_org_arcadeduck_ArcadeDuckNative_g
   return result;
 }
 
-extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_isKnownRomFile(JNIEnv* env,
-                                                                                        jclass clazz,
-                                                                                        jstring file_name)
+static jboolean JNI_isKnownRomFile(JNIEnv* env, jclass clazz, jstring file_name)
 {
   return AndroidGameLibrary::IsKnownArchive(JStringToStdString(env, file_name)) ? JNI_TRUE : JNI_FALSE;
 }
 
-extern "C" JNIEXPORT jboolean JNICALL Java_org_arcadeduck_ArcadeDuckNative_isKnownGame(JNIEnv* env, jclass clazz,
-                                                                                      jstring game_id)
+static jboolean JNI_isKnownGame(JNIEnv* env, jclass clazz, jstring game_id)
 {
   return AndroidGameLibrary::IsKnownGame(JStringToStdString(env, game_id)) ? JNI_TRUE : JNI_FALSE;
 }
 
-extern "C" JNIEXPORT jstring JNICALL Java_org_arcadeduck_ArcadeDuckNative_getGameId(JNIEnv* env, jclass clazz,
-                                                                                  jstring path)
+static jstring JNI_getGameId(JNIEnv* env, jclass clazz, jstring path)
 {
   return StdStringToJString(env, AndroidGameLibrary::GetGameId(JStringToStdString(env, path)));
 }
 
-extern "C" JNIEXPORT jstring JNICALL Java_org_arcadeduck_ArcadeDuckNative_getLastError(JNIEnv* env, jclass clazz)
+static jstring JNI_getLastError(JNIEnv* env, jclass clazz)
 {
   return StdStringToJString(env, AndroidHost::GetLastError());
+}
+
+static const JNINativeMethod s_native_methods[] = {
+  {const_cast<char*>("init"), const_cast<char*>("(Ljava/lang/String;Ljava/lang/String;)Z"),
+   reinterpret_cast<void*>(JNI_init)},
+  {const_cast<char*>("initWithAssets"),
+   const_cast<char*>("(Ljava/lang/String;Ljava/lang/String;Landroid/content/res/AssetManager;)Z"),
+   reinterpret_cast<void*>(JNI_initWithAssets)},
+  {const_cast<char*>("bootArcade"), const_cast<char*>("(Ljava/lang/String;)Z"), reinterpret_cast<void*>(JNI_bootArcade)},
+  {const_cast<char*>("stop"), const_cast<char*>("()V"), reinterpret_cast<void*>(JNI_stop)},
+  {const_cast<char*>("shutdown"), const_cast<char*>("()V"), reinterpret_cast<void*>(JNI_shutdown)},
+  {const_cast<char*>("setSurface"), const_cast<char*>("(Landroid/view/Surface;II)I"),
+   reinterpret_cast<void*>(JNI_setSurface)},
+  {const_cast<char*>("clearSurface"), const_cast<char*>("(I)V"), reinterpret_cast<void*>(JNI_clearSurface)},
+  {const_cast<char*>("setButton"), const_cast<char*>("(IZ)V"), reinterpret_cast<void*>(JNI_setButton)},
+  {const_cast<char*>("setAxis"), const_cast<char*>("(IF)V"), reinterpret_cast<void*>(JNI_setAxis)},
+  {const_cast<char*>("releaseAllInputs"), const_cast<char*>("()V"), reinterpret_cast<void*>(JNI_releaseAllInputs)},
+  {const_cast<char*>("setPaused"), const_cast<char*>("(Z)V"), reinterpret_cast<void*>(JNI_setPaused)},
+  {const_cast<char*>("setVolume"), const_cast<char*>("(I)V"), reinterpret_cast<void*>(JNI_setVolume)},
+  {const_cast<char*>("setMuted"), const_cast<char*>("(Z)V"), reinterpret_cast<void*>(JNI_setMuted)},
+  {const_cast<char*>("saveState"), const_cast<char*>("(I)Z"), reinterpret_cast<void*>(JNI_saveState)},
+  {const_cast<char*>("loadState"), const_cast<char*>("(I)Z"), reinterpret_cast<void*>(JNI_loadState)},
+  {const_cast<char*>("setRendererPreference"), const_cast<char*>("(I)V"),
+   reinterpret_cast<void*>(JNI_setRendererPreference)},
+  {const_cast<char*>("setResolutionScale"), const_cast<char*>("(I)V"),
+   reinterpret_cast<void*>(JNI_setResolutionScale)},
+  {const_cast<char*>("setDisplayAlignment"), const_cast<char*>("(Z)V"),
+   reinterpret_cast<void*>(JNI_setDisplayAlignment)},
+  {const_cast<char*>("setPointerPosition"), const_cast<char*>("(FF)V"),
+   reinterpret_cast<void*>(JNI_setPointerPosition)},
+  {const_cast<char*>("setDisplayAspectRatio"), const_cast<char*>("(I)V"),
+   reinterpret_cast<void*>(JNI_setDisplayAspectRatio)},
+  {const_cast<char*>("setBiosFolder"), const_cast<char*>("(Ljava/lang/String;)V"),
+   reinterpret_cast<void*>(JNI_setBiosFolder)},
+  {const_cast<char*>("listBiosImages"), const_cast<char*>("(Ljava/lang/String;)[Ljava/lang/String;"),
+   reinterpret_cast<void*>(JNI_listBiosImages)},
+  {const_cast<char*>("setBiosImage"), const_cast<char*>("(ILjava/lang/String;)V"),
+   reinterpret_cast<void*>(JNI_setBiosImage)},
+  {const_cast<char*>("setMemoryCardPaths"), const_cast<char*>("(Ljava/lang/String;Ljava/lang/String;)V"),
+   reinterpret_cast<void*>(JNI_setMemoryCardPaths)},
+  {const_cast<char*>("setPadMode"), const_cast<char*>("(I)V"), reinterpret_cast<void*>(JNI_setPadMode)},
+  {const_cast<char*>("setCoreSettings"), const_cast<char*>("([Ljava/lang/String;)V"),
+   reinterpret_cast<void*>(JNI_setCoreSettings)},
+  {const_cast<char*>("getArcadeInputTargets"), const_cast<char*>("()[Ljava/lang/String;"),
+   reinterpret_cast<void*>(JNI_getArcadeInputTargets)},
+  {const_cast<char*>("createMemoryCard"), const_cast<char*>("(Ljava/lang/String;)Z"),
+   reinterpret_cast<void*>(JNI_createMemoryCard)},
+  {const_cast<char*>("importMemoryCard"), const_cast<char*>("(Ljava/lang/String;Ljava/lang/String;)Z"),
+   reinterpret_cast<void*>(JNI_importMemoryCard)},
+  {const_cast<char*>("validateMemoryCard"), const_cast<char*>("(Ljava/lang/String;)Z"),
+   reinterpret_cast<void*>(JNI_validateMemoryCard)},
+  {const_cast<char*>("getGameLibrary"), const_cast<char*>("(Ljava/lang/String;)[Ljava/lang/String;"),
+   reinterpret_cast<void*>(JNI_getGameLibrary)},
+  {const_cast<char*>("getPS1Library"), const_cast<char*>("(Ljava/lang/String;)[Ljava/lang/String;"),
+   reinterpret_cast<void*>(JNI_getPS1Library)},
+  {const_cast<char*>("isKnownRomFile"), const_cast<char*>("(Ljava/lang/String;)Z"),
+   reinterpret_cast<void*>(JNI_isKnownRomFile)},
+  {const_cast<char*>("isKnownGame"), const_cast<char*>("(Ljava/lang/String;)Z"),
+   reinterpret_cast<void*>(JNI_isKnownGame)},
+  {const_cast<char*>("getGameId"), const_cast<char*>("(Ljava/lang/String;)Ljava/lang/String;"),
+   reinterpret_cast<void*>(JNI_getGameId)},
+  {const_cast<char*>("getLastError"), const_cast<char*>("()Ljava/lang/String;"),
+   reinterpret_cast<void*>(JNI_getLastError)},
+};
+
+extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved)
+{
+  JNIEnv* env = nullptr;
+  if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK)
+    return JNI_ERR;
+
+  jclass native_bridge = env->FindClass(NATIVE_BRIDGE_CLASS);
+  if (!native_bridge)
+    return JNI_ERR;
+
+  const jint result =
+    env->RegisterNatives(native_bridge, s_native_methods,
+                         static_cast<jint>(sizeof(s_native_methods) / sizeof(s_native_methods[0])));
+  env->DeleteLocalRef(native_bridge);
+  return (result == JNI_OK) ? JNI_VERSION_1_6 : JNI_ERR;
 }

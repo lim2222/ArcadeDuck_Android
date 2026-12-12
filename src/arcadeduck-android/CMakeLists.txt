@@ -25,9 +25,9 @@ set_target_properties(arcadeduck PROPERTIES
 
 # SDL2 exports its own JNI_OnLoad, which registers methods on SDL's Java glue
 # classes (org.libsdl.app.*). This app does not include those classes: it renders
-# through EGL and feeds input through its own source. Hide symbols from static
-# archives so SDL's JNI_OnLoad is not the library's JNI entry point; the
-# Java_org_arcadeduck_* functions above live in this target and stay exported.
+# through EGL and feeds input through its own source. SDL's entry point is renamed
+# in AndroidDependencies.cmake, and symbols from static archives stay hidden; the
+# NativeBridge entry points live in this target and stay exported.
 target_link_options(arcadeduck PRIVATE "LINKER:--exclude-libs,ALL")
 
 add_core_resources(arcadeduck)

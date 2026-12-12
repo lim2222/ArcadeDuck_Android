@@ -1,5 +1,8 @@
 # SPDX-FileCopyrightText: 2026 lim2222
 # SPDX-License-Identifier: GPL-3.0
 
-# The app is written in plain Java and does not use code shrinking, so there
-# is nothing to keep here yet.
+# Native methods are bound by name in JNI_OnLoad(), so R8 must not rename them
+# or remove their class if shrinking is enabled.
+-keepclasseswithmembernames class * {
+    native <methods>;
+}

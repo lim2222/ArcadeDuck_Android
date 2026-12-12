@@ -28,7 +28,7 @@ public final class GameInfo {
         this.status = status;
     }
 
-    /** Parses a tab-separated record from ArcadeDuckNative.getGameLibrary(). */
+    /** Parses a tab-separated record from NativeBridge.getGameLibrary(). */
     public static GameInfo parse(String record) {
         if (record == null)
             return null;

@@ -141,6 +141,11 @@ FetchContent_Declare(SDL2
   URL https://github.com/libsdl-org/SDL/releases/download/release-2.30.11/SDL2-2.30.11.tar.gz
   URL_HASH SHA256=8b8d4aef2038533da814965220f88f77d60dfa0f32685f80ead65e501337da7f)
 FetchContent_MakeAvailable(SDL2)
+# SDL's Android core also defines a strong JNI_OnLoad(). This frontend does not use
+# SDL's Java glue, so rename SDL's symbol and keep our own JNI_OnLoad as the entry point.
+if(TARGET SDL2-static)
+  target_compile_definitions(SDL2-static PRIVATE JNI_OnLoad=SDL_JNI_OnLoad)
+endif()
 
 # --- cpuinfo (clog is its submodule) ---------------------------------------
 set(CPUINFO_LIBRARY_TYPE static CACHE STRING "" FORCE)

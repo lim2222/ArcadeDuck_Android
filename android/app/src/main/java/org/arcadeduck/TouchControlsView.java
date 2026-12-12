@@ -390,9 +390,9 @@ public final class TouchControlsView extends View {
         final Control control = mControls[index];
         // Drop whatever the old mapping was holding before switching it.
         if (control.mapType == MAP_BUTTON && control.mapIndex >= 0)
-            ArcadeDuckNative.setButton(control.mapIndex, false);
+            NativeBridge.setButton(control.mapIndex, false);
         else if (control.mapType == MAP_AXIS && control.mapIndex >= 0)
-            ArcadeDuckNative.setAxis(control.mapIndex, 0.0f);
+            NativeBridge.setAxis(control.mapIndex, 0.0f);
 
         control.mapType = type;
         control.mapIndex = nativeIndex;
@@ -592,8 +592,8 @@ public final class TouchControlsView extends View {
             // A pad mode change neutralizes the pad natively; do not overwrite that with
             // the touch layer's zero values afterwards.
             if (!mApplyingPadMode) {
-                ArcadeDuckNative.setAxis(StickAxisXFor(slot), 0.0f);
-                ArcadeDuckNative.setAxis(StickAxisYFor(slot), 0.0f);
+                NativeBridge.setAxis(StickAxisXFor(slot), 0.0f);
+                NativeBridge.setAxis(StickAxisYFor(slot), 0.0f);
             }
         }
 
@@ -1554,7 +1554,7 @@ public final class TouchControlsView extends View {
 
     private void pushSteerAxis() {
         final float value = (mSteerAxis >= VirtualPad.AXIS_LEFT_TRIGGER) ? (mSteerValue + 1.0f) * 0.5f : mSteerValue;
-        ArcadeDuckNative.setAxis(mSteerAxis, value);
+        NativeBridge.setAxis(mSteerAxis, value);
     }
 
     private void releaseSteering(int pointerId) {
@@ -1589,7 +1589,7 @@ public final class TouchControlsView extends View {
             final Control control = mControls[PEDAL_BRAKE + slot];
             if (control.mapType == MAP_BUTTON) {
                 // A digital target is pressed while the pedal is meaningfully depressed.
-                ArcadeDuckNative.setButton(control.mapIndex, mPedalValue[slot] > 0.1f);
+                NativeBridge.setButton(control.mapIndex, mPedalValue[slot] > 0.1f);
                 continue;
             }
 
@@ -1598,7 +1598,7 @@ public final class TouchControlsView extends View {
             // Stick axes are centered; trigger axes are unipolar.
             if (axis <= VirtualPad.AXIS_RIGHT_Y)
                 value = value * 2.0f - 1.0f;
-            ArcadeDuckNative.setAxis(axis, value);
+            NativeBridge.setAxis(axis, value);
         }
     }
 
@@ -2065,9 +2065,9 @@ public final class TouchControlsView extends View {
         final float magnitude =
             (length <= STICK_DEADZONE) ? 0.0f : (length - STICK_DEADZONE) / (1.0f - STICK_DEADZONE);
         final float unit = (length > 0.0f) ? (1.0f / length) : 0.0f;
-        ArcadeDuckNative.setAxis(StickAxisXFor(slot), dx * unit * magnitude);
+        NativeBridge.setAxis(StickAxisXFor(slot), dx * unit * magnitude);
         // Positive Y is down, matching Android's MotionEvent and the physical gamepad path.
-        ArcadeDuckNative.setAxis(StickAxisYFor(slot), dy * unit * magnitude);
+        NativeBridge.setAxis(StickAxisYFor(slot), dy * unit * magnitude);
 
         // Optionally feed the digital D-pad for games that only read it. This bypasses the
         // on-screen controls on purpose, so the D-pad does not light up.
@@ -2097,7 +2097,7 @@ public final class TouchControlsView extends View {
         for (int i = VirtualPad.UP; i <= VirtualPad.RIGHT; i++) {
             final int bit = 1 << i;
             if ((changed & bit) != 0)
-                ArcadeDuckNative.setButton(i, (mask & bit) != 0);
+                NativeBridge.setButton(i, (mask & bit) != 0);
         }
         mStickDigitalMask = mask;
     }
@@ -2112,8 +2112,8 @@ public final class TouchControlsView extends View {
         mStickAtEdge[slot] = false;
         if (slot == 0)
             updateStickDigitalButtons(0);
-        ArcadeDuckNative.setAxis(StickAxisXFor(slot), 0.0f);
-        ArcadeDuckNative.setAxis(StickAxisYFor(slot), 0.0f);
+        NativeBridge.setAxis(StickAxisXFor(slot), 0.0f);
+        NativeBridge.setAxis(StickAxisYFor(slot), 0.0f);
         invalidate();
     }
 
@@ -2136,7 +2136,7 @@ public final class TouchControlsView extends View {
         if (Prefs.getLightgunBottomReload(getContext()) && ny >= 0.85f)
             ny = 1.1f;
 
-        ArcadeDuckNative.setPointerPosition(nx, ny);
+        NativeBridge.setPointerPosition(nx, ny);
     }
 
     private void setLightgunTrigger(boolean pressed) {
@@ -2240,9 +2240,9 @@ public final class TouchControlsView extends View {
             return;
 
         if (control.mapType == MAP_AXIS)
-            ArcadeDuckNative.setAxis(control.mapIndex, pressed ? 1.0f : 0.0f);
+            NativeBridge.setAxis(control.mapIndex, pressed ? 1.0f : 0.0f);
         else
-            ArcadeDuckNative.setButton(
+            NativeBridge.setButton(
                 control.mapType == MAP_BUTTON ? control.mapIndex : nativeButtonFor(control.button), pressed);
     }
 

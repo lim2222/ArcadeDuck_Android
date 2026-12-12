@@ -175,7 +175,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         // a no-op when nothing is running. Clear sBooted once it is done, otherwise a reopened
         // activity shows the game surface and touch controls over a stopped machine.
         nativeHandler().post(() -> {
-            ArcadeDuckNative.stop();
+            NativeBridge.stop();
             sBooted = false;
             Prefs.clearOverrides();
         });
@@ -188,14 +188,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         // Do not leave buttons held while the app is in the background.
         if (mTouchControls != null)
             mTouchControls.releaseAll();
-        ArcadeDuckNative.releaseAllInputs();
+        NativeBridge.releaseAllInputs();
 
         // Don't burn battery while the app is not visible. The menu already pauses
         // the machine, so only pause here when it is closed.
         if (sBooted && Prefs.getPauseOnBackground(this) && mMenuOverlay != null &&
             mMenuOverlay.getVisibility() != View.VISIBLE) {
             mPausedForBackground = true;
-            nativeHandler().post(() -> ArcadeDuckNative.setPaused(true));
+            nativeHandler().post(() -> NativeBridge.setPaused(true));
         }
 
         super.onPause();
@@ -224,7 +224,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         if (mPausedForBackground) {
             mPausedForBackground = false;
-            nativeHandler().post(() -> ArcadeDuckNative.setPaused(false));
+            nativeHandler().post(() -> NativeBridge.setPaused(false));
         }
     }
 
@@ -251,13 +251,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     /** The picture sits at the top in portrait and is centered in landscape. */
     private void applyDisplayAlignment() {
         final boolean portrait = !isLandscape();
-        nativeHandler().post(() -> ArcadeDuckNative.setDisplayAlignment(portrait));
+        nativeHandler().post(() -> NativeBridge.setDisplayAlignment(portrait));
     }
 
     /** Aspect ratio choice applies to landscape only; portrait always uses 4:3. */
     private void applyDisplayAspectRatio() {
         final int index = isLandscape() ? Prefs.getAspectRatio(this) : 0;
-        nativeHandler().post(() -> ArcadeDuckNative.setDisplayAspectRatio(index));
+        nativeHandler().post(() -> NativeBridge.setDisplayAspectRatio(index));
     }
 
     private void applyTouchLayout() {
@@ -277,7 +277,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         applyTouchLayout();
         mTouchControls.setApplyingPadMode(false);
         updatePadModeButtons();
-        nativeHandler().post(() -> ArcadeDuckNative.setPadMode(mode));
+        nativeHandler().post(() -> NativeBridge.setPadMode(mode));
     }
 
     private boolean isDualShockPreset() {
@@ -690,12 +690,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         // on the next launch (it is the data root passed to the native layer).
         final String biosFolder = Prefs.getBiosFolder(this);
         if (biosFolder != null && !biosFolder.isEmpty())
-            nativeHandler().post(() -> ArcadeDuckNative.setBiosFolder(biosFolder));
+            nativeHandler().post(() -> NativeBridge.setBiosFolder(biosFolder));
         final String biosImage = Prefs.getBiosImageName(this);
         if (biosImage != null && !biosImage.isEmpty())
         {
             final int region = Prefs.getBiosImageRegion(this);
-            nativeHandler().post(() -> ArcadeDuckNative.setBiosImage(region, biosImage));
+            nativeHandler().post(() -> NativeBridge.setBiosImage(region, biosImage));
         }
 
         Toast.makeText(this, R.string.setup_finished, Toast.LENGTH_LONG).show();
@@ -731,9 +731,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         nativeHandler().post(() -> {
             final List<GameInfo> games = new ArrayList<>();
             if (romFolder != null && !romFolder.isEmpty())
-                addLibraryRecords(games, ArcadeDuckNative.getGameLibrary(romFolder));
+                addLibraryRecords(games, NativeBridge.getGameLibrary(romFolder));
             if (ps1Folder != null && !ps1Folder.isEmpty())
-                addLibraryRecords(games, ArcadeDuckNative.getPS1Library(ps1Folder));
+                addLibraryRecords(games, NativeBridge.getPS1Library(ps1Folder));
             runOnUiThread(() -> mLibraryView.setGames(games));
         });
     }
@@ -759,7 +759,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         nativeHandler().post(() -> {
             // Each game has its own touch layout, per orientation. PS1 discs are not in the
             // arcade database, so use the same ps1:<full path> identity as the library.
-            String gameId = ArcadeDuckNative.getGameId(romFile.getAbsolutePath());
+            String gameId = NativeBridge.getGameId(romFile.getAbsolutePath());
             if ((gameId == null || gameId.isEmpty()) && isDiscImagePath(romFile.getName()))
                 gameId = "ps1:" + romFile.getAbsolutePath();
             final String resolvedGameId = gameId;
@@ -773,14 +773,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
             applyNativePreferences();
             if (sBooted) {
-                ArcadeDuckNative.stop();
+                NativeBridge.stop();
                 sBooted = false;
             }
 
-            final boolean booted = ArcadeDuckNative.bootArcade(romFile.getAbsolutePath());
+            final boolean booted = NativeBridge.bootArcade(romFile.getAbsolutePath());
             sBooted = booted;
             if (!booted) {
-                final String error = ArcadeDuckNative.getLastError();
+                final String error = NativeBridge.getLastError();
                 Log.w(TAG, "Boot failed: " + error);
                 Prefs.clearOverrides();
                 runOnUiThread(() -> {
@@ -804,7 +804,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void exitGame() {
         mMenuOverlay.setVisibility(View.GONE);
         nativeHandler().post(() -> {
-            ArcadeDuckNative.stop();
+            NativeBridge.stop();
             sBooted = false;
             Prefs.clearOverrides();
             runOnUiThread(this::showLibrary);
@@ -827,13 +827,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void initializeNative() {
         final String dataRoot = getDataRoot();
-        final boolean ok = ArcadeDuckNative.initWithAssets(dataRoot, new File(dataRoot, "resources").getAbsolutePath(),
+        final boolean ok = NativeBridge.initWithAssets(dataRoot, new File(dataRoot, "resources").getAbsolutePath(),
                                                           getAssets());
         sInitialized = ok;
         if (ok) {
             applyNativePreferences();
         } else {
-            final String error = ArcadeDuckNative.getLastError();
+            final String error = NativeBridge.getLastError();
             runOnUiThread(() -> Toast.makeText(this, getString(R.string.status_init_failed, error),
                                               Toast.LENGTH_LONG).show());
         }
@@ -841,27 +841,27 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     /** Applies the persisted settings to the native layer. Must run on the native thread. */
     private void applyNativePreferences() {
-        ArcadeDuckNative.setRendererPreference(Prefs.getRenderer(this));
-        ArcadeDuckNative.setResolutionScale(Prefs.getResolutionScale(this));
-        ArcadeDuckNative.setVolume(Prefs.getVolume(this));
-        ArcadeDuckNative.setMuted(Prefs.getMuted(this));
-        ArcadeDuckNative.setMemoryCardPaths(getMemoryCardPath(0), getMemoryCardPath(1));
-        ArcadeDuckNative.setPadMode(Prefs.getPadMode(this));
+        NativeBridge.setRendererPreference(Prefs.getRenderer(this));
+        NativeBridge.setResolutionScale(Prefs.getResolutionScale(this));
+        NativeBridge.setVolume(Prefs.getVolume(this));
+        NativeBridge.setMuted(Prefs.getMuted(this));
+        NativeBridge.setMemoryCardPaths(getMemoryCardPath(0), getMemoryCardPath(1));
+        NativeBridge.setPadMode(Prefs.getPadMode(this));
         final String[] coreSettings = Prefs.getCoreSettingRecords(this);
         if (coreSettings.length > 0)
-            ArcadeDuckNative.setCoreSettings(coreSettings);
+            NativeBridge.setCoreSettings(coreSettings);
         final String biosFolder = Prefs.getBiosFolder(this);
         if (biosFolder != null && !biosFolder.isEmpty())
-            ArcadeDuckNative.setBiosFolder(biosFolder);
+            NativeBridge.setBiosFolder(biosFolder);
         final String biosImage = Prefs.getBiosImageName(this);
         if (biosImage != null && !biosImage.isEmpty())
-            ArcadeDuckNative.setBiosImage(Prefs.getBiosImageRegion(this), biosImage);
+            NativeBridge.setBiosImage(Prefs.getBiosImageRegion(this), biosImage);
         applyDisplayAspectRatio();
     }
 
     private static synchronized Handler nativeHandler() {
         if (sNativeHandler == null) {
-            sNativeThread = new HandlerThread("ArcadeDuckNative");
+            sNativeThread = new HandlerThread("NativeBridge");
             sNativeThread.start();
             sNativeHandler = new Handler(sNativeThread.getLooper());
         }
@@ -1004,14 +1004,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             return;
 
         mTouchControls.releaseAll();
-        ArcadeDuckNative.releaseAllInputs();
+        NativeBridge.releaseAllInputs();
         mVolume = Prefs.getVolume(this);
         mMuted = Prefs.getMuted(this);
         mMenuStatusView.setText("");
         updateVolumeViews();
         mEdgeSwipeZone.setVisibility(View.GONE);
         showMenuDrawer(true);
-        nativeHandler().post(() -> ArcadeDuckNative.setPaused(true));
+        nativeHandler().post(() -> NativeBridge.setPaused(true));
     }
 
     private void closeMenu() {
@@ -1021,7 +1021,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         showMenuDrawer(false);
         if (sBooted)
             mEdgeSwipeZone.setVisibility(View.VISIBLE);
-        nativeHandler().post(() -> ArcadeDuckNative.setPaused(false));
+        nativeHandler().post(() -> NativeBridge.setPaused(false));
     }
 
     /** Slides the menu drawer in from the left, or out again. */
@@ -1082,8 +1082,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void saveState() {
         nativeHandler().post(() -> {
-            final boolean ok = ArcadeDuckNative.saveState(QUICK_STATE_SLOT);
-            final String error = ok ? null : ArcadeDuckNative.getLastError();
+            final boolean ok = NativeBridge.saveState(QUICK_STATE_SLOT);
+            final String error = ok ? null : NativeBridge.getLastError();
             runOnUiThread(() -> mMenuStatusView.setText(
                             ok ? getString(R.string.state_saved) : getString(R.string.state_save_failed, error)));
         });
@@ -1091,8 +1091,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void loadState() {
         nativeHandler().post(() -> {
-            final boolean ok = ArcadeDuckNative.loadState(QUICK_STATE_SLOT);
-            final String error = ok ? null : ArcadeDuckNative.getLastError();
+            final boolean ok = NativeBridge.loadState(QUICK_STATE_SLOT);
+            final String error = ok ? null : NativeBridge.getLastError();
             runOnUiThread(() -> mMenuStatusView.setText(
                             ok ? getString(R.string.state_loaded) : getString(R.string.state_load_failed, error)));
         });
@@ -1104,7 +1104,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         final int volume = mVolume;
         Prefs.setVolume(this, volume);
         Prefs.setMuted(this, false);
-        nativeHandler().post(() -> ArcadeDuckNative.setVolume(volume));
+        nativeHandler().post(() -> NativeBridge.setVolume(volume));
         updateVolumeViews();
     }
 
@@ -1112,7 +1112,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mMuted = !mMuted;
         final boolean muted = mMuted;
         Prefs.setMuted(this, muted);
-        nativeHandler().post(() -> ArcadeDuckNative.setMuted(muted));
+        nativeHandler().post(() -> NativeBridge.setMuted(muted));
         updateVolumeViews();
     }
 
@@ -1378,7 +1378,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             targets.add(new MapTarget(BUTTON_TARGET_NAMES[i], TouchControlsView.MAP_BUTTON, i));
 
         // Arcade controls the driver knows about, already resolved to a virtual button.
-        final String[] arcadeTargets = ArcadeDuckNative.getArcadeInputTargets();
+        final String[] arcadeTargets = NativeBridge.getArcadeInputTargets();
         if (arcadeTargets != null) {
             for (String record : arcadeTargets) {
                 final String[] fields = record.split("\t", -1);
@@ -1432,7 +1432,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         // Blocks until the render thread has switched to this Surface. Running it on the UI
         // thread keeps the Surface alive for the whole call.
-        mSurfaceGeneration = ArcadeDuckNative.setSurface(surface, width, height);
+        mSurfaceGeneration = NativeBridge.setSurface(surface, width, height);
     }
 
     @Override
@@ -1440,7 +1440,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         // Android requires that we do not return while the renderer can still use the Surface;
         // clearSurface() blocks until the EGL surface has been released. The generation makes
         // sure a finishing activity cannot tear down a Surface that a newer one installed.
-        ArcadeDuckNative.clearSurface(mSurfaceGeneration);
+        NativeBridge.clearSurface(mSurfaceGeneration);
         mSurfaceGeneration = 0;
     }
 
@@ -1820,7 +1820,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void applyMemoryCardPathsToNative() {
         nativeHandler().post(
-            () -> ArcadeDuckNative.setMemoryCardPaths(getMemoryCardPath(0), getMemoryCardPath(1)));
+            () -> NativeBridge.setMemoryCardPaths(getMemoryCardPath(0), getMemoryCardPath(1)));
     }
 
     private static String sanitizeMemoryCardName(String rawName) {
@@ -1841,8 +1841,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             return;
         }
 
-        if (!ArcadeDuckNative.createMemoryCard(file.getAbsolutePath())) {
-            Toast.makeText(this, getString(R.string.memory_card_create_failed, ArcadeDuckNative.getLastError()),
+        if (!NativeBridge.createMemoryCard(file.getAbsolutePath())) {
+            Toast.makeText(this, getString(R.string.memory_card_create_failed, NativeBridge.getLastError()),
                            Toast.LENGTH_LONG)
                 .show();
             return;
@@ -1890,12 +1890,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             return;
         }
 
-        final boolean imported = ArcadeDuckNative.importMemoryCard(
+        final boolean imported = NativeBridge.importMemoryCard(
             temporary.getAbsolutePath(), destination.getAbsolutePath());
         //noinspection ResultOfMethodCallIgnored
         temporary.delete();
         if (!imported) {
-            Toast.makeText(this, getString(R.string.memory_card_import_failed, ArcadeDuckNative.getLastError()),
+            Toast.makeText(this, getString(R.string.memory_card_import_failed, NativeBridge.getLastError()),
                            Toast.LENGTH_LONG)
                 .show();
             return;
@@ -1997,9 +1997,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (button >= 0) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
                 if (event.getRepeatCount() == 0)
-                    ArcadeDuckNative.setButton(button, true);
+                    NativeBridge.setButton(button, true);
             } else if (event.getAction() == KeyEvent.ACTION_UP) {
-                ArcadeDuckNative.setButton(button, false);
+                NativeBridge.setButton(button, false);
             }
             return true;
         }
@@ -2057,13 +2057,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void handleJoystickAxes(MotionEvent event) {
         final float deadzone = 0.08f;
-        ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_X, applyDeadzone(event.getAxisValue(MotionEvent.AXIS_X), deadzone));
-        ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_Y, applyDeadzone(event.getAxisValue(MotionEvent.AXIS_Y), deadzone));
-        ArcadeDuckNative.setAxis(VirtualPad.AXIS_RIGHT_X, applyDeadzone(event.getAxisValue(MotionEvent.AXIS_Z), deadzone));
-        ArcadeDuckNative.setAxis(VirtualPad.AXIS_RIGHT_Y, applyDeadzone(event.getAxisValue(MotionEvent.AXIS_RZ), deadzone));
-        ArcadeDuckNative.setAxis(VirtualPad.AXIS_LEFT_TRIGGER,
+        NativeBridge.setAxis(VirtualPad.AXIS_LEFT_X, applyDeadzone(event.getAxisValue(MotionEvent.AXIS_X), deadzone));
+        NativeBridge.setAxis(VirtualPad.AXIS_LEFT_Y, applyDeadzone(event.getAxisValue(MotionEvent.AXIS_Y), deadzone));
+        NativeBridge.setAxis(VirtualPad.AXIS_RIGHT_X, applyDeadzone(event.getAxisValue(MotionEvent.AXIS_Z), deadzone));
+        NativeBridge.setAxis(VirtualPad.AXIS_RIGHT_Y, applyDeadzone(event.getAxisValue(MotionEvent.AXIS_RZ), deadzone));
+        NativeBridge.setAxis(VirtualPad.AXIS_LEFT_TRIGGER,
                                  Math.max(0.0f, event.getAxisValue(MotionEvent.AXIS_LTRIGGER)));
-        ArcadeDuckNative.setAxis(VirtualPad.AXIS_RIGHT_TRIGGER,
+        NativeBridge.setAxis(VirtualPad.AXIS_RIGHT_TRIGGER,
                                  Math.max(0.0f, event.getAxisValue(MotionEvent.AXIS_RTRIGGER)));
 
         // Some pads report the D-pad as a hat axis instead of key events.
@@ -2076,13 +2076,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             return;
 
         if (mHatX != 0)
-            ArcadeDuckNative.setButton(mHatX < 0 ? VirtualPad.LEFT : VirtualPad.RIGHT, false);
+            NativeBridge.setButton(mHatX < 0 ? VirtualPad.LEFT : VirtualPad.RIGHT, false);
         if (mHatY != 0)
-            ArcadeDuckNative.setButton(mHatY < 0 ? VirtualPad.UP : VirtualPad.DOWN, false);
+            NativeBridge.setButton(mHatY < 0 ? VirtualPad.UP : VirtualPad.DOWN, false);
         if (hatX != 0)
-            ArcadeDuckNative.setButton(hatX < 0 ? VirtualPad.LEFT : VirtualPad.RIGHT, true);
+            NativeBridge.setButton(hatX < 0 ? VirtualPad.LEFT : VirtualPad.RIGHT, true);
         if (hatY != 0)
-            ArcadeDuckNative.setButton(hatY < 0 ? VirtualPad.UP : VirtualPad.DOWN, true);
+            NativeBridge.setButton(hatY < 0 ? VirtualPad.UP : VirtualPad.DOWN, true);
 
         mHatX = hatX;
         mHatY = hatY;

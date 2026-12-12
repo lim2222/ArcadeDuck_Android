@@ -70,9 +70,31 @@ Then push a ROM folder (for example `adb push roms /sdcard/Download/`), open Arc
 and pick the folder. It is scanned in place and its games appear in the library; tap a card to
 boot one. Nothing is copied into app storage.
 
+## Changing the applicationId or package name
+
+`applicationId` is the install identity and `namespace` is the Java package used for
+`R` and relative manifest names. They are independent:
+
+- `android/app/build.gradle`: `namespace` is set once at the top of the `android`
+  block, and `applicationId` is set only in `defaultConfig`.
+- `android/app/src/main/java/<package>/`: move the Java sources and update every
+  `package` declaration.
+- `android/app/src/main/AndroidManifest.xml`: activity names are relative
+  (`.MainActivity`) and follow `namespace`; explicit names must be updated.
+- `src/arcadeduck-android/jni_bridge.cpp`: `NATIVE_BRIDGE_CLASS` is the only
+  hard-coded JNI class path. Update it when the class or package moves.
+- `android/app/src/main/java/org/arcadeduck/NativeBridge.java`: keep the class name
+  in sync with `NATIVE_BRIDGE_CLASS`.
+- `android/app/proguard-rules.pro`: the `-keepclasseswithmembernames` rule is
+  package-agnostic, but keep it so R8 cannot rename the native methods.
+
+Changing `applicationId` creates a new app identity: existing SharedPreferences
+(including the external application folder), covers and memory-card settings are not
+inherited. Resource files and the native library name do not need changes.
+
 ## Layout
 
-- `app/src/main/java/org/arcadeduck/ArcadeDuckNative.java` – JNI declarations matching
+- `app/src/main/java/org/arcadeduck/NativeBridge.java` – JNI declarations registered by
   `src/arcadeduck-android/jni_bridge.cpp`.
 - `app/src/main/java/org/arcadeduck/MainActivity.java` – Surface lifecycle, ROM import, gamepad
   events, in-game menu, screen switching.
@@ -103,7 +125,7 @@ boot one. Nothing is copied into app storage.
   shows each game's title, system and year. Nothing is copied into app storage, and companion
   CHD media is resolved next to its set. Games whose required ROMs, BIOS or media are missing
   are hidden.
-- All native calls are serialized on one `ArcadeDuckNative` worker thread, so a stop from an old
+- All native calls are serialized on one `NativeBridge` worker thread, so a stop from an old
   activity always completes before a boot from a new one.
 - Output is rendered with OpenGL ES 3.1 through EGL into the Surface, or with Vulkan
   when selected in the settings. The software renderer presents through the same GPU device.
