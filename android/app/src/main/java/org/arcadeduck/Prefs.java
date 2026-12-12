@@ -104,6 +104,25 @@ public final class Prefs {
     public static final int RENDERER_OPENGL = 0;
     public static final int RENDERER_VULKAN = 1;
     public static final int RENDERER_SOFTWARE = 2;
+    public static final int RENDERER_VULKAN_CUSTOM = 3;
+
+    /** Selected custom Vulkan driver folder under drivers/, or null for the system driver. */
+    public static String getCustomDriverFolder(Context context) {
+        final String override = getOverride("custom_driver_folder");
+        return (override != null) ? (override.isEmpty() ? null : override) :
+                                    get(context).getString("custom_driver_folder", null);
+    }
+
+    public static void setCustomDriverFolder(Context context, String value) {
+        if (sEditingOverrides) {
+            sOverrides.put("custom_driver_folder", (value != null) ? value : "");
+            return;
+        }
+        if (value == null || value.isEmpty())
+            get(context).edit().remove("custom_driver_folder").apply();
+        else
+            get(context).edit().putString("custom_driver_folder", value).apply();
+    }
 
     /** GPU renderer for the next boot; migrates the old software-renderer boolean. */
     public static int getRenderer(Context context) {

@@ -92,6 +92,56 @@ Changing `applicationId` creates a new app identity: existing SharedPreferences
 (including the external application folder), covers and memory-card settings are not
 inherited. Resource files and the native library name do not need changes.
 
+## Custom Vulkan drivers
+
+The renderer can load a user-supplied Vulkan driver through libadrenotools. This is
+experimental. It has been verified on Adreno (Snapdragon, Adreno 650); Mali, PowerVR and
+other GPUs are unverified. No driver is bundled with the app.
+
+Open **Settings → Custom Vulkan Driver** to import, select or delete a driver, and set
+**Renderer** to **Vulkan (Custom)**. The driver takes effect on the next game launch.
+
+### Driver package format
+
+A `.zip` (any extension is fine, the picker accepts everything and the importer
+validates it) with `meta.json` at the root:
+
+```json
+{
+  "schemaVersion": 1,
+  "name": "Custom Android 10 @24.1.0",
+  "description": "Custom Mesa Compatibility Driver for Android 10",
+  "author": "example",
+  "packageVersion": "Commit #177b4c8",
+  "vendor": "(11/1/23)",
+  "driverVersion": "24.1.0-devel",
+  "minApi": 27,
+  "libraryName": "vulkan.adtunip.so"
+}
+```
+
+- Required by the importer: `name` and `libraryName`.
+- `libraryName` must name a `.so` present in the zip.
+- `driverVersion` (or `packageVersion`) is shown in the UI.
+- `minApi` is checked against the device API level.
+- Any other `.so` in the package is extracted next to the driver so its dependencies can be found.
+
+Drivers are extracted into app-private storage (`files/drivers/<name>`), never into the
+APK. The libadrenotools hook libraries (`libhook_impl.so`, `libmain_hook.so`,
+`libfile_redirect_hook.so`) are packaged in the APK and extracted to `nativeLibraryDir`,
+which requires `useLegacyPackaging = true`.
+
+### Reporting driver problems
+
+Attach `adb logcat` output filtered for `ArcadeDuck` (or the app log file). Useful lines
+include `Custom Vulkan driver ...`, `Graphics Driver Info`, `Vendor ID`, `deviceName`,
+`driverVersion` and `Enabled device extensions`. If the app crashed while starting the
+driver, the next launch automatically switches back to the system Vulkan driver and shows
+a toast.
+
+Shader and pipeline caches are separated by driver name and version, so switching drivers
+does not reuse stale caches.
+
 ## Layout
 
 - `app/src/main/java/org/arcadeduck/NativeBridge.java` – JNI declarations registered by

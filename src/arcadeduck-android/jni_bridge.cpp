@@ -208,6 +208,16 @@ static void JNI_setPadMode(JNIEnv* env, jclass clazz, jint mode)
   AndroidHost::SetPadMode(mode);
 }
 
+static void JNI_setCustomDriver(JNIEnv* env, jclass clazz, jboolean enabled, jstring driver_dir,
+                                jstring driver_name, jstring hook_dir, jstring tmp_dir, jstring display_name,
+                                jstring version)
+{
+  AndroidHost::SetCustomDriver(enabled == JNI_TRUE, JStringToStdString(env, driver_dir),
+                               JStringToStdString(env, driver_name), JStringToStdString(env, hook_dir),
+                               JStringToStdString(env, tmp_dir), JStringToStdString(env, display_name),
+                               JStringToStdString(env, version));
+}
+
 static void JNI_setCoreSettings(JNIEnv* env, jclass clazz, jobjectArray records)
 {
   std::vector<std::string> values;
@@ -349,6 +359,10 @@ static const JNINativeMethod s_native_methods[] = {
   {const_cast<char*>("setMemoryCardPaths"), const_cast<char*>("(Ljava/lang/String;Ljava/lang/String;)V"),
    reinterpret_cast<void*>(JNI_setMemoryCardPaths)},
   {const_cast<char*>("setPadMode"), const_cast<char*>("(I)V"), reinterpret_cast<void*>(JNI_setPadMode)},
+  {const_cast<char*>("setCustomDriver"),
+   const_cast<char*>(
+     "(ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
+   reinterpret_cast<void*>(JNI_setCustomDriver)},
   {const_cast<char*>("setCoreSettings"), const_cast<char*>("([Ljava/lang/String;)V"),
    reinterpret_cast<void*>(JNI_setCoreSettings)},
   {const_cast<char*>("getArcadeInputTargets"), const_cast<char*>("()[Ljava/lang/String;"),

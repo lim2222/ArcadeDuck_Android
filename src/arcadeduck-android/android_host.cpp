@@ -19,6 +19,7 @@
 #include "core/game_list.h"
 #include "core/gpu.h"
 #include "core/host.h"
+#include "custom_driver_android.h"
 #include "core/memory_card.h"
 #include "core/ps1_pad.h"
 #include "core/settings.h"
@@ -688,7 +689,7 @@ void SetRendererPreference(s32 renderer)
   if (!s_thread_started.load() || s_thread_exit.load())
     return;
 
-  const GPURenderer gpu_renderer = (renderer == 1) ? GPURenderer::HardwareVulkan :
+  const GPURenderer gpu_renderer = (renderer == 1 || renderer == 3) ? GPURenderer::HardwareVulkan :
                                    (renderer == 2) ? GPURenderer::Software :
                                                      GPURenderer::HardwareOpenGL;
   RunTask(
@@ -731,6 +732,20 @@ void SetPadMode(s32 mode)
     [mode_name]() {
       s_base_settings_interface->SetStringValue("Pad1", "Mode", mode_name.c_str());
       PS1Pad::ReloadModeFromSettings();
+    },
+    true);
+}
+
+void SetCustomDriver(bool enabled, const std::string& driver_dir, const std::string& driver_name,
+                     const std::string& hook_dir, const std::string& tmp_dir, const std::string& display_name,
+                     const std::string& version)
+{
+  if (!s_thread_started.load() || s_thread_exit.load())
+    return;
+
+  RunTask(
+    [enabled, driver_dir, driver_name, hook_dir, tmp_dir, display_name, version]() {
+      CustomDriver::Configure(enabled, driver_dir, driver_name, hook_dir, tmp_dir, display_name, version);
     },
     true);
 }

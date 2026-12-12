@@ -8,6 +8,7 @@
 
 #include "common/assert.h"
 #include "common/dynamic_library.h"
+#include "common/error.h"
 #include "common/log.h"
 
 #include <cstdarg>
@@ -15,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <utility>
 
 Log_SetChannel(VulkanDevice);
 
@@ -41,6 +43,12 @@ void Vulkan::ResetVulkanLibraryFunctionPointers()
 }
 
 static DynamicLibrary s_vulkan_library;
+static Vulkan::CustomLibraryLoader s_custom_library_loader;
+
+void Vulkan::SetCustomVulkanLibraryLoader(CustomLibraryLoader loader)
+{
+  s_custom_library_loader = std::move(loader);
+}
 
 bool Vulkan::IsVulkanLibraryLoaded()
 {
@@ -62,8 +70,21 @@ bool Vulkan::LoadVulkanLibrary(Error* error)
     return false;
   }
 #else
+#ifdef __ANDROID__
+  // A custom driver replaces the system libvulkan; fall back to the system one if it fails.
+  if (s_custom_library_loader)
+  {
+    Error custom_error;
+    if (void* handle = s_custom_library_loader(&custom_error))
+      s_vulkan_library.Adopt(handle);
+    else
+      WARNING_LOG("Custom Vulkan driver failed: {}", custom_error.GetDescription());
+  }
+#endif
+
   // try versioned first, then unversioned.
-  if (!s_vulkan_library.Open(DynamicLibrary::GetVersionedFilename("vulkan", 1).c_str(), error) &&
+  if (!s_vulkan_library.IsOpen() &&
+      !s_vulkan_library.Open(DynamicLibrary::GetVersionedFilename("vulkan", 1).c_str(), error) &&
       !s_vulkan_library.Open(DynamicLibrary::GetVersionedFilename("vulkan").c_str(), error))
   {
     return false;

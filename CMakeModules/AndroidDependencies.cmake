@@ -198,6 +198,14 @@ target_compile_options(SoundTouchDLL PRIVATE -fexceptions)
 target_link_libraries(SoundTouchDLL PUBLIC SoundTouch)
 add_library(SoundTouch::SoundTouchDLL ALIAS SoundTouchDLL)
 
+# --- libadrenotools --------------------------------------------------------
+FetchContent_Declare(libadrenotools
+  GIT_REPOSITORY https://github.com/bylaws/libadrenotools.git
+  GIT_TAG cc96fcaf159b06d6db8678c166cd9f2f53ff4b6d
+  GIT_SUBMODULES lib/linkernsbypass
+  GIT_SHALLOW FALSE)
+FetchContent_MakeAvailable(libadrenotools)
+
 # --- Shaderc ---------------------------------------------------------------
 # The commits are the ones recorded in shaderc v2025.4's DEPS file. Populate
 # them separately and point shaderc at the sources, instead of git-sync-deps.

@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <functional>
+
 class Error;
 
 #define VK_NO_PROTOTYPES
@@ -93,6 +95,11 @@ class Error;
 #endif
 
 namespace Vulkan {
+
+/// Optional replacement for opening libvulkan, e.g. a custom Android driver.
+/// Returns an opaque library handle, or nullptr on failure.
+using CustomLibraryLoader = std::function<void*(Error*)>;
+void SetCustomVulkanLibraryLoader(CustomLibraryLoader loader);
 bool IsVulkanLibraryLoaded();
 bool LoadVulkanLibrary(Error* error);
 bool LoadVulkanInstanceFunctions(VkInstance instance);

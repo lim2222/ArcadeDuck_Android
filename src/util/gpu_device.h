@@ -852,6 +852,10 @@ ALWAYS_INLINE void GPUDevice::PooledTextureDeleter::operator()(GPUTexture* const
   g_gpu_device->RecycleTexture(std::unique_ptr<GPUTexture>(tex));
 }
 
+/// Extra suffix for shader/pipeline cache names, e.g. a custom Vulkan driver identity.
+void SetDriverCacheSuffix(std::string suffix);
+const std::string& GetDriverCacheSuffix();
+
 namespace Host {
 /// Called when the core is creating a render device.
 /// This could also be fullscreen transition.

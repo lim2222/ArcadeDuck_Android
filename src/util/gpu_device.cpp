@@ -50,6 +50,7 @@ Log_SetChannel(GPUDevice);
 std::unique_ptr<GPUDevice> g_gpu_device;
 
 static std::string s_pipeline_cache_path;
+static std::string s_driver_cache_suffix;
 static size_t s_pipeline_cache_size;
 static std::array<u8, SHA1Digest::DIGEST_SIZE> s_pipeline_cache_hash;
 size_t GPUDevice::s_total_vram_usage = 0;
@@ -474,6 +475,16 @@ void GPUDevice::CloseShaderCache()
   }
 }
 
+void SetDriverCacheSuffix(std::string suffix)
+{
+  s_driver_cache_suffix = std::move(suffix);
+}
+
+const std::string& GetDriverCacheSuffix()
+{
+  return s_driver_cache_suffix;
+}
+
 std::string GPUDevice::GetShaderCacheBaseName(std::string_view type) const
 {
   const std::string_view debug_suffix = m_debug_device ? "_debug" : "";
@@ -494,7 +505,7 @@ std::string GPUDevice::GetShaderCacheBaseName(std::string_view type) const
 #endif
 #ifdef ENABLE_VULKAN
     case RenderAPI::Vulkan:
-      ret = fmt::format("vulkan_{}{}", type, debug_suffix);
+      ret = fmt::format("vulkan_{}{}{}", type, s_driver_cache_suffix, debug_suffix);
       break;
 #endif
 #ifdef ENABLE_OPENGL

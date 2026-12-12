@@ -93,6 +93,11 @@ void SetMemoryCardPaths(const std::string& slot1, const std::string& slot2);
 /// Selects the PS1 pad type: 0 = auto (digital, then analog if the game asks), 1 = digital, 2 = analog.
 void SetPadMode(s32 mode);
 
+/// Configures the custom Vulkan driver. Empty paths/names disable it.
+void SetCustomDriver(bool enabled, const std::string& driver_dir, const std::string& driver_name,
+                     const std::string& hook_dir, const std::string& tmp_dir, const std::string& display_name,
+                     const std::string& version);
+
 /// Creates a formatted 128 KiB memory card image at the given path.
 bool CreateMemoryCardFile(const std::string& path);
 

@@ -34,6 +34,12 @@ public final class SettingsView extends FrameLayout {
         void onImportMemoryCard(int slot);
 
         void onEraseMemoryCard(int slot);
+
+        void onImportDriver();
+
+        void onSelectDriver();
+
+        void onDeleteDriver();
     }
 
     private interface IntConsumer {
@@ -116,10 +122,11 @@ public final class SettingsView extends FrameLayout {
         // Emulation.
         addSection(content, getResources().getString(R.string.section_emulation));
         final LinearLayout emulationCard = addCard(content);
-        addChoiceRow(emulationCard, getResources().getString(R.string.renderer),
+        addSelectRow(emulationCard, getResources().getString(R.string.renderer),
                      new String[]{getResources().getString(R.string.renderer_gl),
                                   getResources().getString(R.string.renderer_vk),
-                                  getResources().getString(R.string.renderer_sw)},
+                                  getResources().getString(R.string.renderer_sw),
+                                  getResources().getString(R.string.renderer_vk_custom)},
                      Prefs.getRenderer(context), index -> Prefs.setRenderer(context, index));
         addDivider(emulationCard);
         addSeekRow(emulationCard, getResources().getString(R.string.resolution_scale), 1, 4,
@@ -194,6 +201,28 @@ public final class SettingsView extends FrameLayout {
                          false);
         addCoreSwitchRow(presentationCard, R.string.render_software_readbacks, "GPU",
                          "UseSoftwareRendererForReadbacks", false, false);
+
+        // Custom Vulkan driver.
+        addSection(content, getResources().getString(R.string.section_custom_driver));
+        final LinearLayout driverCard = addCard(content);
+        final DriverInfo selectedDriver = DriverStore.getSelected(context);
+        final TextView driverNote =
+            Ui.text(context, getResources().getString(R.string.custom_driver_note), 12.0f, Ui.TEXT_SECONDARY, false);
+        driverNote.setPadding(0, Ui.dp(context, 8), 0, Ui.dp(context, 8));
+        driverCard.addView(driverNote);
+        addDivider(driverCard);
+        addActionRow(driverCard, getResources().getString(R.string.select_driver),
+                     selectedDriver != null ? selectedDriver.displayName() :
+                                              getResources().getString(R.string.system_driver),
+                     mListener::onSelectDriver);
+        addDivider(driverCard);
+        addActionRow(driverCard, getResources().getString(R.string.import_driver),
+                     getResources().getString(R.string.import_driver_summary), mListener::onImportDriver);
+        addDivider(driverCard);
+        addActionRow(driverCard, getResources().getString(R.string.delete_driver),
+                     selectedDriver != null ? selectedDriver.displayName() :
+                                              getResources().getString(R.string.system_driver),
+                     mListener::onDeleteDriver);
 
         // Memory cards.
         addSection(content, getResources().getString(R.string.section_memory_cards));

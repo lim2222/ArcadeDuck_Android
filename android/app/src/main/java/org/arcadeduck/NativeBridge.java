@@ -144,6 +144,10 @@ public final class NativeBridge {
     /** Applies generic core settings. Each record is "section/key\tvalue". */
     public static native void setCoreSettings(String[] records);
 
+    /** Configures the custom Vulkan driver; empty paths/names disable it. */
+    public static native void setCustomDriver(boolean enabled, String driverDir, String driverName,
+                                             String hookDir, String tempDir, String displayName, String version);
+
     /**
      * Arcade control names from the driver, resolved to the virtual button each one uses.
      * Each record is "display name\tb\tbutton index".

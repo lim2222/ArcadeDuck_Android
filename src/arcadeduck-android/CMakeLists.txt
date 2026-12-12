@@ -4,6 +4,8 @@
 add_library(arcadeduck SHARED
   android_host.cpp
   android_host.h
+  custom_driver_android.cpp
+  custom_driver_android.h
   android_audio_stream.cpp
   android_game_library.cpp
   android_game_library.h
@@ -16,6 +18,9 @@ add_library(arcadeduck SHARED
 
 target_link_libraries(arcadeduck PRIVATE core common scmversion)
 target_link_libraries(arcadeduck PRIVATE android log aaudio)
+if(ANDROID)
+  target_link_libraries(arcadeduck PRIVATE adrenotools)
+endif()
 
 # The JNI entry points must remain visible in the shared object.
 set_target_properties(arcadeduck PROPERTIES

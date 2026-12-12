@@ -68,6 +68,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static final int REQUEST_SETUP_PS1_FOLDER = 6;
     private static final int REQUEST_IMPORT_MEMORY_CARD = 7;
     private static final int REQUEST_CUSTOM_COVER = 8;
+    private static final int REQUEST_IMPORT_DRIVER = 9;
     private static final int QUICK_STATE_SLOT = 1;
     /** Developer/automation hook: boot this path (in app storage) at startup. */
     private static final String EXTRA_ROM_PATH = "rom_path";
@@ -144,6 +145,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         hideSystemUi();
         registerBackHandling();
 
+        checkCustomDriverCrashMarker();
         if (needsStorageAccessForAppFolder()) {
             // The application folder is outside app-private storage; initialize after the grant.
             mPendingNativeInit = true;
@@ -625,6 +627,21 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             public void onEraseMemoryCard(int slot) {
                 eraseMemoryCard(slot);
             }
+
+            @Override
+            public void onImportDriver() {
+                importDriver();
+            }
+
+            @Override
+            public void onSelectDriver() {
+                selectDriver();
+            }
+
+            @Override
+            public void onDeleteDriver() {
+                deleteDriver();
+            }
         }, perGame);
 
         mRoot.addView(mSettingsView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
@@ -782,8 +799,30 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 sBooted = false;
             }
 
+            // If the process dies while the custom driver is starting, this marker
+            // disables it on the next launch.
+            final boolean usingCustomDriver =
+                Prefs.getRenderer(this) == Prefs.RENDERER_VULKAN_CUSTOM && DriverStore.getSelected(this) != null;
+            final File driverMarker = new File(DriverStore.activeMarkerPath(this));
+            if (usingCustomDriver) {
+                try {
+                    //noinspection ResultOfMethodCallIgnored
+                    driverMarker.getParentFile().mkdirs();
+                    try (FileOutputStream output = new FileOutputStream(driverMarker)) {
+                        output.write(Prefs.getCustomDriverFolder(this).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                } catch (IOException e) {
+                    Log.w(TAG, "Could not write the custom driver marker", e);
+                }
+            }
+
             final boolean booted = NativeBridge.bootArcade(romFile.getAbsolutePath());
             sBooted = booted;
+            if (usingCustomDriver) {
+                // We're still alive, so the driver did not take the process down.
+                //noinspection ResultOfMethodCallIgnored
+                driverMarker.delete();
+            }
             if (!booted) {
                 final String error = NativeBridge.getLastError();
                 Log.w(TAG, "Boot failed: " + error);
@@ -847,6 +886,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     /** Applies the persisted settings to the native layer. Must run on the native thread. */
     private void applyNativePreferences() {
         NativeBridge.setRendererPreference(Prefs.getRenderer(this));
+        applyCustomDriver();
         NativeBridge.setResolutionScale(Prefs.getResolutionScale(this));
         NativeBridge.setVolume(Prefs.getVolume(this));
         NativeBridge.setMuted(Prefs.getMuted(this));
@@ -862,6 +902,84 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (biosImage != null && !biosImage.isEmpty())
             NativeBridge.setBiosImage(Prefs.getBiosImageRegion(this), biosImage);
         applyDisplayAspectRatio();
+    }
+
+    private void applyCustomDriver() {
+        final boolean custom = Prefs.getRenderer(this) == Prefs.RENDERER_VULKAN_CUSTOM;
+        final DriverInfo driver = custom ? DriverStore.getSelected(this) : null;
+        final boolean enabled = driver != null;
+        final String driverDir =
+            enabled ? new File(DriverStore.getDirectory(this), driver.folder).getAbsolutePath() : "";
+
+        NativeBridge.setCustomDriver(enabled, driverDir, enabled ? driver.libraryName : "",
+                                     getApplicationInfo().nativeLibraryDir, getCacheDir().getAbsolutePath(),
+                                     enabled ? driver.name : "", enabled ? driver.version : "");
+    }
+
+    /** A marker left from the previous run means the custom driver crashed the app. */
+    private void checkCustomDriverCrashMarker() {
+        final File marker = new File(DriverStore.activeMarkerPath(this));
+        if (!marker.isFile())
+            return;
+
+        //noinspection ResultOfMethodCallIgnored
+        marker.delete();
+        if (Prefs.getRenderer(this) == Prefs.RENDERER_VULKAN_CUSTOM) {
+            Prefs.setRenderer(this, Prefs.RENDERER_VULKAN);
+            Toast.makeText(this, R.string.custom_driver_crash, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void refreshSettingsView() {
+        showSettings(mGameSettingsId != null);
+    }
+
+    private void importDriver() {
+        final Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        startActivityForResult(intent, REQUEST_IMPORT_DRIVER);
+    }
+
+    private void selectDriver() {
+        final List<DriverInfo> drivers = DriverStore.list(this);
+        final String[] names = new String[drivers.size() + 1];
+        names[0] = getString(R.string.system_driver);
+
+        final String selected = Prefs.getCustomDriverFolder(this);
+        int selectedIndex = 0;
+        for (int i = 0; i < drivers.size(); i++) {
+            names[i + 1] = drivers.get(i).displayName();
+            if (drivers.get(i).folder.equals(selected))
+                selectedIndex = i + 1;
+        }
+
+        new AlertDialog.Builder(this)
+            .setTitle(R.string.select_driver)
+            .setSingleChoiceItems(names, selectedIndex, (dialog, which) -> {
+                Prefs.setCustomDriverFolder(this, which == 0 ? null : drivers.get(which - 1).folder);
+                dialog.dismiss();
+                refreshSettingsView();
+            })
+            .setNegativeButton(android.R.string.cancel, null)
+            .show();
+    }
+
+    private void deleteDriver() {
+        final DriverInfo driver = DriverStore.getSelected(this);
+        if (driver == null)
+            return;
+
+        new AlertDialog.Builder(this)
+            .setTitle(R.string.delete_driver)
+            .setMessage(driver.displayName())
+            .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                DriverStore.delete(this, driver);
+                Toast.makeText(this, R.string.driver_deleted, Toast.LENGTH_SHORT).show();
+                refreshSettingsView();
+            })
+            .setNegativeButton(android.R.string.cancel, null)
+            .show();
     }
 
     private static synchronized Handler nativeHandler() {
@@ -1589,6 +1707,22 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                     break;
             }
             mSetupView.setStep(mSetupStep);
+            return;
+        }
+
+        if (requestCode == REQUEST_IMPORT_DRIVER) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                try {
+                    final DriverInfo info = DriverStore.importFromUri(this, data.getData());
+                    Toast.makeText(this, getString(R.string.driver_imported, info.displayName()), Toast.LENGTH_LONG)
+                        .show();
+                    refreshSettingsView();
+                } catch (Exception e) {
+                    Log.w(TAG, "Driver import failed", e);
+                    Toast.makeText(this, getString(R.string.driver_import_failed, e.getMessage()), Toast.LENGTH_LONG)
+                        .show();
+                }
+            }
             return;
         }
 

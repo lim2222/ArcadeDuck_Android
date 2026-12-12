@@ -81,8 +81,8 @@ android {
 
     packaging {
         jniLibs {
-            // Store the library uncompressed so it can be mapped directly from the APK.
-            useLegacyPackaging = false
+            // libadrenotools' hook libraries must exist as files in nativeLibraryDir.
+            useLegacyPackaging = true
             // SPIRV-Tools always creates this shared library; only shaderc_shared is loaded.
             excludes += ['**/libSPIRV-Tools-shared.so']
         }
