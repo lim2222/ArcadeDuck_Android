@@ -188,9 +188,10 @@ if(ENABLE_VULKAN OR APPLE)
   if(ANDROID)
     # Shaderc is loaded from the APK at runtime; use the headers of the sources we build.
     target_include_directories(util PUBLIC "${shaderc_SOURCE_DIR}/libshaderc/include"
-                                           "${spirv-cross_SOURCE_DIR}")
+                                           "${SPIRVCrossIncludeDir}")
     # Android shaderc is built with the stock API, without extended debug-info calls.
-    target_compile_definitions(util PRIVATE "SHADERC_STOCK_API")
+    # SoundTouch headers throw unless this is set, and the project builds without exceptions.
+    target_compile_definitions(util PRIVATE "SHADERC_STOCK_API" ST_NO_EXCEPTION_HANDLING)
   else()
     # shaderc is loaded dynamically to reduce module loads on startup.
     get_target_property(SHADERC_INCLUDE_DIR Shaderc::shaderc_shared INTERFACE_INCLUDE_DIRECTORIES)

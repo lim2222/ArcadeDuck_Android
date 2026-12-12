@@ -3434,6 +3434,34 @@ bool System::LoadStateBufferFromFile(SaveStateBuffer* buffer, std::FILE* fp, Err
   return true;
 }
 
+#if defined(__ANDROID__) && __ANDROID_API__ < 28
+// The NDK zlib header only declares uncompress2() for API 28+, although
+// inflate() has been available since the first Android release.
+static int AndroidUncompress2(Bytef* dest, uLongf* dest_len, const Bytef* source, uLong* source_len)
+{
+  z_stream stream = {};
+  stream.next_in = const_cast<Bytef*>(source);
+  stream.avail_in = static_cast<uInt>(*source_len);
+  stream.next_out = dest;
+  stream.avail_out = static_cast<uInt>(*dest_len);
+
+  int err = inflateInit(&stream);
+  if (err != Z_OK)
+    return err;
+
+  err = inflate(&stream, Z_FINISH);
+  if (err == Z_STREAM_END)
+    err = Z_OK;
+  else if (err == Z_OK)
+    err = Z_BUF_ERROR;
+
+  *dest_len = stream.total_out;
+  *source_len = stream.total_in;
+  inflateEnd(&stream);
+  return err;
+}
+#endif
+
 bool System::ReadAndDecompressStateData(std::FILE* fp, std::span<u8> dst, u32 file_offset, u32 compressed_size,
                                         SAVE_STATE_HEADER::CompressionType method, Error* error)
 {
@@ -3463,7 +3491,11 @@ bool System::ReadAndDecompressStateData(std::FILE* fp, std::span<u8> dst, u32 fi
   {
     uLong source_len = compressed_size;
     uLong dest_len = static_cast<uLong>(dst.size());
+#if defined(__ANDROID__) && __ANDROID_API__ < 28
+    const int err = AndroidUncompress2(dst.data(), &dest_len, compressed_data.data(), &source_len);
+#else
     const int err = uncompress2(dst.data(), &dest_len, compressed_data.data(), &source_len);
+#endif
     if (err != Z_OK) [[unlikely]]
     {
       Error::SetStringFmt(error, "uncompress2() failed: ", err);

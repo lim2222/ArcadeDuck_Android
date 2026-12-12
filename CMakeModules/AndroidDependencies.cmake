@@ -26,19 +26,19 @@ set(PNG_TESTS OFF CACHE BOOL "" FORCE)
 set(PNG_TOOLS OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(libpng
   URL https://downloads.sourceforge.net/project/libpng/libpng16/1.6.43/libpng-1.6.43.tar.xz
-  URL_HASH SHA256=6a5ca0652392a2d7c9db2ae5b40210843c0bbc081cbd410825ab00cc59f14a6c
-  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  URL_HASH SHA256=6a5ca0652392a2d7c9db2ae5b40210843c0bbc081cbd410825ab00cc59f14a6c)
 FetchContent_MakeAvailable(libpng)
 if(NOT TARGET PNG::PNG)
   add_library(PNG::PNG ALIAS png_static)
 endif()
+# pnglibconf.h is generated in the binary directory but upstream forgets to export it.
+target_include_directories(png_static PUBLIC "${libpng_BINARY_DIR}")
 
 # --- libjpeg-turbo ----------------------------------------------------------
 # It explicitly refuses add_subdirectory(), so build it as an external project.
 FetchContent_Declare(libjpeg-turbo
   URL https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.0.3/libjpeg-turbo-3.0.3.tar.gz
-  URL_HASH SHA256=343e789069fc7afbcdfe44dbba7dbbf45afa98a15150e079a38e60e44578865d
-  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  URL_HASH SHA256=343e789069fc7afbcdfe44dbba7dbbf45afa98a15150e079a38e60e44578865d)
 FetchContent_GetProperties(libjpeg-turbo)
 if(NOT libjpeg-turbo_POPULATED)
   FetchContent_Populate(libjpeg-turbo)
@@ -83,8 +83,7 @@ set(WEBP_BUILD_WEBPMUX OFF CACHE BOOL "" FORCE)
 set(WEBP_BUILD_EXTRAS OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(libwebp
   URL https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.4.0.tar.gz
-  URL_HASH SHA256=61f873ec69e3be1b99535634340d5bde750b2e4447caa1db9f61be3fd49ab1e5
-  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  URL_HASH SHA256=61f873ec69e3be1b99535634340d5bde750b2e4447caa1db9f61be3fd49ab1e5)
 FetchContent_MakeAvailable(libwebp)
 if(NOT TARGET WebP::libwebp)
   add_library(WebP::libwebp ALIAS webp)
@@ -102,8 +101,7 @@ set(ZSTD_LEGACY_SUPPORT OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(zstd
   URL https://github.com/facebook/zstd/releases/download/v1.5.6/zstd-1.5.6.tar.gz
   URL_HASH SHA256=8c29e06cf42aacc1eafc4077ae2ec6c6fcb96a626157e0593d5e82a34fd403c1
-  SOURCE_SUBDIR build/cmake
-  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  SOURCE_SUBDIR build/cmake)
 FetchContent_MakeAvailable(zstd)
 if(NOT TARGET Zstd::Zstd)
   add_library(Zstd::Zstd ALIAS libzstd_static)
@@ -111,14 +109,15 @@ endif()
 
 # --- freetype --------------------------------------------------------------
 set(FT_REQUIRE_ZLIB ON CACHE BOOL "" FORCE)
-set(FT_REQUIRE_PNG ON CACHE BOOL "" FORCE)
+# freetype's find_package(PNG) cannot see the FetchContent target. The app only
+# uses ordinary TTF fonts, so skip its optional PNG (color bitmap) support.
+set(FT_DISABLE_PNG ON CACHE BOOL "" FORCE)
 set(FT_DISABLE_BZIP2 ON CACHE BOOL "" FORCE)
 set(FT_DISABLE_BROTLI ON CACHE BOOL "" FORCE)
 set(FT_DISABLE_HARFBUZZ ON CACHE BOOL "" FORCE)
 FetchContent_Declare(freetype
   URL https://download.savannah.gnu.org/releases/freetype/freetype-2.13.3.tar.xz
-  URL_HASH SHA256=0550350666d427c74daeb85d5ac7bb353acba5f76956395995311a9c6f063289
-  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  URL_HASH SHA256=0550350666d427c74daeb85d5ac7bb353acba5f76956395995311a9c6f063289)
 FetchContent_MakeAvailable(freetype)
 if(NOT TARGET Freetype::Freetype)
   add_library(Freetype::Freetype ALIAS freetype)
@@ -140,8 +139,7 @@ set(SDL_SENSOR ON CACHE BOOL "" FORCE)
 set(SDL_POWER ON CACHE BOOL "" FORCE)
 FetchContent_Declare(SDL2
   URL https://github.com/libsdl-org/SDL/releases/download/release-2.30.11/SDL2-2.30.11.tar.gz
-  URL_HASH SHA256=8b8d4aef2038533da814965220f88f77d60dfa0f32685f80ead65e501337da7f
-  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  URL_HASH SHA256=8b8d4aef2038533da814965220f88f77d60dfa0f32685f80ead65e501337da7f)
 FetchContent_MakeAvailable(SDL2)
 
 # --- cpuinfo (clog is its submodule) ---------------------------------------
@@ -167,8 +165,7 @@ set(_android_saved_build_shared_libs "${BUILD_SHARED_LIBS}")
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(soundtouch
   URL https://codeberg.org/soundtouch/soundtouch/archive/2.3.3.tar.gz
-  URL_HASH SHA256=06c00f37d28e5984944951c20d0845c7931e691c59820922230915d205131a47
-  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  URL_HASH SHA256=06c00f37d28e5984944951c20d0845c7931e691c59820922230915d205131a47)
 FetchContent_MakeAvailable(soundtouch)
 set(BUILD_SHARED_LIBS "${_android_saved_build_shared_libs}" CACHE BOOL "" FORCE)
 unset(_android_saved_build_shared_libs)
@@ -188,6 +185,9 @@ set(SoundTouchDLLIncludeDir "${CMAKE_BINARY_DIR}/soundtouch-include")
 file(MAKE_DIRECTORY "${SoundTouchDLLIncludeDir}/soundtouch")
 configure_file("${soundtouch_SOURCE_DIR}/source/SoundTouchDLL/SoundTouchDLL.h"
                "${SoundTouchDLLIncludeDir}/soundtouch/SoundTouchDLL.h" COPYONLY)
+# audio_stream.cpp includes both headers through a soundtouch/ prefix.
+configure_file("${soundtouch_SOURCE_DIR}/include/SoundTouch.h"
+               "${SoundTouchDLLIncludeDir}/soundtouch/SoundTouch.h" COPYONLY)
 target_include_directories(SoundTouchDLL PUBLIC "${SoundTouchDLLIncludeDir}")
 target_compile_options(SoundTouchDLL PRIVATE -fexceptions)
 target_link_libraries(SoundTouchDLL PUBLIC SoundTouch)
@@ -231,6 +231,13 @@ set(SHADERC_SKIP_EXECUTABLES ON CACHE BOOL "" FORCE)
 set(SHADERC_SKIP_INSTALL ON CACHE BOOL "" FORCE)
 set(SHADERC_ENABLE_WGSL_OUTPUT OFF CACHE BOOL "" FORCE)
 set(SHADERC_ENABLE_WERROR_COMPILE OFF CACHE BOOL "" FORCE)
+# gpu_device.cpp includes "spirv_cross/spirv_cross_c.h"; the repo keeps it at its root.
+set(SPIRVCrossIncludeDir "${CMAKE_BINARY_DIR}/spirv-cross-include")
+file(MAKE_DIRECTORY "${SPIRVCrossIncludeDir}/spirv_cross")
+configure_file("${spirv-cross_SOURCE_DIR}/spirv_cross_c.h"
+               "${SPIRVCrossIncludeDir}/spirv_cross/spirv_cross_c.h" COPYONLY)
+configure_file("${spirv-cross_SOURCE_DIR}/spirv.h"
+               "${SPIRVCrossIncludeDir}/spirv_cross/spirv.h" COPYONLY)
 set(SHADERC_SPIRV_HEADERS_DIR "${spirv-headers_SOURCE_DIR}" CACHE PATH "" FORCE)
 set(SHADERC_SPIRV_TOOLS_DIR "${spirv-tools_SOURCE_DIR}" CACHE PATH "" FORCE)
 set(SHADERC_GLSLANG_DIR "${glslang_SOURCE_DIR}" CACHE PATH "" FORCE)
@@ -238,12 +245,15 @@ set(SPIRV_SKIP_TESTS ON CACHE BOOL "" FORCE)
 set(SPIRV_SKIP_EXECUTABLES ON CACHE BOOL "" FORCE)
 set(GLSLANG_TESTS OFF CACHE BOOL "" FORCE)
 set(ENABLE_GLSLANG_BINARIES OFF CACHE BOOL "" FORCE)
+# Shaderc explicitly builds its shared library; keep the other subprojects static
+# so SPIRV-Tools does not add another .so to the APK.
+set(_android_saved_build_shared_libs "${BUILD_SHARED_LIBS}")
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${shaderc_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/shaderc-build")
+set(BUILD_SHARED_LIBS "${_android_saved_build_shared_libs}" CACHE BOOL "" FORCE)
+unset(_android_saved_build_shared_libs)
 
 # Only the shared library is packaged; keep the unversioned file name for dlopen.
 if(TARGET shaderc_shared)
   set_target_properties(shaderc_shared PROPERTIES VERSION "" SOVERSION "")
-endif()
-if(TARGET shaderc)
-  set_target_properties(shaderc PROPERTIES EXCLUDE_FROM_ALL TRUE)
 endif()
