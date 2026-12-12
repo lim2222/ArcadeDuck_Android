@@ -601,7 +601,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         mOsdContainer = new LinearLayout(this);
         mOsdContainer.setOrientation(LinearLayout.VERTICAL);
-        mOsdContainer.setPadding(dp(12), 0, dp(12), 0);
+        mOsdContainer.setPadding(0, 0, 0, 0);
         mOsdContainer.setClickable(false);
         mOsdContainer.setFocusable(false);
         final FrameLayout.LayoutParams osdParams =
