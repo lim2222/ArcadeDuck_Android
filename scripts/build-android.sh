@@ -40,12 +40,21 @@ while [ "$#" -gt 0 ]; do
 done
 
 NDK=$(realpath "$NDK")
-DEPS_PREFIX=$(realpath "$DEPS_PREFIX")
+if [ -n "$DEPS_PREFIX" ] && [ -d "$DEPS_PREFIX" ]; then
+	DEPS_PREFIX=$(realpath "$DEPS_PREFIX")
+else
+	DEPS_PREFIX=""
+fi
 if [ "$CLEAN" = true ]; then
 	rm -rf "$BUILD_DIR"
 fi
 
 NPROCS="$(getconf _NPROCESSORS_ONLN)"
+
+CMAKE_DEPS_ARGS=()
+if [ -n "$DEPS_PREFIX" ]; then
+	CMAKE_DEPS_ARGS+=("-DCMAKE_PREFIX_PATH=$DEPS_PREFIX" "-DCMAKE_FIND_ROOT_PATH=$DEPS_PREFIX")
+fi
 
 cmake -S "$REPO_ROOT" -B "$BUILD_DIR" -G Ninja \
 	-DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
@@ -54,8 +63,7 @@ cmake -S "$REPO_ROOT" -B "$BUILD_DIR" -G Ninja \
 	-DANDROID_STL=c++_static \
 	-DCMAKE_BUILD_TYPE=Release \
 	-DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-	-DCMAKE_PREFIX_PATH="$DEPS_PREFIX" \
-	-DCMAKE_FIND_ROOT_PATH="$DEPS_PREFIX" \
+	"${CMAKE_DEPS_ARGS[@]}" \
 	-DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
 	-DBUILD_QT_FRONTEND=OFF \
 	-DENABLE_VULKAN=ON \
@@ -66,7 +74,7 @@ cmake -S "$REPO_ROOT" -B "$BUILD_DIR" -G Ninja \
 cmake --build "$BUILD_DIR" --parallel "$NPROCS"
 
 # Runtime shader compiler packaged into the APK next to libarcadeduck.so.
-SHADERC_LIB="$DEPS_PREFIX/lib/libshaderc_shared.so"
+SHADERC_LIB="$BUILD_DIR/shaderc-build/libshaderc/libshaderc_shared.so"
 if [ -f "$SHADERC_LIB" ]; then
 	JNI_LIBS_DIR="$BUILD_DIR/jniLibs/$ANDROID_ABI"
 	mkdir -p "$JNI_LIBS_DIR"

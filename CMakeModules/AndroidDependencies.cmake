@@ -11,6 +11,9 @@ set(FETCHCONTENT_BASE_DIR "${CMAKE_SOURCE_DIR}/build/android-deps" CACHE PATH
     "Directory for Android dependency sources" FORCE)
 include(FetchContent)
 set(FETCHCONTENT_QUIET OFF)
+# The Android build is packaged by Gradle; skip install rules (glslang's export
+# set is otherwise rejected when SPIRV-Tools-opt is not exported).
+set(CMAKE_SKIP_INSTALL_RULES TRUE)
 set(FETCHCONTENT_UPDATES_DISCONNECTED ON)
 
 # The NDK ships zlib.
@@ -189,3 +192,58 @@ target_include_directories(SoundTouchDLL PUBLIC "${SoundTouchDLLIncludeDir}")
 target_compile_options(SoundTouchDLL PRIVATE -fexceptions)
 target_link_libraries(SoundTouchDLL PUBLIC SoundTouch)
 add_library(SoundTouch::SoundTouchDLL ALIAS SoundTouchDLL)
+
+# --- Shaderc ---------------------------------------------------------------
+# The commits are the ones recorded in shaderc v2025.4's DEPS file. Populate
+# them separately and point shaderc at the sources, instead of git-sync-deps.
+FetchContent_Declare(spirv-headers
+  GIT_REPOSITORY https://github.com/KhronosGroup/SPIRV-Headers.git
+  GIT_TAG 01e0577914a75a2569c846778c2f93aa8e6feddd
+  GIT_SHALLOW FALSE)
+FetchContent_Declare(spirv-tools
+  GIT_REPOSITORY https://github.com/KhronosGroup/SPIRV-Tools.git
+  GIT_TAG 19042c8921f35f7bec56b9e5c96c5f5691588ca8
+  GIT_SHALLOW FALSE)
+FetchContent_Declare(glslang
+  GIT_REPOSITORY https://github.com/KhronosGroup/glslang.git
+  GIT_TAG d213562e35573012b6348b2d584457c3704ac09b
+  GIT_SHALLOW FALSE)
+FetchContent_Declare(shaderc
+  GIT_REPOSITORY https://github.com/google/shaderc.git
+  GIT_TAG 73743588fe9c39f2f1c780a087d94afac691a189
+  GIT_SHALLOW FALSE)
+# Only its C API headers are needed; the Android build does not package the runtime.
+FetchContent_Declare(spirv-cross
+  GIT_REPOSITORY https://github.com/KhronosGroup/SPIRV-Cross.git
+  GIT_TAG 5d127b917f080c6f052553c47170ec0ba702e54f
+  GIT_SHALLOW FALSE)
+
+foreach(_dep spirv-headers spirv-tools glslang shaderc spirv-cross)
+  FetchContent_GetProperties(${_dep})
+  if(NOT ${_dep}_POPULATED)
+    FetchContent_Populate(${_dep})
+  endif()
+endforeach()
+
+set(SHADERC_SKIP_TESTS ON CACHE BOOL "" FORCE)
+set(SHADERC_SKIP_EXAMPLES ON CACHE BOOL "" FORCE)
+set(SHADERC_SKIP_EXECUTABLES ON CACHE BOOL "" FORCE)
+set(SHADERC_SKIP_INSTALL ON CACHE BOOL "" FORCE)
+set(SHADERC_ENABLE_WGSL_OUTPUT OFF CACHE BOOL "" FORCE)
+set(SHADERC_ENABLE_WERROR_COMPILE OFF CACHE BOOL "" FORCE)
+set(SHADERC_SPIRV_HEADERS_DIR "${spirv-headers_SOURCE_DIR}" CACHE PATH "" FORCE)
+set(SHADERC_SPIRV_TOOLS_DIR "${spirv-tools_SOURCE_DIR}" CACHE PATH "" FORCE)
+set(SHADERC_GLSLANG_DIR "${glslang_SOURCE_DIR}" CACHE PATH "" FORCE)
+set(SPIRV_SKIP_TESTS ON CACHE BOOL "" FORCE)
+set(SPIRV_SKIP_EXECUTABLES ON CACHE BOOL "" FORCE)
+set(GLSLANG_TESTS OFF CACHE BOOL "" FORCE)
+set(ENABLE_GLSLANG_BINARIES OFF CACHE BOOL "" FORCE)
+add_subdirectory("${shaderc_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/shaderc-build")
+
+# Only the shared library is packaged; keep the unversioned file name for dlopen.
+if(TARGET shaderc_shared)
+  set_target_properties(shaderc_shared PROPERTIES VERSION "" SOVERSION "")
+endif()
+if(TARGET shaderc)
+  set_target_properties(shaderc PROPERTIES EXCLUDE_FROM_ALL TRUE)
+endif()

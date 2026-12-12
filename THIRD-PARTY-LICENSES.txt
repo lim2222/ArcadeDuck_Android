@@ -628,14 +628,16 @@ Shaderc (runtime shader compiler)
 ---------------------------------
 Upstream: https://github.com/google/shaderc
 License: Apache-2.0 (libshaderc), BSD-3-Clause (glslang), Apache-2.0 (SPIRV-Tools)
-Packaged as libshaderc_shared.so for the Android Vulkan renderer. Full license
-texts are available in the upstream repositories.
+Packaged as libshaderc_shared.so for the Android Vulkan renderer. The SPIRV-Cross
+C API headers are included as well (Apache-2.0, https://github.com/KhronosGroup/SPIRV-Cross).
+Full license texts are available in the upstream repositories.
 
 Android statically-linked dependencies
 --------------------------------------
 The Android arm64-v8a build links the following upstream libraries statically
 into libarcadeduck.so. The exact versions/commits are pinned in
-scripts/deps/build-dependencies-android.sh. License texts for zlib, libpng,
+CMakeModules/AndroidDependencies.cmake (scripts/deps/build-dependencies-android.sh
+remains as an optional manual build). License texts for zlib, libpng,
 FreeType, SDL, cpuinfo and SoundTouch are reproduced in
 data/resources/thirdparty.html. The libjpeg-turbo and libwebp notices follow
 below.

@@ -186,11 +186,10 @@ endif()
 
 if(ENABLE_VULKAN OR APPLE)
   if(ANDROID)
-    # Shaderc is loaded from the APK at runtime; its headers come from the deps prefix.
-    find_path(SHADERC_INCLUDE_DIR shaderc/shaderc.h REQUIRED)
-    find_path(SPIRV_CROSS_INCLUDE_DIR spirv_cross/spirv_cross_c.h REQUIRED)
-    target_include_directories(util PUBLIC ${SHADERC_INCLUDE_DIR} ${SPIRV_CROSS_INCLUDE_DIR})
-    # The shaderc shipped for Android does not have the extended debug-info API.
+    # Shaderc is loaded from the APK at runtime; use the headers of the sources we build.
+    target_include_directories(util PUBLIC "${shaderc_SOURCE_DIR}/libshaderc/include"
+                                           "${spirv-cross_SOURCE_DIR}")
+    # Android shaderc is built with the stock API, without extended debug-info calls.
     target_compile_definitions(util PRIVATE "SHADERC_STOCK_API")
   else()
     # shaderc is loaded dynamically to reduce module loads on startup.
