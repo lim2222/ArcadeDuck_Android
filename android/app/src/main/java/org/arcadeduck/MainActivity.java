@@ -448,7 +448,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             final LinearLayout.LayoutParams params =
                 new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
                                                LinearLayout.LayoutParams.WRAP_CONTENT);
-            params.topMargin = dp(4);
+            params.topMargin = dp(2);
             mOsdContainer.addView(view, params);
             mOsdViews.put(entryKey, view);
         }
@@ -594,7 +594,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         mOsdContainer = new LinearLayout(this);
         mOsdContainer.setOrientation(LinearLayout.VERTICAL);
-        mOsdContainer.setPadding(dp(12), dp(40), dp(12), 0);
+        mOsdContainer.setPadding(dp(12), 0, dp(12), 0);
         mOsdContainer.setClickable(false);
         mOsdContainer.setFocusable(false);
         final FrameLayout.LayoutParams osdParams =
@@ -613,7 +613,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         final LinearLayout.LayoutParams performanceParams =
             new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
                                           LinearLayout.LayoutParams.WRAP_CONTENT);
-        performanceParams.topMargin = dp(4);
+        performanceParams.topMargin = 0;
         mOsdContainer.addView(mPerformanceView, performanceParams);
         applyOsdPosition();
         mOsdContainer.setVisibility(View.GONE);
