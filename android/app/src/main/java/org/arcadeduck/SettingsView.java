@@ -40,6 +40,8 @@ public final class SettingsView extends FrameLayout {
         void onSelectDriver();
 
         void onDeleteDriver();
+
+        void onResetRenderingSettings();
     }
 
     private interface IntConsumer {
@@ -216,6 +218,10 @@ public final class SettingsView extends FrameLayout {
                          false);
         addCoreSwitchRow(presentationCard, R.string.render_software_readbacks, "GPU",
                          "UseSoftwareRendererForReadbacks", false, false);
+        addDivider(presentationCard);
+        addActionRow(presentationCard, getResources().getString(R.string.reset_rendering),
+                     getResources().getString(R.string.reset_rendering_summary),
+                     mListener::onResetRenderingSettings);
 
         // Custom Vulkan driver.
         addSection(content, getResources().getString(R.string.section_custom_driver));

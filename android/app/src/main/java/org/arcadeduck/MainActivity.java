@@ -804,6 +804,19 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             public void onDeleteDriver() {
                 deleteDriver();
             }
+
+            @Override
+            public void onResetRenderingSettings() {
+                new AlertDialog.Builder(MainActivity.this)
+                    .setTitle(R.string.reset_rendering)
+                    .setMessage(R.string.reset_rendering_confirm)
+                    .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                        Prefs.resetRenderingSettings(MainActivity.this);
+                        refreshSettingsView();
+                    })
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show();
+            }
         }, perGame);
 
         mRoot.addView(mSettingsView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,

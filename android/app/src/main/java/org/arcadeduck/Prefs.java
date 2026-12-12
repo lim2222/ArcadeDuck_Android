@@ -354,6 +354,41 @@ public final class Prefs {
 
     private static final String CORE_SETTING_PREFIX = "core.";
 
+    /** The rendering options exposed in Settings > Rendering. */
+    private static final String[] RENDERING_SETTING_KEYS = {
+        "core.GPU/TextureFilter",          "core.GPU/SpriteTextureFilter",
+        "core.GPU/DownsampleMode",         "core.GPU/Multisamples",
+        "core.GPU/LineDetectMode",         "core.GPU/TrueColor",
+        "core.GPU/Debanding",              "core.GPU/ScaledDithering",
+        "core.GPU/WidescreenHack",         "core.GPU/PGXPEnable",
+        "core.GPU/PGXPTextureCorrection",  "core.GPU/PGXPCulling",
+        "core.GPU/PGXPPreserveProjFP",     "core.GPU/PGXPDepthBuffer",
+        "core.GPU/ForceRoundTextureCoordinates", "core.GPU/AccurateBlending",
+        "core.GPU/ChromaSmoothing24Bit",   "core.GPU/DisableInterlacing",
+        "core.GPU/ForceNTSCTimings",       "core.GPU/UseThread",
+        "core.GPU/ThreadedPresentation",   "core.GPU/UseSoftwareRendererForReadbacks",
+        "core.Display/DeinterlacingMode",  "core.Display/CropMode",
+        "core.Display/Scaling",           "core.Display/Force4_3For24Bit",
+        "core.Display/StretchVertically", "core.Display/DisableMailboxPresentation",
+    };
+
+    /** Restores the default value of every Rendering option (or drops its per-game override). */
+    public static void resetRenderingSettings(Context context) {
+        if (sEditingOverrides) {
+            for (String key : RENDERING_SETTING_KEYS)
+                sOverrides.remove(key);
+            return;
+        }
+
+        final SharedPreferences.Editor editor = get(context).edit();
+        for (String key : RENDERING_SETTING_KEYS) {
+            editor.remove(key);
+            if (sOverrides != null)
+                sOverrides.remove(key);
+        }
+        editor.apply();
+    }
+
     /** Raw core setting, stored as "core.<section>/<key>". */
     public static String getCoreSetting(Context context, String section, String key, String defaultValue) {
         final String full_key = CORE_SETTING_PREFIX + section + "/" + key;

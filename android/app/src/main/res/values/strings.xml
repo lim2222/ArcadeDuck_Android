@@ -156,6 +156,9 @@
     <string name="render_threaded">Threaded rendering</string>
     <string name="render_threaded_presentation">Threaded presentation</string>
     <string name="render_software_readbacks">Software renderer readbacks</string>
+    <string name="reset_rendering">Reset rendering settings</string>
+    <string name="reset_rendering_summary">Restore all Rendering options to their defaults</string>
+    <string name="reset_rendering_confirm">Restore all Rendering options to their defaults? Per-game overrides for these options are cleared too.</string>
     <string name="section_storage">Storage</string>
     <string name="section_about">About</string>
     <string name="volume">Volume</string>
