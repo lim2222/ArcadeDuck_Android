@@ -384,6 +384,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             mOsdButton.setText(Prefs.getOsdEnabled(this) ? R.string.menu_osd_on : R.string.menu_osd_off);
     }
 
+    private void applyOsdSettings() {
+        if (mOsdContainer == null)
+            return;
+        applyOsdPosition();
+        mOsdContainer.setVisibility(Prefs.getOsdEnabled(this) ? View.VISIBLE : View.GONE);
+    }
+
     private void applyOsdPosition() {
         if (mOsdContainer == null)
             return;
@@ -890,10 +897,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mLibraryView.setVisibility(View.GONE);
         if (mSettingsView != null)
             mSettingsView.setVisibility(View.GONE);
-        if (mOsdContainer != null) {
-            applyOsdPosition();
-            mOsdContainer.setVisibility(Prefs.getOsdEnabled(this) ? View.VISIBLE : View.GONE);
-        }
+        applyOsdSettings();
         mTouchControls.setVisibility(View.VISIBLE);
         mEdgeSwipeZone.setVisibility(View.VISIBLE);
         mMenuOverlay.setVisibility(View.GONE);
@@ -954,6 +958,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             runOnUiThread(() -> {
                 sCurrentGameId = resolvedGameId;
                 applyTouchLayout();
+                // Per-game OSD settings are only loaded just above.
+                applyOsdSettings();
             });
 
             applyNativePreferences();
