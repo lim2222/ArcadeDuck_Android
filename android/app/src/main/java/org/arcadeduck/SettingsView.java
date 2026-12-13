@@ -46,6 +46,8 @@ public final class SettingsView extends FrameLayout {
         void onMapGamepad();
 
         void onAutoMapGamepad();
+
+        void onResetTouchMapping();
     }
 
     private interface IntConsumer {
@@ -283,6 +285,10 @@ public final class SettingsView extends FrameLayout {
         addDivider(mappingCard);
         addActionRow(mappingCard, getResources().getString(R.string.auto_map_gamepad),
                      getResources().getString(R.string.auto_map_gamepad_summary), mListener::onAutoMapGamepad);
+        addDivider(mappingCard);
+        addActionRow(mappingCard, getResources().getString(R.string.reset_touch_mapping),
+                     getResources().getString(R.string.reset_touch_mapping_summary),
+                     mListener::onResetTouchMapping);
 
         // Memory cards.
         addSection(content, getResources().getString(R.string.section_memory_cards));

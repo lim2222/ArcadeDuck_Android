@@ -179,6 +179,9 @@
     <string name="map_gamepad_summary">Choose a PS1 button or stick and press a gamepad input</string>
     <string name="auto_map_gamepad">Auto-map gamepad</string>
     <string name="auto_map_gamepad_summary">Restore the default gamepad mapping</string>
+    <string name="reset_touch_mapping">Reset touch mapping</string>
+    <string name="reset_touch_mapping_summary">Restore the default touch-overlay mapping</string>
+    <string name="touch_mapping_reset">Touch mapping restored.</string>
     <string name="map_waiting_title">Map %1$s</string>
     <string name="map_waiting_message">Waiting for input… Press a gamepad button or move a stick.</string>
     <string name="map_wrong_input">Press a button for a button entry, or move a stick for an analog entry.</string>

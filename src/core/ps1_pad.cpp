@@ -589,24 +589,33 @@ void ReloadBindings()
   if (!s_active)
     return;
 
+  // Pad1 is the touch overlay, Pad1Gamepad the physical controller.
+  static constexpr const char* BINDING_SECTIONS[] = {"Pad1", "Pad1Gamepad"};
+
   for (size_t i = 0; i < AnalogController::BUTTON_BINDINGS.size(); i++)
   {
     const AnalogController::ButtonBinding& button = AnalogController::BUTTON_BINDINGS[i];
-    for (const std::string& binding : Host::GetStringListSetting("Pad1", button.key))
+    for (const char* section : BINDING_SECTIONS)
     {
-      InputManager::AddBinding(binding, InputButtonEventHandler{[i](s32 value) {
-                                 s_controller.SetButton(i, value > 0);
-                               }});
+      for (const std::string& binding : Host::GetStringListSetting(section, button.key))
+      {
+        InputManager::AddBinding(binding, InputButtonEventHandler{[i](s32 value) {
+                                   s_controller.SetButton(i, value > 0);
+                                 }});
+      }
     }
   }
 
   for (const AnalogController::AxisBinding& axis : AnalogController::AXIS_BINDINGS)
   {
-    for (const std::string& binding : Host::GetStringListSetting("Pad1", axis.key))
+    for (const char* section : BINDING_SECTIONS)
     {
-      InputManager::AddBinding(binding, InputAxisEventHandler{[index = axis.index](float value) {
-                                 s_controller.SetAxis(index, value);
-                               }});
+      for (const std::string& binding : Host::GetStringListSetting(section, axis.key))
+      {
+        InputManager::AddBinding(binding, InputAxisEventHandler{[index = axis.index](float value) {
+                                   s_controller.SetAxis(index, value);
+                                 }});
+      }
     }
   }
 }

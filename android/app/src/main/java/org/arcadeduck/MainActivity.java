@@ -895,6 +895,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             public void onAutoMapGamepad() {
                 autoMapGamepad();
             }
+
+            @Override
+            public void onResetTouchMapping() {
+                resetTouchMapping();
+            }
         }, perGame);
 
         mRoot.addView(mSettingsView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
@@ -2473,32 +2478,32 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private static String getDefaultPadBinding(String key) {
         switch (key) {
-            case "Up": return "Android-0/Button0";
-            case "Down": return "Android-0/Button1";
-            case "Left": return "Android-0/Button2";
-            case "Right": return "Android-0/Button3";
-            case "Triangle": return "Android-0/Button7";
-            case "Circle": return "Android-0/Button5";
-            case "Cross": return "Android-0/Button4";
-            case "Square": return "Android-0/Button6";
-            case "L1": return "Android-0/Button8";
-            case "L2": return "Android-0/Button18";
-            case "L3": return "Android-0/Button14";
-            case "R1": return "Android-0/Button9";
-            case "R2": return "Android-0/Button19";
-            case "R3": return "Android-0/Button15";
-            case "Start": return "Android-0/Button10";
-            case "Select": return "Android-0/Button11";
-            case "LeftX": return "Android-0/FullAxis0";
-            case "LeftY": return "Android-0/FullAxis1";
-            case "RightX": return "Android-0/FullAxis2";
-            case "RightY": return "Android-0/FullAxis3";
+            case "Up": return "Android-1/Button0";
+            case "Down": return "Android-1/Button1";
+            case "Left": return "Android-1/Button2";
+            case "Right": return "Android-1/Button3";
+            case "Triangle": return "Android-1/Button7";
+            case "Circle": return "Android-1/Button5";
+            case "Cross": return "Android-1/Button4";
+            case "Square": return "Android-1/Button6";
+            case "L1": return "Android-1/Button8";
+            case "L2": return "Android-1/Button18";
+            case "L3": return "Android-1/Button14";
+            case "R1": return "Android-1/Button9";
+            case "R2": return "Android-1/Button19";
+            case "R3": return "Android-1/Button15";
+            case "Start": return "Android-1/Button10";
+            case "Select": return "Android-1/Button11";
+            case "LeftX": return "Android-1/FullAxis0";
+            case "LeftY": return "Android-1/FullAxis1";
+            case "RightX": return "Android-1/FullAxis2";
+            case "RightY": return "Android-1/FullAxis3";
             default: return "";
         }
     }
 
     private String getEffectivePadBinding(String key) {
-        return Prefs.getCoreSetting(this, "Pad1", key, getDefaultPadBinding(key));
+        return Prefs.getCoreSetting(this, "Pad1Gamepad", key, getDefaultPadBinding(key));
     }
 
     private String buildMappingItem(int index) {
@@ -2553,7 +2558,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 } else {
                     final int captured = gamepadButtonForKeyCode(keyCode);
                     if (captured >= 0)
-                        finishGamepadCapture("Android-0/Button" + captured, false, 0.0f);
+                        finishGamepadCapture("Android-1/Button" + captured, false, 0.0f);
                 }
             }
             return true;
@@ -2604,16 +2609,33 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void applyGamepadBinding(String key, String binding) {
-        Prefs.setCoreSetting(this, "Pad1", key, binding);
+        Prefs.setCoreSetting(this, "Pad1Gamepad", key, binding);
         mCaptureBindingKey = null;
         clearMappingCaptureListeners();
         refreshMappingItems();
     }
 
+    private void clearMappingSection(String section) {
+        Prefs.clearCoreSection(this, section);
+
+        // Also drop it from this game's INI, otherwise the stale override returns on the next boot.
+        if (sCurrentGameId != null && !sCurrentGameId.isEmpty()) {
+            final Map<String, String> values = GameSettingsStore.load(this, sCurrentGameId);
+            final String prefix = "core." + section + "/";
+            values.keySet().removeIf(key -> key.startsWith(prefix));
+            GameSettingsStore.save(this, sCurrentGameId, values);
+        }
+    }
+
     private void autoMapGamepad() {
-        Prefs.clearCoreSection(this, "Pad1");
+        clearMappingSection("Pad1Gamepad");
         Toast.makeText(this, R.string.map_auto_done, Toast.LENGTH_SHORT).show();
         refreshMappingItems();
+    }
+
+    private void resetTouchMapping() {
+        clearMappingSection("Pad1");
+        Toast.makeText(this, R.string.touch_mapping_reset, Toast.LENGTH_SHORT).show();
     }
 
     // --- Gamepad input ---
@@ -2626,9 +2648,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (button >= 0) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
                 if (event.getRepeatCount() == 0)
-                    NativeBridge.setButton(button, true);
+                    NativeBridge.setGamepadButton(button, true);
             } else if (event.getAction() == KeyEvent.ACTION_UP) {
-                NativeBridge.setButton(button, false);
+                NativeBridge.setGamepadButton(button, false);
             }
             return true;
         }
@@ -2650,11 +2672,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         final float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
         final float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
         if (Math.abs(hatX) > 0.5f) {
-            finishGamepadCapture("Android-0/Button" + (hatX < 0.0f ? VirtualPad.LEFT : VirtualPad.RIGHT), false, 0.0f);
+            finishGamepadCapture("Android-1/Button" + (hatX < 0.0f ? VirtualPad.LEFT : VirtualPad.RIGHT), false, 0.0f);
             return;
         }
         if (Math.abs(hatY) > 0.5f) {
-            finishGamepadCapture("Android-0/Button" + (hatY < 0.0f ? VirtualPad.UP : VirtualPad.DOWN), false, 0.0f);
+            finishGamepadCapture("Android-1/Button" + (hatY < 0.0f ? VirtualPad.UP : VirtualPad.DOWN), false, 0.0f);
             return;
         }
 
@@ -2672,7 +2694,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
         }
         if (best >= 0)
-            finishGamepadCapture("Android-0/FullAxis" + virtual[best], true, best_value);
+            finishGamepadCapture("Android-1/FullAxis" + virtual[best], true, best_value);
     }
 
     private static int gamepadButtonForKeyCode(int keyCode) {
@@ -2716,14 +2738,18 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void handleJoystickAxes(MotionEvent event) {
         final float deadzone = 0.08f;
-        NativeBridge.setAxis(VirtualPad.AXIS_LEFT_X, applyDeadzone(event.getAxisValue(MotionEvent.AXIS_X), deadzone));
-        NativeBridge.setAxis(VirtualPad.AXIS_LEFT_Y, applyDeadzone(event.getAxisValue(MotionEvent.AXIS_Y), deadzone));
-        NativeBridge.setAxis(VirtualPad.AXIS_RIGHT_X, applyDeadzone(event.getAxisValue(MotionEvent.AXIS_Z), deadzone));
-        NativeBridge.setAxis(VirtualPad.AXIS_RIGHT_Y, applyDeadzone(event.getAxisValue(MotionEvent.AXIS_RZ), deadzone));
-        NativeBridge.setAxis(VirtualPad.AXIS_LEFT_TRIGGER,
-                                 Math.max(0.0f, event.getAxisValue(MotionEvent.AXIS_LTRIGGER)));
-        NativeBridge.setAxis(VirtualPad.AXIS_RIGHT_TRIGGER,
-                                 Math.max(0.0f, event.getAxisValue(MotionEvent.AXIS_RTRIGGER)));
+        NativeBridge.setGamepadAxis(VirtualPad.AXIS_LEFT_X,
+                                    applyDeadzone(event.getAxisValue(MotionEvent.AXIS_X), deadzone));
+        NativeBridge.setGamepadAxis(VirtualPad.AXIS_LEFT_Y,
+                                    applyDeadzone(event.getAxisValue(MotionEvent.AXIS_Y), deadzone));
+        NativeBridge.setGamepadAxis(VirtualPad.AXIS_RIGHT_X,
+                                    applyDeadzone(event.getAxisValue(MotionEvent.AXIS_Z), deadzone));
+        NativeBridge.setGamepadAxis(VirtualPad.AXIS_RIGHT_Y,
+                                    applyDeadzone(event.getAxisValue(MotionEvent.AXIS_RZ), deadzone));
+        NativeBridge.setGamepadAxis(VirtualPad.AXIS_LEFT_TRIGGER,
+                                    Math.max(0.0f, event.getAxisValue(MotionEvent.AXIS_LTRIGGER)));
+        NativeBridge.setGamepadAxis(VirtualPad.AXIS_RIGHT_TRIGGER,
+                                    Math.max(0.0f, event.getAxisValue(MotionEvent.AXIS_RTRIGGER)));
 
         // Some pads report the D-pad as a hat axis instead of key events.
         updateHat(Math.round(event.getAxisValue(MotionEvent.AXIS_HAT_X)),
@@ -2735,13 +2761,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             return;
 
         if (mHatX != 0)
-            NativeBridge.setButton(mHatX < 0 ? VirtualPad.LEFT : VirtualPad.RIGHT, false);
+            NativeBridge.setGamepadButton(mHatX < 0 ? VirtualPad.LEFT : VirtualPad.RIGHT, false);
         if (mHatY != 0)
-            NativeBridge.setButton(mHatY < 0 ? VirtualPad.UP : VirtualPad.DOWN, false);
+            NativeBridge.setGamepadButton(mHatY < 0 ? VirtualPad.UP : VirtualPad.DOWN, false);
         if (hatX != 0)
-            NativeBridge.setButton(hatX < 0 ? VirtualPad.LEFT : VirtualPad.RIGHT, true);
+            NativeBridge.setGamepadButton(hatX < 0 ? VirtualPad.LEFT : VirtualPad.RIGHT, true);
         if (hatY != 0)
-            NativeBridge.setButton(hatY < 0 ? VirtualPad.UP : VirtualPad.DOWN, true);
+            NativeBridge.setGamepadButton(hatY < 0 ? VirtualPad.UP : VirtualPad.DOWN, true);
 
         mHatX = hatX;
         mHatY = hatY;

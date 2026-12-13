@@ -23,17 +23,20 @@ namespace {
 
 constexpr u32 MAX_QUEUED_EVENTS = 256;
 
+constexpr u32 NUM_SOURCES = 2;
+
 struct Event
 {
   bool is_axis;
+  u32 source;
   u32 index;
   float value;
 };
 
 std::mutex s_event_mutex;
 std::deque<Event> s_events;
-std::array<bool, AndroidInput::NUM_BUTTONS> s_button_state = {};
-std::array<float, AndroidInput::NUM_AXES> s_axis_state = {};
+std::array<std::array<bool, AndroidInput::NUM_BUTTONS>, NUM_SOURCES> s_button_state = {};
+std::array<std::array<float, AndroidInput::NUM_AXES>, NUM_SOURCES> s_axis_state = {};
 bool s_source_active = false;
 
 /// Returns the generic binding for a virtual pad button, so the UI can offer
@@ -91,29 +94,29 @@ GenericInputBinding GetGenericBindingForButton(u32 button)
   }
 }
 
-void PushEvent(bool is_axis, u32 index, float value)
+void PushEvent(bool is_axis, u32 source, u32 index, float value)
 {
   std::lock_guard lock(s_event_mutex);
-  if (!s_source_active)
+  if (!s_source_active || source >= NUM_SOURCES)
     return;
 
   if (is_axis)
   {
-    if (index >= AndroidInput::NUM_AXES || s_axis_state[index] == value)
+    if (index >= AndroidInput::NUM_AXES || s_axis_state[source][index] == value)
       return;
-    s_axis_state[index] = value;
+    s_axis_state[source][index] = value;
   }
   else
   {
     const bool pressed = (value != 0.0f);
-    if (index >= AndroidInput::NUM_BUTTONS || s_button_state[index] == pressed)
+    if (index >= AndroidInput::NUM_BUTTONS || s_button_state[source][index] == pressed)
       return;
-    s_button_state[index] = pressed;
+    s_button_state[source][index] = pressed;
   }
 
   if (s_events.size() >= MAX_QUEUED_EVENTS)
     s_events.pop_front();
-  s_events.push_back(Event{is_axis, index, value});
+  s_events.push_back(Event{is_axis, source, index, value});
 }
 
 class AndroidInputSource final : public InputSource
@@ -148,7 +151,7 @@ public:
   void PollEvents() override
   {
     std::deque<Event> events;
-    std::array<float, AndroidInput::NUM_AXES> axis_state;
+    std::array<std::array<float, AndroidInput::NUM_AXES>, NUM_SOURCES> axis_state;
     {
       std::lock_guard lock(s_event_mutex);
       events.swap(s_events);
@@ -160,27 +163,32 @@ public:
       if (ev.is_axis)
       {
         const InputBindingKey key =
-          InputSource::MakeGenericControllerAxisKey(InputSourceType::Android, 0, static_cast<s32>(ev.index));
+          InputSource::MakeGenericControllerAxisKey(InputSourceType::Android, ev.source,
+                                                    static_cast<s32>(ev.index));
         InputManager::InvokeEvents(key, ev.value, GenericInputBinding::Unknown);
       }
       else
       {
         const InputBindingKey key =
-          InputSource::MakeGenericControllerButtonKey(InputSourceType::Android, 0, static_cast<s32>(ev.index));
+          InputSource::MakeGenericControllerButtonKey(InputSourceType::Android, ev.source,
+                                                      static_cast<s32>(ev.index));
         InputManager::InvokeEvents(key, ev.value, GetGenericBindingForButton(ev.index));
       }
     }
 
     // Axes are level-based: re-report held values so delta-style consumers (light guns,
     // trackballs) keep moving while a stick is held.
-    for (u32 i = 0; i < AndroidInput::NUM_AXES; i++)
+    for (u32 source = 0; source < NUM_SOURCES; source++)
     {
-      if (axis_state[i] == 0.0f)
-        continue;
+      for (u32 i = 0; i < AndroidInput::NUM_AXES; i++)
+      {
+        if (axis_state[source][i] == 0.0f)
+          continue;
 
-      const InputBindingKey key =
-        InputSource::MakeGenericControllerAxisKey(InputSourceType::Android, 0, static_cast<s32>(i));
-      InputManager::InvokeEvents(key, axis_state[i], GenericInputBinding::Unknown);
+        const InputBindingKey key =
+          InputSource::MakeGenericControllerAxisKey(InputSourceType::Android, source, static_cast<s32>(i));
+        InputManager::InvokeEvents(key, axis_state[source][i], GenericInputBinding::Unknown);
+      }
     }
   }
 
@@ -228,38 +236,46 @@ public:
 
   std::vector<std::pair<std::string, std::string>> EnumerateDevices() override
   {
-    return {{"Android-0", "Android Touch/Gamepad"}};
+    return {{"Android-0", "Android Touch"}, {"Android-1", "Android Gamepad"}};
   }
 
   std::vector<InputBindingKey> EnumerateMotors() override { return {}; }
 
   bool GetGenericBindingMapping(std::string_view device, GenericInputBindingMapping* mapping) override
   {
-    if (device != "Android-0")
+    if (!device.starts_with("Android-"))
       return false;
 
-    mapping->emplace_back(GenericInputBinding::DPadUp, "Android-0/Button0");
-    mapping->emplace_back(GenericInputBinding::DPadDown, "Android-0/Button1");
-    mapping->emplace_back(GenericInputBinding::DPadLeft, "Android-0/Button2");
-    mapping->emplace_back(GenericInputBinding::DPadRight, "Android-0/Button3");
-    mapping->emplace_back(GenericInputBinding::Cross, "Android-0/Button4");
-    mapping->emplace_back(GenericInputBinding::Circle, "Android-0/Button5");
-    mapping->emplace_back(GenericInputBinding::Square, "Android-0/Button6");
-    mapping->emplace_back(GenericInputBinding::Triangle, "Android-0/Button7");
-    mapping->emplace_back(GenericInputBinding::L1, "Android-0/Button8");
-    mapping->emplace_back(GenericInputBinding::R1, "Android-0/Button9");
-    mapping->emplace_back(GenericInputBinding::Start, "Android-0/Button10");
-    mapping->emplace_back(GenericInputBinding::Select, "Android-0/Button11");
-    mapping->emplace_back(GenericInputBinding::L2, "Android-0/+Axis4");
-    mapping->emplace_back(GenericInputBinding::R2, "Android-0/+Axis5");
-    mapping->emplace_back(GenericInputBinding::LeftStickUp, "Android-0/-Axis1");
-    mapping->emplace_back(GenericInputBinding::LeftStickDown, "Android-0/+Axis1");
-    mapping->emplace_back(GenericInputBinding::LeftStickLeft, "Android-0/-Axis0");
-    mapping->emplace_back(GenericInputBinding::LeftStickRight, "Android-0/+Axis0");
-    mapping->emplace_back(GenericInputBinding::RightStickUp, "Android-0/-Axis3");
-    mapping->emplace_back(GenericInputBinding::RightStickDown, "Android-0/+Axis3");
-    mapping->emplace_back(GenericInputBinding::RightStickLeft, "Android-0/-Axis2");
-    mapping->emplace_back(GenericInputBinding::RightStickRight, "Android-0/+Axis2");
+    const std::optional<s32> source_index = StringUtil::FromChars<s32>(device.substr(8));
+    if (!source_index.has_value() || source_index.value() < 0 ||
+        source_index.value() >= static_cast<s32>(NUM_SOURCES))
+    {
+      return false;
+    }
+
+    const std::string prefix = std::string(device) + "/";
+    mapping->emplace_back(GenericInputBinding::DPadUp, prefix + "Button0");
+    mapping->emplace_back(GenericInputBinding::DPadDown, prefix + "Button1");
+    mapping->emplace_back(GenericInputBinding::DPadLeft, prefix + "Button2");
+    mapping->emplace_back(GenericInputBinding::DPadRight, prefix + "Button3");
+    mapping->emplace_back(GenericInputBinding::Cross, prefix + "Button4");
+    mapping->emplace_back(GenericInputBinding::Circle, prefix + "Button5");
+    mapping->emplace_back(GenericInputBinding::Square, prefix + "Button6");
+    mapping->emplace_back(GenericInputBinding::Triangle, prefix + "Button7");
+    mapping->emplace_back(GenericInputBinding::L1, prefix + "Button8");
+    mapping->emplace_back(GenericInputBinding::R1, prefix + "Button9");
+    mapping->emplace_back(GenericInputBinding::Start, prefix + "Button10");
+    mapping->emplace_back(GenericInputBinding::Select, prefix + "Button11");
+    mapping->emplace_back(GenericInputBinding::L2, prefix + "+Axis4");
+    mapping->emplace_back(GenericInputBinding::R2, prefix + "+Axis5");
+    mapping->emplace_back(GenericInputBinding::LeftStickUp, prefix + "-Axis1");
+    mapping->emplace_back(GenericInputBinding::LeftStickDown, prefix + "+Axis1");
+    mapping->emplace_back(GenericInputBinding::LeftStickLeft, prefix + "-Axis0");
+    mapping->emplace_back(GenericInputBinding::LeftStickRight, prefix + "+Axis0");
+    mapping->emplace_back(GenericInputBinding::RightStickUp, prefix + "-Axis3");
+    mapping->emplace_back(GenericInputBinding::RightStickDown, prefix + "+Axis3");
+    mapping->emplace_back(GenericInputBinding::RightStickLeft, prefix + "-Axis2");
+    mapping->emplace_back(GenericInputBinding::RightStickRight, prefix + "+Axis2");
     return true;
   }
 
@@ -280,12 +296,22 @@ std::unique_ptr<InputSource> InputSource::CreateAndroidSource()
 
 void AndroidInput::PushButtonEvent(u32 button, bool pressed)
 {
-  PushEvent(false, button, pressed ? 1.0f : 0.0f);
+  PushEvent(false, 0, button, pressed ? 1.0f : 0.0f);
 }
 
 void AndroidInput::PushAxisEvent(u32 axis, float value)
 {
-  PushEvent(true, axis, value);
+  PushEvent(true, 0, axis, value);
+}
+
+void AndroidInput::PushGamepadButtonEvent(u32 button, bool pressed)
+{
+  PushEvent(false, 1, button, pressed ? 1.0f : 0.0f);
+}
+
+void AndroidInput::PushGamepadAxisEvent(u32 axis, float value)
+{
+  PushEvent(true, 1, axis, value);
 }
 
 void AndroidInput::ReleaseAllEvents()
@@ -294,19 +320,22 @@ void AndroidInput::ReleaseAllEvents()
   if (!s_source_active)
     return;
 
-  for (u32 i = 0; i < AndroidInput::NUM_BUTTONS; i++)
+  for (u32 source = 0; source < NUM_SOURCES; source++)
   {
-    if (!s_button_state[i])
-      continue;
-    s_button_state[i] = false;
-    s_events.push_back(Event{false, i, 0.0f});
-  }
+    for (u32 i = 0; i < AndroidInput::NUM_BUTTONS; i++)
+    {
+      if (!s_button_state[source][i])
+        continue;
+      s_button_state[source][i] = false;
+      s_events.push_back(Event{false, source, i, 0.0f});
+    }
 
-  for (u32 i = 0; i < AndroidInput::NUM_AXES; i++)
-  {
-    if (s_axis_state[i] == 0.0f)
-      continue;
-    s_axis_state[i] = 0.0f;
-    s_events.push_back(Event{true, i, 0.0f});
+    for (u32 i = 0; i < AndroidInput::NUM_AXES; i++)
+    {
+      if (s_axis_state[source][i] == 0.0f)
+        continue;
+      s_axis_state[source][i] = 0.0f;
+      s_events.push_back(Event{true, source, i, 0.0f});
+    }
   }
 }

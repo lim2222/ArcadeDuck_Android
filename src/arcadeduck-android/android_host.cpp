@@ -380,7 +380,22 @@ static void InstallDefaultSettings()
   for (const auto& [key, binding] : default_pad_bindings)
     grouped_pad_bindings[key].emplace_back(binding);
   for (const auto& [key, bindings] : grouped_pad_bindings)
+  {
     si.SetStringList("Pad1", key.c_str(), bindings);
+
+    // The physical gamepad shares the virtual indices but is a separate source,
+    // so its mappings can be changed without touching the touch overlay.
+    std::vector<std::string> gamepad_bindings;
+    gamepad_bindings.reserve(bindings.size());
+    for (const std::string& binding : bindings)
+    {
+      if (binding.starts_with("Android-0/"))
+        gamepad_bindings.push_back("Android-1/" + binding.substr(10));
+      else
+        gamepad_bindings.push_back(binding);
+    }
+    si.SetStringList("Pad1Gamepad", key.c_str(), gamepad_bindings);
+  }
 
   // Operator switches live in their own section; every controller shows their pills.
   si.SetStringList("ArcadeOperator", "Test", {"Android-0/Button16"});

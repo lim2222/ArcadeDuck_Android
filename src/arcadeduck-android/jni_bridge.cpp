@@ -191,6 +191,16 @@ static void JNI_setAxis(JNIEnv* env, jclass clazz, jint axis, jfloat value)
   AndroidInput::PushAxisEvent(static_cast<u32>(axis), value);
 }
 
+static void JNI_setGamepadButton(JNIEnv* env, jclass clazz, jint button, jboolean pressed)
+{
+  AndroidInput::PushGamepadButtonEvent(static_cast<u32>(button), pressed == JNI_TRUE);
+}
+
+static void JNI_setGamepadAxis(JNIEnv* env, jclass clazz, jint axis, jfloat value)
+{
+  AndroidInput::PushGamepadAxisEvent(static_cast<u32>(axis), value);
+}
+
 static void JNI_releaseAllInputs(JNIEnv* env, jclass clazz)
 {
   AndroidInput::ReleaseAllEvents();
@@ -408,6 +418,10 @@ static const JNINativeMethod s_native_methods[] = {
   {const_cast<char*>("clearSurface"), const_cast<char*>("(I)V"), reinterpret_cast<void*>(JNI_clearSurface)},
   {const_cast<char*>("setButton"), const_cast<char*>("(IZ)V"), reinterpret_cast<void*>(JNI_setButton)},
   {const_cast<char*>("setAxis"), const_cast<char*>("(IF)V"), reinterpret_cast<void*>(JNI_setAxis)},
+  {const_cast<char*>("setGamepadButton"), const_cast<char*>("(IZ)V"),
+   reinterpret_cast<void*>(JNI_setGamepadButton)},
+  {const_cast<char*>("setGamepadAxis"), const_cast<char*>("(IF)V"),
+   reinterpret_cast<void*>(JNI_setGamepadAxis)},
   {const_cast<char*>("releaseAllInputs"), const_cast<char*>("()V"), reinterpret_cast<void*>(JNI_releaseAllInputs)},
   {const_cast<char*>("setPaused"), const_cast<char*>("(Z)V"), reinterpret_cast<void*>(JNI_setPaused)},
   {const_cast<char*>("setVolume"), const_cast<char*>("(I)V"), reinterpret_cast<void*>(JNI_setVolume)},

@@ -60,11 +60,17 @@ enum : u32
   NUM_AXES = 6,
 };
 
-/// Queues a button state change. Safe to call from any thread.
+/// Queues a touch-overlay button state change. Safe to call from any thread.
 void PushButtonEvent(u32 button, bool pressed);
 
-/// Queues an axis value in [-1, 1] (triggers use [0, 1]). Safe to call from any thread.
+/// Queues a touch-overlay axis value in [-1, 1] (triggers use [0, 1]).
 void PushAxisEvent(u32 axis, float value);
+
+/// Queues a physical-gamepad button state change (separate from the touch overlay).
+void PushGamepadButtonEvent(u32 button, bool pressed);
+
+/// Queues a physical-gamepad axis value in [-1, 1].
+void PushGamepadAxisEvent(u32 axis, float value);
 
 /// Releases every button and re-centers every axis, e.g. when the app loses focus.
 void ReleaseAllEvents();

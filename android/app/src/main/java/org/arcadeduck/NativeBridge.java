@@ -150,6 +150,12 @@ public final class NativeBridge {
     /** Sets a virtual-pad axis value, see {@link VirtualPad}. */
     public static native void setAxis(int axis, float value);
 
+    /** Physical gamepad button, kept separate from the touch overlay mappings. */
+    public static native void setGamepadButton(int button, boolean pressed);
+
+    /** Physical gamepad axis, kept separate from the touch overlay mappings. */
+    public static native void setGamepadAxis(int axis, float value);
+
     /** Releases all held buttons and re-centers all axes, e.g. when the app loses focus. */
     public static native void releaseAllInputs();
 
