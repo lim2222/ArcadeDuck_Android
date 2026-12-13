@@ -43,6 +43,7 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.window.OnBackInvokedDispatcher;
+import android.widget.ArrayAdapter;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -147,8 +148,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private GameInfo mPendingCoverGame;
     private String mGameSettingsId;
     private String mCaptureBindingKey;
-    private boolean mSwallowKeys;
-    private final Runnable mCancelCapture = this::cancelGamepadCapture;
+    private AlertDialog mMappingDialog;
+    private ArrayAdapter<String> mMappingAdapter;
+    private final List<String> mMappingItems = new ArrayList<>();
+    private final Runnable mCancelCapture = this::cancelMappingCapture;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -2497,24 +2500,41 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         return key;
     }
 
-    private void showGamepadMappingDialog() {
-        final String[] items = new String[PAD_BINDING_KEYS.length];
-        for (int i = 0; i < PAD_BINDING_KEYS.length; i++)
-            items[i] = PAD_BINDING_NAMES[i] + ": " + getEffectivePadBinding(PAD_BINDING_KEYS[i]);
-
-        new AlertDialog.Builder(this)
-            .setTitle(R.string.map_gamepad)
-            .setItems(items, (dialog, which) -> startGamepadCapture(PAD_BINDING_KEYS[which]))
-            .setNeutralButton(R.string.auto_map_gamepad, (dialog, which) -> autoMapGamepad())
-            .setPositiveButton(R.string.done, null)
-            .show();
+    private String buildMappingItem(int index) {
+        return PAD_BINDING_NAMES[index] + ": " + getEffectivePadBinding(PAD_BINDING_KEYS[index]);
     }
 
-    private void startGamepadCapture(String key) {
-        // No dialog: it would take focus and steal the gamepad events we need to capture.
-        mCaptureBindingKey = key;
+    private void refreshMappingItems() {
+        mMappingItems.clear();
+        for (int i = 0; i < PAD_BINDING_KEYS.length; i++)
+            mMappingItems.add(buildMappingItem(i));
+        if (mMappingAdapter != null)
+            mMappingAdapter.notifyDataSetChanged();
+    }
+
+    private void showGamepadMappingDialog() {
+        refreshMappingItems();
+        mMappingAdapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, mMappingItems);
+        mMappingDialog = new AlertDialog.Builder(this)
+                             .setTitle(R.string.map_gamepad)
+                             .setAdapter(mMappingAdapter, null)
+                             .setNeutralButton(R.string.auto_map_gamepad, null)
+                             .setPositiveButton(R.string.done, null)
+                             .create();
+        mMappingDialog.show();
+        // Replace the default item listener so choosing a row does not close the list.
+        mMappingDialog.getListView().setOnItemClickListener(
+            (parent, view, position, id) -> beginMappingCapture(position));
+        // Auto-map must not dismiss the list either.
+        mMappingDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> autoMapGamepad());
+    }
+
+    private void beginMappingCapture(int position) {
+        mCaptureBindingKey = PAD_BINDING_KEYS[position];
         mOsdHandler.removeCallbacks(mCancelCapture);
         mOsdHandler.postDelayed(mCancelCapture, 10000);
+
+        final String key = mCaptureBindingKey;
         Toast.makeText(this, getString(R.string.map_waiting_title, padBindingDisplayName(key)) + "\n" +
                                 getString(R.string.map_waiting_message),
                        Toast.LENGTH_LONG)
@@ -2523,16 +2543,41 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                          getString(R.string.map_waiting_title, padBindingDisplayName(key)) + "\n" +
                              getString(R.string.map_waiting_message),
                          10.0f);
+
+        mMappingDialog.setOnKeyListener((dialog, keyCode, event) -> {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                if (keyCode == KeyEvent.KEYCODE_BACK) {
+                    cancelMappingCapture();
+                } else {
+                    final int captured = gamepadButtonForKeyCode(keyCode);
+                    if (captured >= 0)
+                        finishGamepadCapture("Android-0/Button" + captured, false);
+                }
+            }
+            return true;
+        });
+        mMappingDialog.getWindow().getDecorView().setOnGenericMotionListener((view, event) -> {
+            if (event.getAction() == MotionEvent.ACTION_MOVE)
+                captureGamepadAxis(event);
+            return true;
+        });
     }
 
-    private void cancelGamepadCapture() {
+    private void cancelMappingCapture() {
         mCaptureBindingKey = null;
         mOsdHandler.removeCallbacks(mCancelCapture);
+        clearMappingCaptureListeners();
+    }
+
+    private void clearMappingCaptureListeners() {
+        if (mMappingDialog == null)
+            return;
+        mMappingDialog.setOnKeyListener(null);
+        mMappingDialog.getWindow().getDecorView().setOnGenericMotionListener(null);
     }
 
     private void finishGamepadCapture(String binding, boolean axis) {
         final String key = mCaptureBindingKey;
-        mCaptureBindingKey = null;
         mOsdHandler.removeCallbacks(mCancelCapture);
         if (key == null)
             return;
@@ -2541,53 +2586,33 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             new AlertDialog.Builder(this)
                 .setTitle(R.string.map_axis_invert_title)
                 .setMessage(getString(R.string.map_axis_invert_message, binding))
-                .setPositiveButton(R.string.map_invert, (dialog, which) -> saveGamepadBinding(key, binding + "~"))
-                .setNegativeButton(R.string.map_keep, (dialog, which) -> saveGamepadBinding(key, binding))
+                .setPositiveButton(R.string.map_invert, (dialog, which) -> applyGamepadBinding(key, binding + "~"))
+                .setNegativeButton(R.string.map_keep, (dialog, which) -> applyGamepadBinding(key, binding))
                 .show();
         } else {
-            // Swallow the matching key-up so it cannot click in the reopened list.
-            mSwallowKeys = true;
-            saveGamepadBinding(key, binding);
+            applyGamepadBinding(key, binding);
         }
     }
 
-    private void saveGamepadBinding(String key, String binding) {
+    private void applyGamepadBinding(String key, String binding) {
         Prefs.setCoreSetting(this, "Pad1", key, binding);
+        mCaptureBindingKey = null;
+        clearMappingCaptureListeners();
+        refreshMappingItems();
         Toast.makeText(this, getString(R.string.map_saved, padBindingDisplayName(key), binding), Toast.LENGTH_LONG)
             .show();
-        // Let the capture gesture finish before reopening the list.
-        new Handler(Looper.getMainLooper()).postDelayed(this::showGamepadMappingDialog, 150);
     }
 
     private void autoMapGamepad() {
         Prefs.clearCoreSection(this, "Pad1");
         Toast.makeText(this, R.string.map_auto_done, Toast.LENGTH_SHORT).show();
-        showGamepadMappingDialog();
+        refreshMappingItems();
     }
 
     // --- Gamepad input ---
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (mSwallowKeys) {
-            if (event.getAction() == KeyEvent.ACTION_UP)
-                mSwallowKeys = false;
-            return true;
-        }
-
-        if (mCaptureBindingKey != null) {
-            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                if (event.getKeyCode() == KeyEvent.KEYCODE_BACK)
-                    cancelGamepadCapture();
-                else {
-                    final int captured = gamepadButtonForKeyCode(event.getKeyCode());
-                    if (captured >= 0)
-                        finishGamepadCapture("Android-0/Button" + captured, false);
-                }
-            }
-            return true;
-        }
-
         // Only capture gamepad keys while a game is running, so the rest of the
         // UI keeps normal focus navigation.
         final int button = sBooted ? gamepadButtonForKeyCode(event.getKeyCode()) : -1;
@@ -2605,12 +2630,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     @Override
     public boolean onGenericMotionEvent(MotionEvent event) {
-        if (mCaptureBindingKey != null) {
-            if (event.getAction() == MotionEvent.ACTION_MOVE)
-                captureGamepadAxis(event);
-            return true;
-        }
-
         if ((event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK &&
             event.getAction() == MotionEvent.ACTION_MOVE) {
             handleJoystickAxes(event);
