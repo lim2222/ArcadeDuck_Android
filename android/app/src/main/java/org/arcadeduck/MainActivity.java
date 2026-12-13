@@ -147,6 +147,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private GameInfo mPendingCoverGame;
     private String mGameSettingsId;
     private String mCaptureBindingKey;
+    private boolean mSwallowKeys;
     private final Runnable mCancelCapture = this::cancelGamepadCapture;
 
     @Override
@@ -2505,7 +2506,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             .setTitle(R.string.map_gamepad)
             .setItems(items, (dialog, which) -> startGamepadCapture(PAD_BINDING_KEYS[which]))
             .setNeutralButton(R.string.auto_map_gamepad, (dialog, which) -> autoMapGamepad())
-            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.done, null)
             .show();
     }
 
@@ -2514,6 +2515,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mCaptureBindingKey = key;
         mOsdHandler.removeCallbacks(mCancelCapture);
         mOsdHandler.postDelayed(mCancelCapture, 10000);
+        Toast.makeText(this, getString(R.string.map_waiting_title, padBindingDisplayName(key)) + "\n" +
+                                getString(R.string.map_waiting_message),
+                       Toast.LENGTH_LONG)
+            .show();
         handleOSDMessage(0, "gamepad_capture",
                          getString(R.string.map_waiting_title, padBindingDisplayName(key)) + "\n" +
                              getString(R.string.map_waiting_message),
@@ -2540,6 +2545,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 .setNegativeButton(R.string.map_keep, (dialog, which) -> saveGamepadBinding(key, binding))
                 .show();
         } else {
+            // Swallow the matching key-up so it cannot click in the reopened list.
+            mSwallowKeys = true;
             saveGamepadBinding(key, binding);
         }
     }
@@ -2548,8 +2555,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         Prefs.setCoreSetting(this, "Pad1", key, binding);
         Toast.makeText(this, getString(R.string.map_saved, padBindingDisplayName(key), binding), Toast.LENGTH_LONG)
             .show();
-        // Let the previous dialog finish dismissing first.
-        new Handler(Looper.getMainLooper()).post(this::showGamepadMappingDialog);
+        // Let the capture gesture finish before reopening the list.
+        new Handler(Looper.getMainLooper()).postDelayed(this::showGamepadMappingDialog, 150);
     }
 
     private void autoMapGamepad() {
@@ -2562,6 +2569,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (mSwallowKeys) {
+            if (event.getAction() == KeyEvent.ACTION_UP)
+                mSwallowKeys = false;
+            return true;
+        }
+
         if (mCaptureBindingKey != null) {
             if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
                 if (event.getKeyCode() == KeyEvent.KEYCODE_BACK)
