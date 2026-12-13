@@ -42,6 +42,10 @@ public final class SettingsView extends FrameLayout {
         void onDeleteDriver();
 
         void onResetRenderingSettings();
+
+        void onMapGamepad();
+
+        void onAutoMapGamepad();
     }
 
     private interface IntConsumer {
@@ -270,6 +274,15 @@ public final class SettingsView extends FrameLayout {
                      selectedDriver != null ? selectedDriver.displayName() :
                                               getResources().getString(R.string.system_driver),
                      mListener::onDeleteDriver);
+
+        // DS Controller gamepad mapping.
+        addSection(content, getResources().getString(R.string.section_ds_mapping));
+        final LinearLayout mappingCard = addCard(content);
+        addActionRow(mappingCard, getResources().getString(R.string.map_gamepad),
+                     getResources().getString(R.string.map_gamepad_summary), mListener::onMapGamepad);
+        addDivider(mappingCard);
+        addActionRow(mappingCard, getResources().getString(R.string.auto_map_gamepad),
+                     getResources().getString(R.string.auto_map_gamepad_summary), mListener::onAutoMapGamepad);
 
         // Memory cards.
         addSection(content, getResources().getString(R.string.section_memory_cards));

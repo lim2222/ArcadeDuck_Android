@@ -399,6 +399,24 @@ public final class Prefs {
         get(context).edit().putString(full_key, value).apply();
     }
 
+    /** Removes every stored value for a core settings section (or its per-game overrides). */
+    public static void clearCoreSection(Context context, String section) {
+        final String prefix = CORE_SETTING_PREFIX + section + "/";
+        if (sEditingOverrides) {
+            sOverrides.keySet().removeIf(key -> key.startsWith(prefix));
+            return;
+        }
+
+        final SharedPreferences.Editor editor = get(context).edit();
+        for (String key : get(context).getAll().keySet()) {
+            if (key.startsWith(prefix))
+                editor.remove(key);
+        }
+        editor.apply();
+        if (sOverrides != null)
+            sOverrides.keySet().removeIf(key -> key.startsWith(prefix));
+    }
+
     /** All core settings as "section/key\tvalue" records for the native layer. */
     public static String[] getCoreSettingRecords(Context context) {
         final Map<String, String> merged = new HashMap<>();
