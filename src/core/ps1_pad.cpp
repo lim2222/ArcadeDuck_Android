@@ -111,6 +111,8 @@ public:
     ResetTransferState();
   }
 
+  void SetPort(u32 port) { m_port = port; }
+
   void SetMode(Mode mode)
   {
     m_mode = mode;
@@ -508,7 +510,7 @@ private:
 
     m_motor_state[motor] = value;
     if (s_rumble_callback)
-      s_rumble_callback(m_motor_state[1], m_motor_state[0]);
+      s_rumble_callback(m_port, m_motor_state[1], m_motor_state[0]);
   }
 
   void SetMotorStateForConfigIndex(int index, u8 value)
@@ -519,6 +521,7 @@ private:
       SetMotorState(1, value);
   }
 
+  u32 m_port = 0;
   std::array<u8, 6> m_rumble_config = {};
   std::array<u8, 2> m_motor_state = {};
   int m_rumble_config_large_motor_index = -1;
@@ -538,7 +541,7 @@ private:
   std::array<u8, AXIS_BINDINGS.size()> m_axes = {0x80, 0x80, 0x80, 0x80};
 };
 
-AnalogController s_controller;
+std::array<AnalogController, SIO0::NUM_PORTS> s_controllers;
 bool s_active = false;
 
 } // namespace
@@ -549,31 +552,43 @@ void Initialize()
     return;
 
   s_active = true;
-  SIO0::SetController(0, &s_controller);
+  for (u32 port = 0; port < SIO0::NUM_PORTS; port++)
+  {
+    s_controllers[port].SetPort(port);
+    SIO0::SetController(port, &s_controllers[port]);
+  }
   ReloadModeFromSettings();
   ReloadBindings();
 }
 
 void ReloadModeFromSettings()
 {
-  const std::string mode = Host::GetStringSettingValue("Pad1", "Mode", "auto");
-  if (mode == "digital")
-    s_controller.SetMode(Mode::Digital);
-  else if (mode == "analog")
-    s_controller.SetMode(Mode::Analog);
-  else
-    s_controller.SetMode(Mode::Auto);
+  for (u32 port = 0; port < SIO0::NUM_PORTS; port++)
+  {
+    const std::string section = "Pad" + std::to_string(port + 1);
+    const std::string mode = Host::GetStringSettingValue(section.c_str(), "Mode", "auto");
+    if (mode == "digital")
+      s_controllers[port].SetMode(Mode::Digital);
+    else if (mode == "analog")
+      s_controllers[port].SetMode(Mode::Analog);
+    else
+      s_controllers[port].SetMode(Mode::Auto);
+  }
 }
 
 void Shutdown()
 {
-  if (s_rumble_callback)
-    s_rumble_callback(0, 0);
+  for (u32 port = 0; port < SIO0::NUM_PORTS; port++)
+  {
+    if (s_rumble_callback)
+      s_rumble_callback(port, 0, 0);
+  }
 
   if (!s_active)
     return;
 
-  SIO0::SetController(0, nullptr);
+  for (u32 port = 0; port < SIO0::NUM_PORTS; port++)
+    SIO0::SetController(port, nullptr);
   s_active = false;
 }
 
@@ -584,37 +599,43 @@ void SetRumbleCallback(RumbleCallback callback)
 
 void ReloadBindings()
 {
-  // The input manager has just dropped every fixed binding; start from a released pad.
-  s_controller.ResetBindings();
+  // The input manager has just dropped every fixed binding; start from released pads.
+  for (AnalogController& controller : s_controllers)
+    controller.ResetBindings();
   if (!s_active)
     return;
 
-  // Pad1 is the touch overlay, Pad1Gamepad the physical controller.
-  static constexpr const char* BINDING_SECTIONS[] = {"Pad1", "Pad1Gamepad"};
-
-  for (size_t i = 0; i < AnalogController::BUTTON_BINDINGS.size(); i++)
+  for (u32 port = 0; port < SIO0::NUM_PORTS; port++)
   {
-    const AnalogController::ButtonBinding& button = AnalogController::BUTTON_BINDINGS[i];
-    for (const char* section : BINDING_SECTIONS)
+    // PadN is the touch overlay, PadNGamepad the physical controller.
+    const std::string touch_section = "Pad" + std::to_string(port + 1);
+    const std::string gamepad_section = touch_section + "Gamepad";
+    const std::string sections[] = {touch_section, gamepad_section};
+
+    for (size_t i = 0; i < AnalogController::BUTTON_BINDINGS.size(); i++)
     {
-      for (const std::string& binding : Host::GetStringListSetting(section, button.key))
+      const AnalogController::ButtonBinding& button = AnalogController::BUTTON_BINDINGS[i];
+      for (const std::string& section : sections)
       {
-        InputManager::AddBinding(binding, InputButtonEventHandler{[i](s32 value) {
-                                   s_controller.SetButton(i, value > 0);
-                                 }});
+        for (const std::string& binding : Host::GetStringListSetting(section.c_str(), button.key))
+        {
+          InputManager::AddBinding(binding, InputButtonEventHandler{[port, i](s32 value) {
+                                     s_controllers[port].SetButton(i, value > 0);
+                                   }});
+        }
       }
     }
-  }
 
-  for (const AnalogController::AxisBinding& axis : AnalogController::AXIS_BINDINGS)
-  {
-    for (const char* section : BINDING_SECTIONS)
+    for (const AnalogController::AxisBinding& axis : AnalogController::AXIS_BINDINGS)
     {
-      for (const std::string& binding : Host::GetStringListSetting(section, axis.key))
+      for (const std::string& section : sections)
       {
-        InputManager::AddBinding(binding, InputAxisEventHandler{[index = axis.index](float value) {
-                                   s_controller.SetAxis(index, value);
-                                 }});
+        for (const std::string& binding : Host::GetStringListSetting(section.c_str(), axis.key))
+        {
+          InputManager::AddBinding(binding, InputAxisEventHandler{[port, index = axis.index](float value) {
+                                     s_controllers[port].SetAxis(index, value);
+                                   }});
+        }
       }
     }
   }
@@ -622,12 +643,28 @@ void ReloadBindings()
 
 void ResetTransferState()
 {
-  s_controller.ResetTransferState();
+  for (AnalogController& controller : s_controllers)
+    controller.ResetTransferState();
 }
 
 bool DoState(StateWrapper& sw)
 {
-  return s_controller.DoState(sw);
+  if (sw.GetVersion() < 82)
+  {
+    // Older states stored only the first controller.
+    if (!s_controllers[0].DoState(sw))
+      return false;
+    if (sw.IsReading())
+      s_controllers[1].Reset();
+    return !sw.HasError();
+  }
+
+  for (AnalogController& controller : s_controllers)
+  {
+    if (!controller.DoState(sw))
+      return false;
+  }
+  return !sw.HasError();
 }
 
 } // namespace PS1Pad

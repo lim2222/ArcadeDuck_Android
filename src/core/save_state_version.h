@@ -10,7 +10,7 @@ static constexpr u32 SAVE_STATE_MAGIC = 0x43435544;
 // Arcade states share the header layout. Their media-path region holds Arcade::SaveState::Metadata instead of
 // a disc path, and PS1 builds reject the different magic.
 static constexpr u32 ARCADE_SAVE_STATE_MAGIC = 0x53414441;
-static constexpr u32 SAVE_STATE_VERSION = 81;
+static constexpr u32 SAVE_STATE_VERSION = 82;
 static constexpr u32 SAVE_STATE_MINIMUM_VERSION = 42;
 
 // Arcade states otherwise load only in the format they were saved with. Older formats this build still loads:
@@ -27,6 +27,7 @@ static constexpr u32 SAVE_STATE_MINIMUM_VERSION = 42;
 // 78 lacks the PlayStation controller protocol state (79); the pad starts a new command.
 // 79 stored the first digital-pad protocol layout; 80 stores the DualShock layout, and a 79 pad state is reset.
 // 80 stored only the pad command state; 81 stores the full command/response state, and an older pad state is reset.
+// 81 stored a single controller; 82 stores both controller ports.
 // Intermediate rhythm development builds wrote System 573 and Twinkle states as 73 with the per-block MDEC state
 // already present, so the System 573 handler also refuses states older than 74. The distributed Rhythm Test Builds
 // wrote 72 (1.0.1) and 74-76 (1.0.2-1.0.4).

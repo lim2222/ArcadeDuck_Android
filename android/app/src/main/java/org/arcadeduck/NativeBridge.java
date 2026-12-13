@@ -75,9 +75,9 @@ public final class NativeBridge {
             listener.onPerformanceStats(text);
     }
 
-    /** Receives DualShock rumble strengths (0-255). */
+    /** Receives DualShock rumble strengths (0-255) for port 1 or 2. */
     public interface RumbleListener {
-        void onRumble(int large, int small);
+        void onRumble(int port, int large, int small);
     }
 
     private static volatile RumbleListener sRumbleListener;
@@ -88,10 +88,10 @@ public final class NativeBridge {
 
     /** Called from JNI_OnLoad()-registered native code. Keep the name and signature. */
     @SuppressWarnings("unused")
-    private static void onRumble(int large, int small) {
+    private static void onRumble(int port, int large, int small) {
         final RumbleListener listener = sRumbleListener;
         if (listener != null)
-            listener.onRumble(large, small);
+            listener.onRumble(port, large, small);
     }
 
     private NativeBridge() {}
@@ -150,11 +150,11 @@ public final class NativeBridge {
     /** Sets a virtual-pad axis value, see {@link VirtualPad}. */
     public static native void setAxis(int axis, float value);
 
-    /** Physical gamepad button, kept separate from the touch overlay mappings. */
-    public static native void setGamepadButton(int button, boolean pressed);
+    /** Physical gamepad button (controller 1 or 2), kept separate from the touch overlay mappings. */
+    public static native void setGamepadButton(int controller, int button, boolean pressed);
 
-    /** Physical gamepad axis, kept separate from the touch overlay mappings. */
-    public static native void setGamepadAxis(int axis, float value);
+    /** Physical gamepad axis (controller 1 or 2), kept separate from the touch overlay mappings. */
+    public static native void setGamepadAxis(int controller, int axis, float value);
 
     /** Releases all held buttons and re-centers all axes, e.g. when the app loses focus. */
     public static native void releaseAllInputs();

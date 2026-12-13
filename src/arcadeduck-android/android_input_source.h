@@ -67,10 +67,11 @@ void PushButtonEvent(u32 button, bool pressed);
 void PushAxisEvent(u32 axis, float value);
 
 /// Queues a physical-gamepad button state change (separate from the touch overlay).
-void PushGamepadButtonEvent(u32 button, bool pressed);
+/// controller is 1 or 2 (Android-1 / Android-2).
+void PushGamepadButtonEvent(u32 controller, u32 button, bool pressed);
 
 /// Queues a physical-gamepad axis value in [-1, 1].
-void PushGamepadAxisEvent(u32 axis, float value);
+void PushGamepadAxisEvent(u32 controller, u32 axis, float value);
 
 /// Releases every button and re-centers every axis, e.g. when the app loses focus.
 void ReleaseAllEvents();

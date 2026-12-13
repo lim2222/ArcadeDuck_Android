@@ -101,9 +101,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private final Handler mOsdHandler = new Handler(Looper.getMainLooper());
     private int mOsdCounter;
     private TextView mOsdButton;
-    private Vibrator mGamepadVibrator;
-    private int mLastRumbleAmplitude = -1;
-    private long mLastRumbleTime;
+    private final Vibrator[] mGamepadVibrators = new Vibrator[2];
+    private final int[] mLastRumbleAmplitude = {-1, -1};
+    private final long[] mLastRumbleTime = {0, 0};
     private View mEdgeSwipeZone;
     private LinearLayout mMenuPanel;
     private View mMenuScrim;
@@ -170,7 +170,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         NativeBridge.setPerformanceStatsListener(
             text -> mainHandler.post(() -> updatePerformanceStats(text)));
         NativeBridge.setRumbleListener(
-            (large, small) -> mainHandler.post(() -> handleRumble(large, small)));
+            (port, large, small) -> mainHandler.post(() -> handleRumble(port, large, small)));
 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         buildLayout();
@@ -228,8 +228,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (mTouchControls != null)
             mTouchControls.releaseAll();
         NativeBridge.releaseAllInputs();
-        if (mGamepadVibrator != null)
-            mGamepadVibrator.cancel();
+        for (Vibrator vibrator : mGamepadVibrators) {
+            if (vibrator != null)
+                vibrator.cancel();
+        }
 
         // Don't burn battery while the app is not visible. The menu already pauses
         // the machine, so only pause here when it is closed.
@@ -495,19 +497,21 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mOsdHandler.postDelayed(hide, Math.max(500L, (long) ((duration > 0.0f ? duration : 2.0f) * 1000.0f)));
     }
 
-    private void handleRumble(int large, int small) {
+    private void handleRumble(int port, int large, int small) {
         // Per-device vibrators are only exposed from Android 12.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S)
             return;
 
+        final int controller = (port == 0) ? 1 : 2;
+        final int slot = controller - 1;
         final int amplitude = Math.max(Math.max(0, large), Math.max(0, small));
         final long now = SystemClock.uptimeMillis();
-        if (amplitude == mLastRumbleAmplitude && (now - mLastRumbleTime) < 40L)
+        if (amplitude == mLastRumbleAmplitude[slot] && (now - mLastRumbleTime[slot]) < 40L)
             return;
-        mLastRumbleAmplitude = amplitude;
-        mLastRumbleTime = now;
+        mLastRumbleAmplitude[slot] = amplitude;
+        mLastRumbleTime[slot] = now;
 
-        final Vibrator vibrator = findGamepadVibrator();
+        final Vibrator vibrator = findGamepadVibrator(controller);
         if (vibrator == null)
             return;
 
@@ -523,12 +527,15 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                              VibrationEffect.createOneShot(duration, VibrationEffect.DEFAULT_AMPLITUDE));
     }
 
-    private Vibrator findGamepadVibrator() {
+    private Vibrator findGamepadVibrator(int controller) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S)
             return null;
-        if (mGamepadVibrator != null && mGamepadVibrator.hasVibrator())
-            return mGamepadVibrator;
 
+        final int slot = controller - 1;
+        if (mGamepadVibrators[slot] != null && mGamepadVibrators[slot].hasVibrator())
+            return mGamepadVibrators[slot];
+
+        int index = 0;
         for (int id : InputDevice.getDeviceIds()) {
             final InputDevice device = InputDevice.getDevice(id);
             if (device == null)
@@ -536,9 +543,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             final int sources = device.getSources();
             if ((sources & InputDevice.SOURCE_GAMEPAD) == 0 && (sources & InputDevice.SOURCE_JOYSTICK) == 0)
                 continue;
+            index++;
+            if (index != controller)
+                continue;
             final Vibrator vibrator = device.getVibrator();
             if (vibrator != null && vibrator.hasVibrator()) {
-                mGamepadVibrator = vibrator;
+                mGamepadVibrators[slot] = vibrator;
                 return vibrator;
             }
         }
@@ -2774,9 +2784,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (button >= 0) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
                 if (event.getRepeatCount() == 0)
-                    NativeBridge.setGamepadButton(button, true);
+                    NativeBridge.setGamepadButton(getGamepadSlot(event.getDeviceId()), button, true);
             } else if (event.getAction() == KeyEvent.ACTION_UP) {
-                NativeBridge.setGamepadButton(button, false);
+                NativeBridge.setGamepadButton(getGamepadSlot(event.getDeviceId()), button, false);
             }
             return true;
         }
@@ -2865,38 +2875,56 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
     }
 
+    private int getGamepadSlot(int deviceId) {
+        final int[] ids = InputDevice.getDeviceIds();
+        int slot = 0;
+        for (int id : ids) {
+            final InputDevice device = InputDevice.getDevice(id);
+            if (device == null)
+                continue;
+            final int sources = device.getSources();
+            if ((sources & InputDevice.SOURCE_GAMEPAD) == 0 && (sources & InputDevice.SOURCE_JOYSTICK) == 0)
+                continue;
+            slot++;
+            if (id == deviceId)
+                return slot;
+        }
+        return 1;
+    }
+
     private void handleJoystickAxes(MotionEvent event) {
+        final int controller = getGamepadSlot(event.getDeviceId());
         final float deadzone = 0.08f;
-        NativeBridge.setGamepadAxis(VirtualPad.AXIS_LEFT_X,
+        NativeBridge.setGamepadAxis(controller, VirtualPad.AXIS_LEFT_X,
                                     applyDeadzone(event.getAxisValue(MotionEvent.AXIS_X), deadzone));
-        NativeBridge.setGamepadAxis(VirtualPad.AXIS_LEFT_Y,
+        NativeBridge.setGamepadAxis(controller, VirtualPad.AXIS_LEFT_Y,
                                     applyDeadzone(event.getAxisValue(MotionEvent.AXIS_Y), deadzone));
-        NativeBridge.setGamepadAxis(VirtualPad.AXIS_RIGHT_X,
+        NativeBridge.setGamepadAxis(controller, VirtualPad.AXIS_RIGHT_X,
                                     applyDeadzone(event.getAxisValue(MotionEvent.AXIS_Z), deadzone));
-        NativeBridge.setGamepadAxis(VirtualPad.AXIS_RIGHT_Y,
+        NativeBridge.setGamepadAxis(controller, VirtualPad.AXIS_RIGHT_Y,
                                     applyDeadzone(event.getAxisValue(MotionEvent.AXIS_RZ), deadzone));
-        NativeBridge.setGamepadAxis(VirtualPad.AXIS_LEFT_TRIGGER,
+        NativeBridge.setGamepadAxis(controller, VirtualPad.AXIS_LEFT_TRIGGER,
                                     Math.max(0.0f, event.getAxisValue(MotionEvent.AXIS_LTRIGGER)));
-        NativeBridge.setGamepadAxis(VirtualPad.AXIS_RIGHT_TRIGGER,
+        NativeBridge.setGamepadAxis(controller, VirtualPad.AXIS_RIGHT_TRIGGER,
                                     Math.max(0.0f, event.getAxisValue(MotionEvent.AXIS_RTRIGGER)));
 
         // Some pads report the D-pad as a hat axis instead of key events.
-        updateHat(Math.round(event.getAxisValue(MotionEvent.AXIS_HAT_X)),
+        updateHat(controller, Math.round(event.getAxisValue(MotionEvent.AXIS_HAT_X)),
                   Math.round(event.getAxisValue(MotionEvent.AXIS_HAT_Y)));
     }
 
-    private void updateHat(int hatX, int hatY) {
+    private void updateHat(int controller, int hatX, int hatY) {
         if (hatX == mHatX && hatY == mHatY)
             return;
 
         if (mHatX != 0)
-            NativeBridge.setGamepadButton(mHatX < 0 ? VirtualPad.LEFT : VirtualPad.RIGHT, false);
+            NativeBridge.setGamepadButton(controller, mHatX < 0 ? VirtualPad.LEFT : VirtualPad.RIGHT, false);
         if (mHatY != 0)
-            NativeBridge.setGamepadButton(mHatY < 0 ? VirtualPad.UP : VirtualPad.DOWN, false);
+            NativeBridge.setGamepadButton(controller, mHatY < 0 ? VirtualPad.UP : VirtualPad.DOWN, false);
         if (hatX != 0)
-            NativeBridge.setGamepadButton(hatX < 0 ? VirtualPad.LEFT : VirtualPad.RIGHT, true);
+            NativeBridge.setGamepadButton(controller, hatX < 0 ? VirtualPad.LEFT : VirtualPad.RIGHT, true);
         if (hatY != 0)
-            NativeBridge.setGamepadButton(hatY < 0 ? VirtualPad.UP : VirtualPad.DOWN, true);
+            NativeBridge.setGamepadButton(controller, hatY < 0 ? VirtualPad.UP : VirtualPad.DOWN, true);
 
         mHatX = hatX;
         mHatY = hatY;

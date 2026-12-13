@@ -48,8 +48,8 @@ void ReportOSDMessage(int action, const std::string& key, const std::string& mes
 /// Sends the FPS/speed/CPU/GPU overlay text to the Java UI. Empty hides it.
 void ReportPerformanceStats(const std::string& text);
 
-/// Sends controller rumble strengths (0-255) to the Java UI.
-void ReportRumble(u8 large, u8 small);
+/// Sends controller rumble strengths (0-255) for port 0-1 to the Java UI.
+void ReportRumble(u32 port, u8 large, u8 small);
 
 /// Boots an arcade ROM archive on the emulation thread. Blocking.
 bool BootArcade(const std::string& rom_path);

@@ -119,7 +119,7 @@ void AndroidHost::ReportPerformanceStats(const std::string& text)
     s_java_vm->DetachCurrentThread();
 }
 
-void AndroidHost::ReportRumble(u8 large, u8 small)
+void AndroidHost::ReportRumble(u32 port, u8 large, u8 small)
 {
   if (!s_java_vm || !s_native_bridge_class || !s_on_rumble)
     return;
@@ -133,8 +133,8 @@ void AndroidHost::ReportRumble(u8 large, u8 small)
     attached = true;
   }
 
-  env->CallStaticVoidMethod(s_native_bridge_class, s_on_rumble, static_cast<jint>(large),
-                           static_cast<jint>(small));
+  env->CallStaticVoidMethod(s_native_bridge_class, s_on_rumble, static_cast<jint>(port),
+                           static_cast<jint>(large), static_cast<jint>(small));
   if (env->ExceptionCheck())
     env->ExceptionClear();
   if (attached)
@@ -191,14 +191,15 @@ static void JNI_setAxis(JNIEnv* env, jclass clazz, jint axis, jfloat value)
   AndroidInput::PushAxisEvent(static_cast<u32>(axis), value);
 }
 
-static void JNI_setGamepadButton(JNIEnv* env, jclass clazz, jint button, jboolean pressed)
+static void JNI_setGamepadButton(JNIEnv* env, jclass clazz, jint controller, jint button, jboolean pressed)
 {
-  AndroidInput::PushGamepadButtonEvent(static_cast<u32>(button), pressed == JNI_TRUE);
+  AndroidInput::PushGamepadButtonEvent(static_cast<u32>(controller), static_cast<u32>(button),
+                                       pressed == JNI_TRUE);
 }
 
-static void JNI_setGamepadAxis(JNIEnv* env, jclass clazz, jint axis, jfloat value)
+static void JNI_setGamepadAxis(JNIEnv* env, jclass clazz, jint controller, jint axis, jfloat value)
 {
-  AndroidInput::PushGamepadAxisEvent(static_cast<u32>(axis), value);
+  AndroidInput::PushGamepadAxisEvent(static_cast<u32>(controller), static_cast<u32>(axis), value);
 }
 
 static void JNI_releaseAllInputs(JNIEnv* env, jclass clazz)
@@ -418,9 +419,9 @@ static const JNINativeMethod s_native_methods[] = {
   {const_cast<char*>("clearSurface"), const_cast<char*>("(I)V"), reinterpret_cast<void*>(JNI_clearSurface)},
   {const_cast<char*>("setButton"), const_cast<char*>("(IZ)V"), reinterpret_cast<void*>(JNI_setButton)},
   {const_cast<char*>("setAxis"), const_cast<char*>("(IF)V"), reinterpret_cast<void*>(JNI_setAxis)},
-  {const_cast<char*>("setGamepadButton"), const_cast<char*>("(IZ)V"),
+  {const_cast<char*>("setGamepadButton"), const_cast<char*>("(IIZ)V"),
    reinterpret_cast<void*>(JNI_setGamepadButton)},
-  {const_cast<char*>("setGamepadAxis"), const_cast<char*>("(IF)V"),
+  {const_cast<char*>("setGamepadAxis"), const_cast<char*>("(IIF)V"),
    reinterpret_cast<void*>(JNI_setGamepadAxis)},
   {const_cast<char*>("releaseAllInputs"), const_cast<char*>("()V"), reinterpret_cast<void*>(JNI_releaseAllInputs)},
   {const_cast<char*>("setPaused"), const_cast<char*>("(Z)V"), reinterpret_cast<void*>(JNI_setPaused)},
@@ -501,7 +502,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved)
     env->GetStaticMethodID(native_bridge, "onOSDMessage", "(ILjava/lang/String;Ljava/lang/String;F)V");
   s_on_performance_stats =
     env->GetStaticMethodID(native_bridge, "onPerformanceStats", "(Ljava/lang/String;)V");
-  s_on_rumble = env->GetStaticMethodID(native_bridge, "onRumble", "(II)V");
+  s_on_rumble = env->GetStaticMethodID(native_bridge, "onRumble", "(III)V");
   env->DeleteLocalRef(native_bridge);
   if (!s_on_host_message || !s_on_osd_message || !s_on_performance_stats || !s_on_rumble)
     return JNI_ERR;

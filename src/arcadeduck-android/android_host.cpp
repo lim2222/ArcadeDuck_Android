@@ -395,6 +395,18 @@ static void InstallDefaultSettings()
         gamepad_bindings.push_back(binding);
     }
     si.SetStringList("Pad1Gamepad", key.c_str(), gamepad_bindings);
+
+    // Second physical controller on SIO0 port 2.
+    std::vector<std::string> gamepad2_bindings;
+    gamepad2_bindings.reserve(bindings.size());
+    for (const std::string& binding : bindings)
+    {
+      if (binding.starts_with("Android-0/"))
+        gamepad2_bindings.push_back("Android-2/" + binding.substr(10));
+      else
+        gamepad2_bindings.push_back(binding);
+    }
+    si.SetStringList("Pad2Gamepad", key.c_str(), gamepad2_bindings);
   }
 
   // Operator switches live in their own section; every controller shows their pills.
@@ -481,7 +493,7 @@ bool Initialize()
     }
     ReportPerformanceStats(text);
   });
-  PS1Pad::SetRumbleCallback([](u8 large, u8 small) { ReportRumble(large, small); });
+  PS1Pad::SetRumbleCallback([](u32 port, u8 large, u8 small) { ReportRumble(port, large, small); });
 
   CrashHandler::SetWriteDirectory(EmuFolders::DataRoot);
 

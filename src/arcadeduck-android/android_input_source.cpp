@@ -23,7 +23,8 @@ namespace {
 
 constexpr u32 MAX_QUEUED_EVENTS = 256;
 
-constexpr u32 NUM_SOURCES = 2;
+// 0 = touch overlay, 1 = gamepad 1, 2 = gamepad 2.
+constexpr u32 NUM_SOURCES = 3;
 
 struct Event
 {
@@ -236,7 +237,7 @@ public:
 
   std::vector<std::pair<std::string, std::string>> EnumerateDevices() override
   {
-    return {{"Android-0", "Android Touch"}, {"Android-1", "Android Gamepad"}};
+    return {{"Android-0", "Android Touch"}, {"Android-1", "Android Gamepad 1"}, {"Android-2", "Android Gamepad 2"}};
   }
 
   std::vector<InputBindingKey> EnumerateMotors() override { return {}; }
@@ -304,14 +305,14 @@ void AndroidInput::PushAxisEvent(u32 axis, float value)
   PushEvent(true, 0, axis, value);
 }
 
-void AndroidInput::PushGamepadButtonEvent(u32 button, bool pressed)
+void AndroidInput::PushGamepadButtonEvent(u32 controller, u32 button, bool pressed)
 {
-  PushEvent(false, 1, button, pressed ? 1.0f : 0.0f);
+  PushEvent(false, controller, button, pressed ? 1.0f : 0.0f);
 }
 
-void AndroidInput::PushGamepadAxisEvent(u32 axis, float value)
+void AndroidInput::PushGamepadAxisEvent(u32 controller, u32 axis, float value)
 {
-  PushEvent(true, 1, axis, value);
+  PushEvent(true, controller, axis, value);
 }
 
 void AndroidInput::ReleaseAllEvents()
