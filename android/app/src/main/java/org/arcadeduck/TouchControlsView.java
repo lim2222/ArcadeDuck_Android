@@ -2417,7 +2417,8 @@ public final class TouchControlsView extends View {
         // Small controls first: the drum covers a large area and must not steal
         // touches from buttons placed on top of it.
         for (int i = mControls.length - 1; i >= 0; i--) {
-            if (i == TATACON || i == DRIVE_STEER || !isEditable(i))
+            // The light gun covers the whole screen, so it is checked last below.
+            if (i == TATACON || i == LIGHTGUN || i == DRIVE_STEER || !isEditable(i))
                 continue;
 
             final Control control = mControls[i];
