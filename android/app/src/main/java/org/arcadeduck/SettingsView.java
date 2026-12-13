@@ -138,13 +138,30 @@ public final class SettingsView extends FrameLayout {
                      Prefs.getPauseOnBackground(context), checked -> Prefs.setPauseOnBackground(context, checked));
         addCoreSwitchRow(emulationCard, R.string.setting_vsync, "Display", "VSync", false, false);
         addCoreSwitchRow(emulationCard, R.string.setting_sync_host, "Main", "SyncToHostRefreshRate", false, false);
-        addCoreSwitchRow(emulationCard, R.string.setting_optimal_pacing, "Display", "OptimalFramePacing", false,
-                         false);
+        final Switch optimalPacing =
+            addCoreSwitchRow(emulationCard, R.string.setting_optimal_pacing, "Display", "OptimalFramePacing", false,
+                             false);
         addCoreSwitchRow(emulationCard, R.string.setting_skip_duplicate, "Display",
                          "SkipPresentingDuplicateFrames", false, false);
-        addCoreSwitchRow(emulationCard, R.string.setting_reduce_latency, "Display", "PreFrameSleep", false, false);
-        addCoreSeekRow(emulationCard, R.string.setting_latency_buffer, "Display", "PreFrameSleepBuffer", 0, 10, 2,
-                       "ms");
+        final Switch reduceLatency =
+            addCoreSwitchRow(emulationCard, R.string.setting_reduce_latency, "Display", "PreFrameSleep", false, false);
+        final SeekBar latencyBuffer =
+            addCoreSeekRow(emulationCard, R.string.setting_latency_buffer, "Display", "PreFrameSleepBuffer", 0, 10, 2,
+                           "ms");
+
+        // The core only applies pre-frame sleep when optimal frame pacing is enabled.
+        final Runnable updateLatencyOptions = () -> {
+            final boolean enabled = optimalPacing.isChecked();
+            reduceLatency.setEnabled(enabled);
+            reduceLatency.setAlpha(enabled ? 1.0f : 0.35f);
+            latencyBuffer.setEnabled(enabled);
+            latencyBuffer.setAlpha(enabled ? 1.0f : 0.35f);
+        };
+        optimalPacing.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            Prefs.setCoreSetting(context, "Display", "OptimalFramePacing", Boolean.toString(isChecked));
+            updateLatencyOptions.run();
+        });
+        updateLatencyOptions.run();
 
         // OSD.
         addSection(content, getResources().getString(R.string.section_osd));
@@ -404,8 +421,8 @@ public final class SettingsView extends FrameLayout {
     }
 
     @SuppressLint("SetTextI18n")
-    private void addSeekRow(LinearLayout card, String title, int min, int max, int value, String suffix,
-                            IntConsumer onChange) {
+    private SeekBar addSeekRow(LinearLayout card, String title, int min, int max, int value, String suffix,
+                               IntConsumer onChange) {
         final Context context = getContext();
         final LinearLayout block = new LinearLayout(context);
         block.setOrientation(LinearLayout.VERTICAL);
@@ -446,10 +463,11 @@ public final class SettingsView extends FrameLayout {
         block.addView(seek);
 
         card.addView(block);
+        return seek;
     }
 
-    private void addSwitchRow(LinearLayout card, String title, String summary, boolean checked,
-                              BoolConsumer onChange) {
+    private Switch addSwitchRow(LinearLayout card, String title, String summary, boolean checked,
+                                BoolConsumer onChange) {
         final Context context = getContext();
         final LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -469,6 +487,7 @@ public final class SettingsView extends FrameLayout {
         row.addView(toggle);
 
         card.addView(row);
+        return toggle;
     }
 
     private void addActionRow(LinearLayout card, String title, String summary, Runnable action) {
@@ -530,20 +549,20 @@ public final class SettingsView extends FrameLayout {
         card.addView(row);
     }
 
-    private void addCoreSwitchRow(LinearLayout card, int titleRes, String section, String key, boolean defaultValue,
-                                  boolean first) {
+    private Switch addCoreSwitchRow(LinearLayout card, int titleRes, String section, String key, boolean defaultValue,
+                                    boolean first) {
         if (!first)
             addDivider(card);
 
         final Context context = getContext();
         final boolean value =
             Boolean.parseBoolean(Prefs.getCoreSetting(context, section, key, Boolean.toString(defaultValue)));
-        addSwitchRow(card, getResources().getString(titleRes), null, value,
-                     checked -> Prefs.setCoreSetting(context, section, key, Boolean.toString(checked)));
+        return addSwitchRow(card, getResources().getString(titleRes), null, value,
+                            checked -> Prefs.setCoreSetting(context, section, key, Boolean.toString(checked)));
     }
 
-    private void addCoreSeekRow(LinearLayout card, int titleRes, String section, String key, int min, int max,
-                                int defaultValue, String suffix) {
+    private SeekBar addCoreSeekRow(LinearLayout card, int titleRes, String section, String key, int min, int max,
+                                   int defaultValue, String suffix) {
         addDivider(card);
 
         final Context context = getContext();
@@ -555,8 +574,8 @@ public final class SettingsView extends FrameLayout {
         }
         value = Math.max(min, Math.min(max, value));
 
-        addSeekRow(card, getResources().getString(titleRes), min, max, value, suffix,
-                   newValue -> Prefs.setCoreSetting(context, section, key, Integer.toString(newValue)));
+        return addSeekRow(card, getResources().getString(titleRes), min, max, value, suffix,
+                          newValue -> Prefs.setCoreSetting(context, section, key, Integer.toString(newValue)));
     }
 
     private void addCoreSelectRow(LinearLayout card, int titleRes, String section, String key, String[] values,
