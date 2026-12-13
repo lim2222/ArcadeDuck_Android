@@ -2507,7 +2507,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private String buildMappingItem(int index) {
-        return PAD_BINDING_NAMES[index] + ": " + getEffectivePadBinding(PAD_BINDING_KEYS[index]);
+        final String key = PAD_BINDING_KEYS[index];
+        final boolean inherited = mGameSettingsId != null && !Prefs.hasOverride("core.Pad1Gamepad/" + key);
+        return PAD_BINDING_NAMES[index] + ": " + getEffectivePadBinding(key) + (inherited ? " (global)" : "");
     }
 
     private void refreshMappingItems() {
@@ -2627,7 +2629,15 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void autoMapGamepad() {
-        clearMappingSection("Pad1Gamepad");
+        if (mGameSettingsId != null) {
+            // Per-game settings inherit the global value when unset. Write the defaults
+            // explicitly so a strange global mapping cannot leak into this game.
+            for (int i = 0; i < PAD_BINDING_KEYS.length; i++)
+                Prefs.setCoreSetting(this, "Pad1Gamepad", PAD_BINDING_KEYS[i], getDefaultPadBinding(PAD_BINDING_KEYS[i]));
+        } else {
+            clearMappingSection("Pad1Gamepad");
+        }
+
         Toast.makeText(this, R.string.map_auto_done, Toast.LENGTH_SHORT).show();
         refreshMappingItems();
     }

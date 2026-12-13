@@ -59,6 +59,11 @@ public final class Prefs {
         return (sOverrides != null) ? sOverrides.get(key) : null;
     }
 
+    /** True if a per-game override is loaded for this key. */
+    public static boolean hasOverride(String key) {
+        return sOverrides != null && sOverrides.containsKey(key);
+    }
+
     private static Integer getOverrideInt(String key) {
         final String value = getOverride(key);
         if (value == null)
