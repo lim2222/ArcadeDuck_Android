@@ -173,6 +173,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         NativeBridge.setRumbleListener(
             (port, large, small) -> mainHandler.post(() -> handleRumble(port, large, small)));
 
+
+
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         buildLayout();
         hideSystemUi();
@@ -517,8 +519,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mLastRumbleTime[slot] = now;
 
         final Vibrator vibrator = findGamepadVibrator(controller);
-        if (vibrator == null)
+        if (vibrator == null) {
+            Log.w("ArcadeDuckRumble", "No gamepad vibrator for controller " + controller);
             return;
+        }
 
         if (amplitude == 0) {
             vibrator.cancel();
@@ -540,6 +544,19 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (mGamepadVibrators[slot] != null && mGamepadVibrators[slot].hasVibrator())
             return mGamepadVibrators[slot];
 
+        // Prefer the device's own controller number; it is stable across reconnects.
+        for (int id : InputDevice.getDeviceIds()) {
+            final InputDevice device = InputDevice.getDevice(id);
+            if (device == null || device.getControllerNumber() != controller)
+                continue;
+            final Vibrator vibrator = device.getVibrator();
+            if (vibrator != null && vibrator.hasVibrator()) {
+                mGamepadVibrators[slot] = vibrator;
+                return vibrator;
+            }
+        }
+
+        // Fallback for devices that do not report a controller number.
         int index = 0;
         for (int id : InputDevice.getDeviceIds()) {
             final InputDevice device = InputDevice.getDevice(id);
