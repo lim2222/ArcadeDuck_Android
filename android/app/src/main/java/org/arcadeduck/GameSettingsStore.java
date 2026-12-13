@@ -108,8 +108,33 @@ public final class GameSettingsStore {
     }
 
     public static boolean save(Context context, String gameId, Map<String, String> values) {
-        final File directory = getDirectory(context);
-        if (!directory.isDirectory() && !directory.mkdirs()) {
+        return writeFile(getFile(context, gameId), values);
+    }
+
+    /** Removes matching keys from every INI variant for this game (legacy names and full path). */
+    public static void removeKeys(Context context, String gameId, String prefix) {
+        for (String id : getAllIds(gameId)) {
+            final File file = getFile(context, id);
+            if (!file.isFile())
+                continue;
+
+            final Map<String, String> values = loadFile(file);
+            if (values.keySet().removeIf(key -> key.startsWith(prefix)))
+                writeFile(file, values);
+        }
+    }
+
+    private static String[] getAllIds(String gameId) {
+        final String[] legacy = getLegacyIds(gameId);
+        final String[] ids = new String[legacy.length + 1];
+        System.arraycopy(legacy, 0, ids, 0, legacy.length);
+        ids[legacy.length] = gameId;
+        return ids;
+    }
+
+    private static boolean writeFile(File file, Map<String, String> values) {
+        final File directory = file.getParentFile();
+        if (directory != null && !directory.isDirectory() && !directory.mkdirs()) {
             Log.w(TAG, "Failed to create " + directory);
             return false;
         }
@@ -132,7 +157,6 @@ public final class GameSettingsStore {
             sections.computeIfAbsent(section, k -> new TreeMap<>()).put(key, entry.getValue());
         }
 
-        final File file = getFile(context, gameId);
         final File temporary = new File(directory, file.getName() + ".tmp");
         try (BufferedWriter writer =
                  new BufferedWriter(new OutputStreamWriter(new FileOutputStream(temporary), StandardCharsets.UTF_8))) {

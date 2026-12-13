@@ -2618,13 +2618,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void clearMappingSection(String section) {
         Prefs.clearCoreSection(this, section);
 
-        // Also drop it from this game's INI, otherwise the stale override returns on the next boot.
-        if (sCurrentGameId != null && !sCurrentGameId.isEmpty()) {
-            final Map<String, String> values = GameSettingsStore.load(this, sCurrentGameId);
-            final String prefix = "core." + section + "/";
-            values.keySet().removeIf(key -> key.startsWith(prefix));
-            GameSettingsStore.save(this, sCurrentGameId, values);
-        }
+        // Also drop it from every INI variant for this game, otherwise the stale override
+        // returns on the next boot. In per-game settings sCurrentGameId is not set yet.
+        final String gameId =
+            (sCurrentGameId != null && !sCurrentGameId.isEmpty()) ? sCurrentGameId : mGameSettingsId;
+        if (gameId != null && !gameId.isEmpty())
+            GameSettingsStore.removeKeys(this, gameId, "core." + section + "/");
     }
 
     private void autoMapGamepad() {
