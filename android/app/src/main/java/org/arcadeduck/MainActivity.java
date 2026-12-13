@@ -102,6 +102,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private int mOsdCounter;
     private int mUiStickDirection = -1;
     private int mUiHatDirection = -1;
+    private int mLastUiDirection = -1;
+    private long mLastUiDirectionTime;
     private TextView mOsdButton;
     private final Vibrator[] mGamepadVibrators = new Vibrator[2];
     private final int[] mLastRumbleAmplitude = {-1, -1};
@@ -2872,6 +2874,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void sendUiDirection(int direction) {
+        // With multiple pads connected, Android can deliver the same direction
+        // several times for one press. Debounce identical moves.
+        final long now = SystemClock.uptimeMillis();
+        if (direction == mLastUiDirection && (now - mLastUiDirectionTime) < 100L)
+            return;
+        mLastUiDirection = direction;
+        mLastUiDirectionTime = now;
+
         final int focusDirection = (direction == VirtualPad.UP) ? View.FOCUS_UP :
                                    (direction == VirtualPad.DOWN) ? View.FOCUS_DOWN :
                                    (direction == VirtualPad.LEFT) ? View.FOCUS_LEFT :
