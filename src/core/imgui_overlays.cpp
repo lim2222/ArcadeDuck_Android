@@ -667,6 +667,7 @@ void ImGuiManager::DrawPerformanceOverlay(float& position_y, float scale, float 
 {
   if (!(g_settings.display_show_fps || g_settings.display_show_speed || g_settings.display_show_gpu_stats ||
         g_settings.display_show_resolution || g_settings.display_show_cpu_usage ||
+        (ImGuiManager::HasPerformanceOverlayCallback() && g_settings.display_show_frame_times) ||
         (g_settings.display_show_status_indicators &&
          (System::IsPaused() || System::IsFastForwardEnabled() || System::IsTurboEnabled()))))
   {
@@ -758,6 +759,13 @@ void ImGuiManager::DrawPerformanceOverlay(float& position_y, float scale, float 
     if (g_settings.display_show_latency_stats)
     {
       System::FormatLatencyStats(text);
+      DRAW_LINE(fixed_font, text, IM_COL32(255, 255, 255, 255));
+    }
+
+    if (ImGuiManager::HasPerformanceOverlayCallback() && g_settings.display_show_frame_times)
+    {
+      text.format("FT: {:.2f}ms | {:.2f}ms | {:.2f}ms", System::GetMinimumFrameTime(),
+                  System::GetAverageFrameTime(), System::GetMaximumFrameTime());
       DRAW_LINE(fixed_font, text, IM_COL32(255, 255, 255, 255));
     }
 
@@ -997,7 +1005,8 @@ void ImGuiManager::DrawMediaCaptureOverlay(float& position_y, float scale, float
 
 void ImGuiManager::DrawFrameTimeOverlay(float& position_y, float scale, float margin, float spacing)
 {
-  if (!g_settings.display_show_frame_times || System::IsPaused())
+  if (!g_settings.display_show_frame_times || System::IsPaused() ||
+      ImGuiManager::HasPerformanceOverlayCallback())
     return;
 
   const float shadow_offset = std::ceil(1.0f * scale);

@@ -257,6 +257,10 @@ void ImGuiManager::SetGlobalScale(float global_scale)
 
 void ImGuiManager::SetShowOSDMessages(bool enable)
 {
+  // If the frontend registered an OSD callback, it owns OSD rendering.
+  if (enable && s_osd_message_callback)
+    enable = false;
+
   if (s_show_osd_messages == enable)
     return;
 

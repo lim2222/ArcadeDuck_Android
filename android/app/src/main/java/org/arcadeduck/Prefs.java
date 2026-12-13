@@ -233,19 +233,13 @@ public final class Prefs {
     public static final int OSD_POSITION_TOP_LEFT = 0;
     public static final int OSD_POSITION_TOP_RIGHT = 1;
 
+    // OSD visibility is a frontend-wide toggle (the in-game menu switch), not a per-game setting.
     public static boolean getOsdEnabled(Context context) {
-        final Boolean override = getOverrideBool("osd_enabled");
-        return (override != null) ? override : get(context).getBoolean("osd_enabled", true);
+        return get(context).getBoolean("osd_enabled", true);
     }
 
     public static void setOsdEnabled(Context context, boolean value) {
-        if (sEditingOverrides) {
-            sOverrides.put("osd_enabled", Boolean.toString(value));
-            return;
-        }
         get(context).edit().putBoolean("osd_enabled", value).apply();
-        if (sOverrides != null)
-            sOverrides.put("osd_enabled", Boolean.toString(value));
     }
 
     public static int getOsdPosition(Context context) {

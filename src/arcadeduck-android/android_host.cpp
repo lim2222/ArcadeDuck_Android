@@ -453,6 +453,8 @@ bool Initialize()
     [](ImGuiManager::OSDMessageAction action, std::string_view key, std::string_view message, float duration) {
       ReportOSDMessage(static_cast<int>(action), std::string(key), std::string(message), duration);
     });
+  // The Java OSD owns the display; do not draw the ImGui OSD on top of it.
+  ImGuiManager::SetShowOSDMessages(false);
   ImGuiManager::SetPerformanceOverlayCallback([](const std::vector<std::string>& lines) {
     std::string text;
     for (const std::string& line : lines)
