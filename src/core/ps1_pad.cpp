@@ -24,12 +24,15 @@
 #include <cmath>
 #include <cstddef>
 #include <string>
+#include <utility>
 #include <vector>
 
 Log_SetChannel(PS1Pad);
 
 namespace PS1Pad {
 namespace {
+
+RumbleCallback s_rumble_callback;
 
 enum class Mode : u8
 {
@@ -100,6 +103,11 @@ public:
     m_configuration_mode = false;
     m_analog_locked = false;
     m_analog_mode = (m_mode == Mode::Analog);
+    m_rumble_config.fill(0xFF);
+    m_rumble_config_large_motor_index = -1;
+    m_rumble_config_small_motor_index = -1;
+    SetMotorState(0, 0);
+    SetMotorState(1, 0);
     ResetTransferState();
   }
 
@@ -275,6 +283,10 @@ public:
               m_tx[7] = m_axes[1];
             break;
         }
+
+        // Bytes 3-7 carry the rumble strengths when the game configured them.
+        if (m_step >= 3)
+          SetMotorStateForConfigIndex(static_cast<int>(m_step) - 2, data_in);
       }
       break;
 
@@ -344,8 +356,27 @@ public:
       break;
 
       case Command::Command4D:
-        // Rumble configuration readback; we have no motors, so keep the defaults.
-        break;
+      {
+        const int rumble_index = static_cast<int>(m_step) - 2;
+        if (rumble_index >= 0 && rumble_index < static_cast<int>(m_rumble_config.size()))
+        {
+          m_tx[m_step] = m_rumble_config[rumble_index];
+          m_rumble_config[rumble_index] = data_in;
+          if (data_in == 0x00)
+            m_rumble_config_small_motor_index = rumble_index;
+          else if (data_in == 0x01)
+            m_rumble_config_large_motor_index = rumble_index;
+        }
+
+        if (m_step == 7)
+        {
+          if (m_rumble_config_large_motor_index == -1)
+            SetMotorState(1, 0);
+          if (m_rumble_config_small_motor_index == -1)
+            SetMotorState(0, 0);
+        }
+      }
+      break;
 
       default:
         break;
@@ -470,6 +501,28 @@ private:
     m_analog_mode = enabled;
   }
 
+  void SetMotorState(u32 motor, u8 value)
+  {
+    if (m_motor_state[motor] == value)
+      return;
+
+    m_motor_state[motor] = value;
+    if (s_rumble_callback)
+      s_rumble_callback(m_motor_state[1], m_motor_state[0]);
+  }
+
+  void SetMotorStateForConfigIndex(int index, u8 value)
+  {
+    if (index == m_rumble_config_small_motor_index)
+      SetMotorState(0, (value & 0x01) ? 255 : 0);
+    else if (index == m_rumble_config_large_motor_index)
+      SetMotorState(1, value);
+  }
+
+  std::array<u8, 6> m_rumble_config = {};
+  std::array<u8, 2> m_motor_state = {};
+  int m_rumble_config_large_motor_index = -1;
+  int m_rumble_config_small_motor_index = -1;
   Mode m_mode = Mode::Auto;
   Command m_command = Command::Idle;
   u32 m_step = 0;
@@ -514,11 +567,19 @@ void ReloadModeFromSettings()
 
 void Shutdown()
 {
+  if (s_rumble_callback)
+    s_rumble_callback(0, 0);
+
   if (!s_active)
     return;
 
   SIO0::SetController(0, nullptr);
   s_active = false;
+}
+
+void SetRumbleCallback(RumbleCallback callback)
+{
+  s_rumble_callback = std::move(callback);
 }
 
 void ReloadBindings()

@@ -24,6 +24,7 @@ jclass s_native_bridge_class = nullptr;
 jmethodID s_on_host_message = nullptr;
 jmethodID s_on_osd_message = nullptr;
 jmethodID s_on_performance_stats = nullptr;
+jmethodID s_on_rumble = nullptr;
 
 std::string JStringToStdString(JNIEnv* env, jstring value)
 {
@@ -112,6 +113,28 @@ void AndroidHost::ReportPerformanceStats(const std::string& text)
   jstring jtext = env->NewStringUTF(text.c_str());
   env->CallStaticVoidMethod(s_native_bridge_class, s_on_performance_stats, jtext);
   env->DeleteLocalRef(jtext);
+  if (env->ExceptionCheck())
+    env->ExceptionClear();
+  if (attached)
+    s_java_vm->DetachCurrentThread();
+}
+
+void AndroidHost::ReportRumble(u8 large, u8 small)
+{
+  if (!s_java_vm || !s_native_bridge_class || !s_on_rumble)
+    return;
+
+  JNIEnv* env = nullptr;
+  bool attached = false;
+  if (s_java_vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK)
+  {
+    if (s_java_vm->AttachCurrentThread(&env, nullptr) != JNI_OK)
+      return;
+    attached = true;
+  }
+
+  env->CallStaticVoidMethod(s_native_bridge_class, s_on_rumble, static_cast<jint>(large),
+                           static_cast<jint>(small));
   if (env->ExceptionCheck())
     env->ExceptionClear();
   if (attached)
@@ -464,8 +487,9 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved)
     env->GetStaticMethodID(native_bridge, "onOSDMessage", "(ILjava/lang/String;Ljava/lang/String;F)V");
   s_on_performance_stats =
     env->GetStaticMethodID(native_bridge, "onPerformanceStats", "(Ljava/lang/String;)V");
+  s_on_rumble = env->GetStaticMethodID(native_bridge, "onRumble", "(II)V");
   env->DeleteLocalRef(native_bridge);
-  if (!s_on_host_message || !s_on_osd_message || !s_on_performance_stats)
+  if (!s_on_host_message || !s_on_osd_message || !s_on_performance_stats || !s_on_rumble)
     return JNI_ERR;
 
   return JNI_VERSION_1_6;

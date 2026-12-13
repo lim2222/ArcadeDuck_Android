@@ -22,6 +22,9 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
@@ -96,6 +99,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private final Handler mOsdHandler = new Handler(Looper.getMainLooper());
     private int mOsdCounter;
     private TextView mOsdButton;
+    private Vibrator mGamepadVibrator;
+    private int mLastRumbleAmplitude = -1;
+    private long mLastRumbleTime;
     private View mEdgeSwipeZone;
     private LinearLayout mMenuPanel;
     private View mMenuScrim;
@@ -154,6 +160,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 () -> handleOSDMessage(action, key, message, duration)));
         NativeBridge.setPerformanceStatsListener(
             text -> mainHandler.post(() -> updatePerformanceStats(text)));
+        NativeBridge.setRumbleListener(
+            (large, small) -> mainHandler.post(() -> handleRumble(large, small)));
 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         buildLayout();
@@ -211,6 +219,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (mTouchControls != null)
             mTouchControls.releaseAll();
         NativeBridge.releaseAllInputs();
+        if (mGamepadVibrator != null)
+            mGamepadVibrator.cancel();
 
         // Don't burn battery while the app is not visible. The menu already pauses
         // the machine, so only pause here when it is closed.
@@ -474,6 +484,56 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         };
         view.setTag(hide);
         mOsdHandler.postDelayed(hide, Math.max(500L, (long) ((duration > 0.0f ? duration : 2.0f) * 1000.0f)));
+    }
+
+    private void handleRumble(int large, int small) {
+        // Per-device vibrators are only exposed from Android 12.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S)
+            return;
+
+        final int amplitude = Math.max(Math.max(0, large), Math.max(0, small));
+        final long now = SystemClock.uptimeMillis();
+        if (amplitude == mLastRumbleAmplitude && (now - mLastRumbleTime) < 40L)
+            return;
+        mLastRumbleAmplitude = amplitude;
+        mLastRumbleTime = now;
+
+        final Vibrator vibrator = findGamepadVibrator();
+        if (vibrator == null)
+            return;
+
+        if (amplitude == 0) {
+            vibrator.cancel();
+            return;
+        }
+
+        // Short repeated one-shots follow the game's changing motor strength.
+        final int duration = 100;
+        vibrator.vibrate(vibrator.hasAmplitudeControl() ?
+                             VibrationEffect.createOneShot(duration, Math.max(1, amplitude)) :
+                             VibrationEffect.createOneShot(duration, VibrationEffect.DEFAULT_AMPLITUDE));
+    }
+
+    private Vibrator findGamepadVibrator() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S)
+            return null;
+        if (mGamepadVibrator != null && mGamepadVibrator.hasVibrator())
+            return mGamepadVibrator;
+
+        for (int id : InputDevice.getDeviceIds()) {
+            final InputDevice device = InputDevice.getDevice(id);
+            if (device == null)
+                continue;
+            final int sources = device.getSources();
+            if ((sources & InputDevice.SOURCE_GAMEPAD) == 0 && (sources & InputDevice.SOURCE_JOYSTICK) == 0)
+                continue;
+            final Vibrator vibrator = device.getVibrator();
+            if (vibrator != null && vibrator.hasVibrator()) {
+                mGamepadVibrator = vibrator;
+                return vibrator;
+            }
+        }
+        return null;
     }
 
     private void updatePerformanceStats(String text) {

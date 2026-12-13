@@ -466,6 +466,7 @@ bool Initialize()
     }
     ReportPerformanceStats(text);
   });
+  PS1Pad::SetRumbleCallback([](u8 large, u8 small) { ReportRumble(large, small); });
 
   CrashHandler::SetWriteDirectory(EmuFolders::DataRoot);
 
@@ -997,6 +998,7 @@ void Shutdown()
   s_thread_started.store(false);
   s_cpu_thread_id = std::thread::id();
 
+  PS1Pad::SetRumbleCallback({});
   System::Internal::ProcessShutdown();
 
   s_base_settings_interface.reset();

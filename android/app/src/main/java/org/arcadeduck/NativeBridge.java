@@ -75,6 +75,25 @@ public final class NativeBridge {
             listener.onPerformanceStats(text);
     }
 
+    /** Receives DualShock rumble strengths (0-255). */
+    public interface RumbleListener {
+        void onRumble(int large, int small);
+    }
+
+    private static volatile RumbleListener sRumbleListener;
+
+    public static void setRumbleListener(RumbleListener listener) {
+        sRumbleListener = listener;
+    }
+
+    /** Called from JNI_OnLoad()-registered native code. Keep the name and signature. */
+    @SuppressWarnings("unused")
+    private static void onRumble(int large, int small) {
+        final RumbleListener listener = sRumbleListener;
+        if (listener != null)
+            listener.onRumble(large, small);
+    }
+
     private NativeBridge() {}
 
     /**

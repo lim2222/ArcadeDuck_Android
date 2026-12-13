@@ -7,6 +7,8 @@
 
 #include "common/types.h"
 
+#include <functional>
+
 class StateWrapper;
 
 namespace PS1Pad {
@@ -22,6 +24,10 @@ void ReloadBindings();
 
 /// Re-reads the controller type from [Pad1] Mode: auto, digital or analog.
 void ReloadModeFromSettings();
+
+/// Called with the large and small motor strengths (0-255) when they change.
+using RumbleCallback = std::function<void(u8 large, u8 small)>;
+void SetRumbleCallback(RumbleCallback callback);
 
 /// Drops a partially received command.
 void ResetTransferState();

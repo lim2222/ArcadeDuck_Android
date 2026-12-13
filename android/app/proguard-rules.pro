@@ -12,4 +12,5 @@
     private static void onHostMessage(java.lang.String);
     private static void onOSDMessage(int, java.lang.String, java.lang.String, float);
     private static void onPerformanceStats(java.lang.String);
+    private static void onRumble(int, int);
 }
