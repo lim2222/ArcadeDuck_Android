@@ -13,6 +13,7 @@
 
 #include <aaudio/AAudio.h>
 
+#include <algorithm>
 #include <array>
 
 Log_SetChannel(AndroidAudioStream);
@@ -76,10 +77,25 @@ bool AndroidAudioStream::OpenDevice(Error* error)
   AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_I16);
   AAudioStreamBuilder_setSampleRate(builder, static_cast<s32>(m_sample_rate));
   AAudioStreamBuilder_setChannelCount(builder, m_output_channels);
+
+  const bool low_latency_mode = (m_parameters.stretch_mode == AudioStretchMode::LowLatency);
+  const u32 target_latency_ms =
+    low_latency_mode ? m_parameters.low_latency_buffer_ms : m_parameters.output_latency_ms;
+  const bool minimal_latency = m_parameters.output_latency_minimal;
+
   AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
   AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
   AAudioStreamBuilder_setDataCallback(builder, &AndroidAudioStream::DataCallback, static_cast<void*>(this));
   AAudioStreamBuilder_setErrorCallback(builder, &AndroidAudioStream::ErrorCallback, static_cast<void*>(this));
+
+  if (!minimal_latency && target_latency_ms > 0)
+  {
+    const u32 target_frames = std::max<u32>(1, (m_sample_rate * target_latency_ms) / 1000);
+    // Only the capacity is requested; AAudio keeps choosing a burst-sized callback.
+    AAudioStreamBuilder_setBufferCapacityInFrames(builder, static_cast<s32>(target_frames));
+    INFO_LOG("AAudio requested latency: {} ms ({} frames, {})", target_latency_ms, target_frames,
+             low_latency_mode ? "low latency" : "output");
+  }
 
   result = AAudioStreamBuilder_openStream(builder, &m_stream);
   AAudioStreamBuilder_delete(builder);

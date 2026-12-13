@@ -113,6 +113,8 @@ public final class SettingsView extends FrameLayout {
         addDivider(audioCard);
         addSwitchRow(audioCard, getResources().getString(R.string.mute), null, Prefs.getMuted(context),
                      checked -> Prefs.setMuted(context, checked));
+        addCoreSelectRow(audioCard, R.string.audio_backend, "Audio", "Backend",
+                         new String[]{"AAudio", "Null"}, new String[]{"AAudio", "Null (no sound)"}, "AAudio", false);
         addCoreSelectRow(audioCard, R.string.audio_expansion_mode, "Audio", "ExpansionMode",
                          new String[]{"Disabled", "StereoLFE", "Quadraphonic", "QuadraphonicLFE", "Surround51",
                                       "Surround71"},
@@ -123,6 +125,10 @@ public final class SettingsView extends FrameLayout {
                          new String[]{"None", "Resample", "TimeStretch", "LowLatency"},
                          new String[]{"Off (Noisy)", "Resampling", "Time Stretch (Best Sound)", "Low Latency"},
                          "LowLatency", false);
+        addCoreSeekRow(audioCard, R.string.audio_buffer_size, "Audio", "BufferMS", 15, 500, 50, " ms");
+        addCoreSeekRow(audioCard, R.string.audio_output_latency, "Audio", "OutputLatencyMS", 1, 500, 20, " ms");
+        addCoreSeekRow(audioCard, R.string.audio_low_latency, "Audio", "LowLatencyBufferMS", 5, 100, 10, " ms");
+        addCoreSwitchRow(audioCard, R.string.audio_minimal_latency, "Audio", "OutputLatencyMinimal", false, false);
         addCoreSeekRow(audioCard, R.string.audio_ff_volume, "Audio", "FastForwardVolume", 0, 200, 100, "%");
         addCoreSeekRow(audioCard, R.string.audio_arcade_gain, "Audio", "ArcadeGainAdjustmentDB", -30, 12, 0, " dB");
 
