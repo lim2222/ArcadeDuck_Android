@@ -284,6 +284,11 @@ public final class SettingsView extends FrameLayout {
         // DS Controller gamepad mapping.
         addSection(content, getResources().getString(R.string.section_ds_mapping));
         final LinearLayout mappingCard = addCard(content);
+        addChoiceRow(mappingCard, getResources().getString(R.string.gamepad_port),
+                     new String[]{getResources().getString(R.string.gamepad_port_1),
+                                  getResources().getString(R.string.gamepad_port_2)},
+                     Prefs.getMappingPort(context) - 1, index -> Prefs.setMappingPort(context, index + 1));
+        addDivider(mappingCard);
         addActionRow(mappingCard, getResources().getString(R.string.map_gamepad),
                      getResources().getString(R.string.map_gamepad_summary), mListener::onMapGamepad);
         addDivider(mappingCard);

@@ -175,7 +175,11 @@
     <string name="renderer_sw">Software</string>
     <string name="section_custom_driver">Custom Vulkan Driver</string>
     <string name="section_ds_mapping">DS Controller Mapping</string>
+    <string name="gamepad_port">Gamepad port</string>
+    <string name="gamepad_port_1">Port 1</string>
+    <string name="gamepad_port_2">Port 2</string>
     <string name="map_gamepad">Gamepad mapping</string>
+    <string name="map_gamepad_port">Gamepad mapping (Port %1$d)</string>
     <string name="map_gamepad_summary">Choose a PS1 button or stick and press a gamepad input</string>
     <string name="auto_map_gamepad">Auto-map gamepad</string>
     <string name="auto_map_gamepad_summary">Restore the default gamepad mapping</string>

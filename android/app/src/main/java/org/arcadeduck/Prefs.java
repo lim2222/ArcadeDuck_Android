@@ -238,6 +238,15 @@ public final class Prefs {
     public static final int OSD_POSITION_TOP_LEFT = 0;
     public static final int OSD_POSITION_TOP_RIGHT = 1;
 
+    /** Which physical controller port the mapping screen edits (1 or 2). */
+    public static int getMappingPort(Context context) {
+        return get(context).getInt("mapping_port", 1);
+    }
+
+    public static void setMappingPort(Context context, int value) {
+        get(context).edit().putInt("mapping_port", value).apply();
+    }
+
     /** Key code that opens the in-game menu, or -1. */
     public static int getMenuButtonKeycode(Context context) {
         final Integer override = getOverrideInt("menu_button_keycode");

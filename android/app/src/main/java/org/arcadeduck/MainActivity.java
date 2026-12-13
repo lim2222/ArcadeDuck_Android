@@ -2515,7 +2515,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         -1, 1, -1, 1, -1, 1, -1, 1,
     };
 
-    private static String getDefaultPadBinding(String key) {
+    private String getDefaultPadBinding(String key) {
+        final String binding = getBasePadBinding(key);
+        return (Prefs.getMappingPort(this) == 2) ? binding.replace("Android-1/", "Android-2/") : binding;
+    }
+
+    private static String getBasePadBinding(String key) {
         switch (key) {
             case "Up": return "Android-1/Button0";
             case "Down": return "Android-1/Button1";
@@ -2541,13 +2546,19 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
     }
 
+    private String getMappingSection() {
+        final int port = Math.max(1, Math.min(2, Prefs.getMappingPort(this)));
+        return "Pad" + port + "Gamepad";
+    }
+
     private String getEffectivePadBinding(String key) {
-        return Prefs.getCoreSetting(this, "Pad1Gamepad", key, getDefaultPadBinding(key));
+        return Prefs.getCoreSetting(this, getMappingSection(), key, getDefaultPadBinding(key));
     }
 
     private String buildMappingItem(int index) {
         final String key = PAD_BINDING_KEYS[index];
-        final boolean inherited = mGameSettingsId != null && !Prefs.hasOverride("core.Pad1Gamepad/" + key);
+        final boolean inherited =
+            mGameSettingsId != null && !Prefs.hasOverride("core." + getMappingSection() + "/" + key);
         return PAD_BINDING_NAMES[index] + ": " + getEffectivePadBinding(key) + (inherited ? " (global)" : "");
     }
 
@@ -2563,7 +2574,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         refreshMappingItems();
         mMappingAdapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, mMappingItems);
         mMappingDialog = new AlertDialog.Builder(this)
-                             .setTitle(R.string.map_gamepad)
+                             .setTitle(getString(R.string.map_gamepad_port, Prefs.getMappingPort(this)))
                              .setAdapter(mMappingAdapter, null)
                              .setNeutralButton(R.string.auto_map_gamepad, null)
                              .setPositiveButton(R.string.done, null)
@@ -2659,7 +2670,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void applyGamepadBinding(String key, String binding) {
-        Prefs.setCoreSetting(this, "Pad1Gamepad", key, binding);
+        Prefs.setCoreSetting(this, getMappingSection(), key, binding);
         mCaptureBindingKey = null;
         clearMappingCaptureListeners();
         refreshMappingItems();
@@ -2677,13 +2688,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void autoMapGamepad() {
+        final String section = getMappingSection();
         if (mGameSettingsId != null) {
             // Per-game settings inherit the global value when unset. Write the defaults
             // explicitly so a strange global mapping cannot leak into this game.
             for (int i = 0; i < PAD_BINDING_KEYS.length; i++)
-                Prefs.setCoreSetting(this, "Pad1Gamepad", PAD_BINDING_KEYS[i], getDefaultPadBinding(PAD_BINDING_KEYS[i]));
+                Prefs.setCoreSetting(this, section, PAD_BINDING_KEYS[i], getDefaultPadBinding(PAD_BINDING_KEYS[i]));
         } else {
-            clearMappingSection("Pad1Gamepad");
+            clearMappingSection(section);
         }
 
         Toast.makeText(this, R.string.map_auto_done, Toast.LENGTH_SHORT).show();
