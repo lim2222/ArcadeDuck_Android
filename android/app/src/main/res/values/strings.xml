@@ -182,6 +182,10 @@
     <string name="reset_touch_mapping">Reset touch mapping</string>
     <string name="reset_touch_mapping_summary">Restore the default touch-overlay mapping</string>
     <string name="touch_mapping_reset">Touch mapping restored.</string>
+    <string name="extra_button_mapping">Extra button mapping</string>
+    <string name="extra_button_none">Not set</string>
+    <string name="extra_button_waiting">Press a gamepad button to open the in-game menu.</string>
+    <string name="extra_button_set">In-game menu button: %1$s</string>
     <string name="map_waiting_title">Map %1$s</string>
     <string name="map_waiting_message">Waiting for input… Press a gamepad button or move a stick.</string>
     <string name="map_wrong_input">Press a button for a button entry, or move a stick for an analog entry.</string>

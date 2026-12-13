@@ -149,6 +149,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private GameInfo mPendingCoverGame;
     private String mGameSettingsId;
     private String mCaptureBindingKey;
+    private boolean mCaptureMenuButton;
     private int mCaptureExpectedSign;
     private AlertDialog mMappingDialog;
     private ArrayAdapter<String> mMappingAdapter;
@@ -900,6 +901,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             @Override
             public void onResetTouchMapping() {
                 resetTouchMapping();
+            }
+
+            @Override
+            public void onExtraButtonMapping() {
+                beginMenuButtonCapture();
             }
         }, perGame);
 
@@ -2573,8 +2579,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         });
     }
 
+    private void beginMenuButtonCapture() {
+        mCaptureBindingKey = null;
+        mCaptureMenuButton = true;
+        mOsdHandler.removeCallbacks(mCancelCapture);
+        mOsdHandler.postDelayed(mCancelCapture, 10000);
+        Toast.makeText(this, R.string.extra_button_waiting, Toast.LENGTH_LONG).show();
+    }
+
     private void cancelMappingCapture() {
         mCaptureBindingKey = null;
+        mCaptureMenuButton = false;
         mOsdHandler.removeCallbacks(mCancelCapture);
         clearMappingCaptureListeners();
     }
@@ -2718,6 +2733,35 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (mCaptureMenuButton) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+                    cancelMappingCapture();
+                } else {
+                    Prefs.setMenuButtonKeycode(this, event.getKeyCode());
+                    mCaptureMenuButton = false;
+                    mOsdHandler.removeCallbacks(mCancelCapture);
+                    Toast.makeText(this,
+                                   getString(R.string.extra_button_set,
+                                             KeyEvent.keyCodeToString(event.getKeyCode())),
+                                   Toast.LENGTH_LONG)
+                        .show();
+                }
+            }
+            return true;
+        }
+
+        final int menu_button_keycode = Prefs.getMenuButtonKeycode(this);
+        if (sBooted && menu_button_keycode >= 0 && event.getKeyCode() == menu_button_keycode) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                if (mMenuOverlay.getVisibility() == View.VISIBLE)
+                    closeMenu();
+                else
+                    openMenu();
+            }
+            return true;
+        }
+
         final int gamepad_button = gamepadButtonForKeyCode(event.getKeyCode());
         if (gamepad_button >= 0 && isUiGamepadMode())
             return dispatchUiGamepadKey(event);

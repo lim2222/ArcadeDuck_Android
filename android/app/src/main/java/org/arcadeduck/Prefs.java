@@ -238,6 +238,22 @@ public final class Prefs {
     public static final int OSD_POSITION_TOP_LEFT = 0;
     public static final int OSD_POSITION_TOP_RIGHT = 1;
 
+    /** Key code that opens the in-game menu, or -1. */
+    public static int getMenuButtonKeycode(Context context) {
+        final Integer override = getOverrideInt("menu_button_keycode");
+        return (override != null) ? override : get(context).getInt("menu_button_keycode", -1);
+    }
+
+    public static void setMenuButtonKeycode(Context context, int value) {
+        if (sEditingOverrides) {
+            sOverrides.put("menu_button_keycode", Integer.toString(value));
+            return;
+        }
+        get(context).edit().putInt("menu_button_keycode", value).apply();
+        if (sOverrides != null)
+            sOverrides.put("menu_button_keycode", Integer.toString(value));
+    }
+
     // OSD visibility is a frontend-wide toggle (the in-game menu switch), not a per-game setting.
     public static boolean getOsdEnabled(Context context) {
         return get(context).getBoolean("osd_enabled", true);

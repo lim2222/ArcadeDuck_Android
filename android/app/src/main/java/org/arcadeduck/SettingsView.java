@@ -7,6 +7,7 @@ import android.app.AlertDialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.View.OnClickListener;
 import android.widget.EditText;
@@ -48,6 +49,8 @@ public final class SettingsView extends FrameLayout {
         void onAutoMapGamepad();
 
         void onResetTouchMapping();
+
+        void onExtraButtonMapping();
     }
 
     private interface IntConsumer {
@@ -289,6 +292,12 @@ public final class SettingsView extends FrameLayout {
         addActionRow(mappingCard, getResources().getString(R.string.reset_touch_mapping),
                      getResources().getString(R.string.reset_touch_mapping_summary),
                      mListener::onResetTouchMapping);
+        addDivider(mappingCard);
+        final int menuKeycode = Prefs.getMenuButtonKeycode(context);
+        addActionRow(mappingCard, getResources().getString(R.string.extra_button_mapping),
+                     menuKeycode >= 0 ? KeyEvent.keyCodeToString(menuKeycode) :
+                                        getResources().getString(R.string.extra_button_none),
+                     mListener::onExtraButtonMapping);
 
         // Memory cards.
         addSection(content, getResources().getString(R.string.section_memory_cards));
