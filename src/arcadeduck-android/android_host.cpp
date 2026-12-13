@@ -358,21 +358,24 @@ static void InstallDefaultSettings()
 
   for (u32 port = 0; port < 2; port++)
   {
+    // Port 1: touch P1 (Android-0) and gamepad 1. Port 2: touch P2 (Android-3) and gamepad 2.
+    const std::array<const char*, 2> source_prefixes =
+      (port == 0) ? std::array<const char*, 2>{"Android-0/", "Android-1/"} :
+                    std::array<const char*, 2>{"Android-3/", "Android-2/"};
+
     std::map<std::string, std::vector<std::string>> grouped_arcade_bindings;
     for (const auto& [key, binding] : default_arcade_bindings)
     {
       const std::string binding_string(binding);
-      if (port == 0)
+      for (const char* prefix : source_prefixes)
       {
-        // Touch player 1 and gamepad 1.
-        grouped_arcade_bindings[key].emplace_back(binding_string);
-        grouped_arcade_bindings[key].emplace_back(replace_source(binding_string, "Android-1/"));
-      }
-      else
-      {
-        // Touch player 2 (Android-3) and gamepad 2.
-        grouped_arcade_bindings[key].emplace_back(replace_source(binding_string, "Android-3/"));
-        grouped_arcade_bindings[key].emplace_back(replace_source(binding_string, "Android-2/"));
+        grouped_arcade_bindings[key].emplace_back(replace_source(binding_string, prefix));
+
+        // The standalone DS Start/Select touch controls also act as arcade Start/Coin.
+        if (std::strcmp(key, "Start") == 0)
+          grouped_arcade_bindings[key].emplace_back(std::string(prefix) + "Button26");
+        else if (std::strcmp(key, "Coin") == 0)
+          grouped_arcade_bindings[key].emplace_back(std::string(prefix) + "Button27");
       }
     }
 
