@@ -57,3 +57,6 @@ __pycache__
 
 # Local audit and diagnostic output
 /audit-output/
+
+# Android release metadata
+/android/app/release/
