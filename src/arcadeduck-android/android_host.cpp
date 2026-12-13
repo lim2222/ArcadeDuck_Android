@@ -383,6 +383,18 @@ static void InstallDefaultSettings()
   {
     si.SetStringList("Pad1", key.c_str(), bindings);
 
+    // The same touch overlay can report as player 2 (Android-3).
+    std::vector<std::string> touch2_bindings;
+    touch2_bindings.reserve(bindings.size());
+    for (const std::string& binding : bindings)
+    {
+      if (binding.starts_with("Android-0/"))
+        touch2_bindings.push_back("Android-3/" + binding.substr(10));
+      else
+        touch2_bindings.push_back(binding);
+    }
+    si.SetStringList("Pad2", key.c_str(), touch2_bindings);
+
     // The physical gamepad shares the virtual indices but is a separate source,
     // so its mappings can be changed without touching the touch overlay.
     std::vector<std::string> gamepad_bindings;

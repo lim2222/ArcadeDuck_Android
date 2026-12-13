@@ -238,6 +238,22 @@ public final class Prefs {
     public static final int OSD_POSITION_TOP_LEFT = 0;
     public static final int OSD_POSITION_TOP_RIGHT = 1;
 
+    /** Whether the touch overlay controls player 2. */
+    public static boolean getPlayAsP2(Context context) {
+        final Boolean override = getOverrideBool("play_as_p2");
+        return (override != null) ? override : get(context).getBoolean("play_as_p2", false);
+    }
+
+    public static void setPlayAsP2(Context context, boolean value) {
+        if (sEditingOverrides) {
+            sOverrides.put("play_as_p2", Boolean.toString(value));
+            return;
+        }
+        get(context).edit().putBoolean("play_as_p2", value).apply();
+        if (sOverrides != null)
+            sOverrides.put("play_as_p2", Boolean.toString(value));
+    }
+
     /** Which physical controller port the mapping screen edits (1 or 2). */
     public static int getMappingPort(Context context) {
         return get(context).getInt("mapping_port", 1);

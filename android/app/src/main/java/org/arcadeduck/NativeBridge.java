@@ -141,6 +141,9 @@ public final class NativeBridge {
      */
     public static native void clearSurface(int generation);
 
+    /** Selects whether the touch overlay acts as player 1 or player 2. */
+    public static native void setTouchPlayer(int player);
+
     /**
      * Sets the state of a virtual-pad button. Touch controls and physical gamepads both feed
      * the same indices, see {@link VirtualPad}. Queued and delivered on the emulation thread.

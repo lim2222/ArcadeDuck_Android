@@ -181,6 +181,11 @@ static void JNI_clearSurface(JNIEnv* env, jclass clazz, jint generation)
   AndroidHost::ClearNativeWindow(static_cast<u32>(generation));
 }
 
+static void JNI_setTouchPlayer(JNIEnv* env, jclass clazz, jint player)
+{
+  AndroidInput::SetTouchSource((player == 2) ? 3 : 0);
+}
+
 static void JNI_setButton(JNIEnv* env, jclass clazz, jint button, jboolean pressed)
 {
   AndroidInput::PushButtonEvent(static_cast<u32>(button), pressed == JNI_TRUE);
@@ -417,6 +422,7 @@ static const JNINativeMethod s_native_methods[] = {
   {const_cast<char*>("setSurface"), const_cast<char*>("(Landroid/view/Surface;II)I"),
    reinterpret_cast<void*>(JNI_setSurface)},
   {const_cast<char*>("clearSurface"), const_cast<char*>("(I)V"), reinterpret_cast<void*>(JNI_clearSurface)},
+  {const_cast<char*>("setTouchPlayer"), const_cast<char*>("(I)V"), reinterpret_cast<void*>(JNI_setTouchPlayer)},
   {const_cast<char*>("setButton"), const_cast<char*>("(IZ)V"), reinterpret_cast<void*>(JNI_setButton)},
   {const_cast<char*>("setAxis"), const_cast<char*>("(IF)V"), reinterpret_cast<void*>(JNI_setAxis)},
   {const_cast<char*>("setGamepadButton"), const_cast<char*>("(IIZ)V"),

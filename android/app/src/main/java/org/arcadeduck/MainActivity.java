@@ -134,6 +134,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView mPadModeDigitalButton;
     private TextView mPadModeAnalogButton;
     private TextView mStickAsDpadButton;
+    private TextView mPlayAsP2Button;
     private TextView mLightgunHoldButton;
     private TextView mLightgunLatchButton;
     private TextView mLightgunBottomReloadButton;
@@ -378,6 +379,22 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             return;
         mStickAsDpadButton.setText(
             Prefs.getStickAsDPad(this) ? R.string.stick_as_dpad_on : R.string.stick_as_dpad_off);
+    }
+
+    private void togglePlayAsP2() {
+        Prefs.setPlayAsP2(this, !Prefs.getPlayAsP2(this));
+        updatePlayAsP2Button();
+        applyTouchPlayer();
+    }
+
+    private void updatePlayAsP2Button() {
+        if (mPlayAsP2Button != null)
+            mPlayAsP2Button.setText(Prefs.getPlayAsP2(this) ? R.string.menu_play_as_p2_on :
+                                                              R.string.menu_play_as_p2_off);
+    }
+
+    private void applyTouchPlayer() {
+        NativeBridge.setTouchPlayer(Prefs.getPlayAsP2(this) ? 2 : 1);
     }
 
     private void setControllerPreset(int preset) {
@@ -1202,6 +1219,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         NativeBridge.setMuted(Prefs.getMuted(this));
         NativeBridge.setMemoryCardPaths(getMemoryCardPath(0), getMemoryCardPath(1));
         NativeBridge.setPadMode(Prefs.getPadMode(this));
+        applyTouchPlayer();
         final String[] coreSettings = Prefs.getCoreSettingRecords(this);
         if (coreSettings.length > 0)
             NativeBridge.setCoreSettings(coreSettings);
@@ -1351,6 +1369,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         updateOsdButton();
         mStickAsDpadButton = addMenuAction(content, R.string.stick_as_dpad_off, false, v -> toggleStickAsDpad());
         updateStickAsDpadButton();
+        mPlayAsP2Button = addMenuAction(content, R.string.menu_play_as_p2_off, false, v -> togglePlayAsP2());
+        updatePlayAsP2Button();
 
         final TextView controllerTitle = Ui.text(this, getString(R.string.menu_controller), 13.0f, Ui.TEXT_SECONDARY,
                                                  true);

@@ -14,6 +14,7 @@
 #include "util/input_source.h"
 
 #include <array>
+#include <atomic>
 #include <deque>
 #include <mutex>
 
@@ -23,8 +24,11 @@ namespace {
 
 constexpr u32 MAX_QUEUED_EVENTS = 256;
 
-// 0 = touch overlay, 1 = gamepad 1, 2 = gamepad 2.
-constexpr u32 NUM_SOURCES = 3;
+// 0 = touch overlay P1, 1 = gamepad 1, 2 = gamepad 2, 3 = touch overlay P2.
+constexpr u32 NUM_SOURCES = 4;
+constexpr u32 TOUCH_SOURCE_P1 = 0;
+constexpr u32 TOUCH_SOURCE_P2 = 3;
+std::atomic<u32> s_touch_source{TOUCH_SOURCE_P1};
 
 struct Event
 {
@@ -237,7 +241,10 @@ public:
 
   std::vector<std::pair<std::string, std::string>> EnumerateDevices() override
   {
-    return {{"Android-0", "Android Touch"}, {"Android-1", "Android Gamepad 1"}, {"Android-2", "Android Gamepad 2"}};
+    return {{"Android-0", "Android Touch 1"},
+            {"Android-1", "Android Gamepad 1"},
+            {"Android-2", "Android Gamepad 2"},
+            {"Android-3", "Android Touch 2"}};
   }
 
   std::vector<InputBindingKey> EnumerateMotors() override { return {}; }
@@ -295,14 +302,19 @@ std::unique_ptr<InputSource> InputSource::CreateAndroidSource()
   return std::make_unique<AndroidInputSource>();
 }
 
+void AndroidInput::SetTouchSource(u32 source)
+{
+  s_touch_source.store((source == TOUCH_SOURCE_P2) ? TOUCH_SOURCE_P2 : TOUCH_SOURCE_P1);
+}
+
 void AndroidInput::PushButtonEvent(u32 button, bool pressed)
 {
-  PushEvent(false, 0, button, pressed ? 1.0f : 0.0f);
+  PushEvent(false, s_touch_source.load(), button, pressed ? 1.0f : 0.0f);
 }
 
 void AndroidInput::PushAxisEvent(u32 axis, float value)
 {
-  PushEvent(true, 0, axis, value);
+  PushEvent(true, s_touch_source.load(), axis, value);
 }
 
 void AndroidInput::PushGamepadButtonEvent(u32 controller, u32 button, bool pressed)

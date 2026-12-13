@@ -60,6 +60,9 @@ enum : u32
   NUM_AXES = 6,
 };
 
+/// Selects which player the touch overlay reports as: 0 = P1 (Android-0), 3 = P2 (Android-3).
+void SetTouchSource(u32 source);
+
 /// Queues a touch-overlay button state change. Safe to call from any thread.
 void PushButtonEvent(u32 button, bool pressed);
 

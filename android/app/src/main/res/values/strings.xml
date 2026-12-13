@@ -62,6 +62,8 @@
     <string name="pad_mode_analog">Analog DualShock</string>
     <string name="stick_as_dpad_off">Stick → D-pad: Off</string>
     <string name="stick_as_dpad_on">Stick → D-pad: On</string>
+    <string name="menu_play_as_p2_off">Play As P2: Off</string>
+    <string name="menu_play_as_p2_on">Play As P2: On</string>
     <string name="lightgun_long_press">Long press = Button 2</string>
     <string name="lightgun_long_press_hold">Long press hold = Button 2</string>
     <string name="lightgun_bottom_reload">Bottom = Reload</string>
