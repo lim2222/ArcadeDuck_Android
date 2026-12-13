@@ -136,6 +136,15 @@ public final class SettingsView extends FrameLayout {
         addSwitchRow(emulationCard, getResources().getString(R.string.pause_on_background),
                      getResources().getString(R.string.pause_on_background_summary),
                      Prefs.getPauseOnBackground(context), checked -> Prefs.setPauseOnBackground(context, checked));
+        addCoreSwitchRow(emulationCard, R.string.setting_vsync, "Display", "VSync", false, false);
+        addCoreSwitchRow(emulationCard, R.string.setting_sync_host, "Main", "SyncToHostRefreshRate", false, false);
+        addCoreSwitchRow(emulationCard, R.string.setting_optimal_pacing, "Display", "OptimalFramePacing", false,
+                         false);
+        addCoreSwitchRow(emulationCard, R.string.setting_skip_duplicate, "Display",
+                         "SkipPresentingDuplicateFrames", false, false);
+        addCoreSwitchRow(emulationCard, R.string.setting_reduce_latency, "Display", "PreFrameSleep", false, false);
+        addCoreSeekRow(emulationCard, R.string.setting_latency_buffer, "Display", "PreFrameSleepBuffer", 0, 10, 2,
+                       "ms");
 
         // OSD.
         addSection(content, getResources().getString(R.string.section_osd));
@@ -531,6 +540,23 @@ public final class SettingsView extends FrameLayout {
             Boolean.parseBoolean(Prefs.getCoreSetting(context, section, key, Boolean.toString(defaultValue)));
         addSwitchRow(card, getResources().getString(titleRes), null, value,
                      checked -> Prefs.setCoreSetting(context, section, key, Boolean.toString(checked)));
+    }
+
+    private void addCoreSeekRow(LinearLayout card, int titleRes, String section, String key, int min, int max,
+                                int defaultValue, String suffix) {
+        addDivider(card);
+
+        final Context context = getContext();
+        final String stored = Prefs.getCoreSetting(context, section, key, Integer.toString(defaultValue));
+        int value = defaultValue;
+        try {
+            value = Math.round(Float.parseFloat(stored));
+        } catch (NumberFormatException ignored) {
+        }
+        value = Math.max(min, Math.min(max, value));
+
+        addSeekRow(card, getResources().getString(titleRes), min, max, value, suffix,
+                   newValue -> Prefs.setCoreSetting(context, section, key, Integer.toString(newValue)));
     }
 
     private void addCoreSelectRow(LinearLayout card, int titleRes, String section, String key, String[] values,

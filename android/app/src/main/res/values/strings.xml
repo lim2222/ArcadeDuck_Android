@@ -187,6 +187,12 @@
     <string name="resolution_scale">Resolution scale</string>
     <string name="pause_on_background">Pause in background</string>
     <string name="pause_on_background_summary">Pause emulation while the app is not visible</string>
+    <string name="setting_vsync">VSync</string>
+    <string name="setting_sync_host">Sync to host refresh rate</string>
+    <string name="setting_optimal_pacing">Optimal frame pacing</string>
+    <string name="setting_skip_duplicate">Skip duplicate frames</string>
+    <string name="setting_reduce_latency">Reduce input latency</string>
+    <string name="setting_latency_buffer">Input latency buffer</string>
     <string name="clear_imported_roms">Clear imported ROMs</string>
     <string name="clear_imported_roms_summary">Delete ROM and CHD copies from app storage</string>
     <string name="cleared_imported_roms">Removed %1$s of imported ROMs</string>
