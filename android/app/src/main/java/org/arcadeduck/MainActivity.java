@@ -100,6 +100,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private final Map<String, TextView> mOsdViews = new HashMap<>();
     private final Handler mOsdHandler = new Handler(Looper.getMainLooper());
     private int mOsdCounter;
+    private int mUiStickDirection = -1;
     private TextView mOsdButton;
     private final Vibrator[] mGamepadVibrators = new Vibrator[2];
     private final int[] mLastRumbleAmplitude = {-1, -1};
@@ -235,6 +236,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             mHatX[i] = 0;
             mHatY[i] = 0;
         }
+        mUiStickDirection = -1;
         for (Vibrator vibrator : mGamepadVibrators) {
             if (vibrator != null)
                 vibrator.cancel();
@@ -2755,6 +2757,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             case KeyEvent.KEYCODE_BUTTON_A:
             case KeyEvent.KEYCODE_BUTTON_START:
             {
+                // Drop auto-repeat so holding the button does not confirm multiple items.
+                if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() > 0)
+                    return true;
+
                 // Let the focused Android view handle it as a normal confirm key.
                 final KeyEvent confirm =
                     new KeyEvent(event.getDownTime(), event.getEventTime(), event.getAction(),
@@ -2770,7 +2776,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
 
             default:
-                // D-pad and everything else keeps Android's normal focus navigation.
+                // D-pad: one move per press, not one per auto-repeat event.
+                if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() > 0)
+                    return true;
                 return super.dispatchKeyEvent(event);
         }
     }
@@ -2827,10 +2835,55 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         return super.dispatchKeyEvent(event);
     }
 
+    private void handleUiStick(MotionEvent event) {
+        if ((event.getSource() & InputDevice.SOURCE_JOYSTICK) == 0 ||
+            event.getAction() != MotionEvent.ACTION_MOVE) {
+            return;
+        }
+
+        final float x = event.getAxisValue(MotionEvent.AXIS_X);
+        final float y = event.getAxisValue(MotionEvent.AXIS_Y);
+        final float press = 0.5f;
+        final float release = 0.3f;
+
+        int direction = -1;
+        if (Math.abs(x) >= Math.abs(y)) {
+            if (x <= -press)
+                direction = VirtualPad.LEFT;
+            else if (x >= press)
+                direction = VirtualPad.RIGHT;
+        } else {
+            if (y <= -press)
+                direction = VirtualPad.UP;
+            else if (y >= press)
+                direction = VirtualPad.DOWN;
+        }
+
+        if (direction < 0) {
+            if (Math.abs(x) < release && Math.abs(y) < release)
+                mUiStickDirection = -1;
+            return;
+        }
+        if (mUiStickDirection == direction)
+            return;
+
+        // One focus move per push; the stick must return near center first.
+        mUiStickDirection = direction;
+        final int keyCode = (direction == VirtualPad.UP) ? KeyEvent.KEYCODE_DPAD_UP :
+                            (direction == VirtualPad.DOWN) ? KeyEvent.KEYCODE_DPAD_DOWN :
+                            (direction == VirtualPad.LEFT) ? KeyEvent.KEYCODE_DPAD_LEFT :
+                                                          KeyEvent.KEYCODE_DPAD_RIGHT;
+        final long now = SystemClock.uptimeMillis();
+        super.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
+        super.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
+    }
+
     @Override
     public boolean onGenericMotionEvent(MotionEvent event) {
-        if (isUiGamepadMode())
-            return super.onGenericMotionEvent(event);
+        if (isUiGamepadMode()) {
+            handleUiStick(event);
+            return true;
+        }
 
         if ((event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK &&
             event.getAction() == MotionEvent.ACTION_MOVE) {
