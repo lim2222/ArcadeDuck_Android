@@ -101,6 +101,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private final Handler mOsdHandler = new Handler(Looper.getMainLooper());
     private int mOsdCounter;
     private int mUiStickDirection = -1;
+    private int mUiHatDirection = -1;
     private TextView mOsdButton;
     private final Vibrator[] mGamepadVibrators = new Vibrator[2];
     private final int[] mLastRumbleAmplitude = {-1, -1};
@@ -237,6 +238,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             mHatY[i] = 0;
         }
         mUiStickDirection = -1;
+        mUiHatDirection = -1;
         for (Vibrator vibrator : mGamepadVibrators) {
             if (vibrator != null)
                 vibrator.cancel();
@@ -2835,11 +2837,38 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         return super.dispatchKeyEvent(event);
     }
 
+    private void sendUiDirection(int direction) {
+        ensureUiFocus();
+        final int keyCode = (direction == VirtualPad.UP) ? KeyEvent.KEYCODE_DPAD_UP :
+                            (direction == VirtualPad.DOWN) ? KeyEvent.KEYCODE_DPAD_DOWN :
+                            (direction == VirtualPad.LEFT) ? KeyEvent.KEYCODE_DPAD_LEFT :
+                                                          KeyEvent.KEYCODE_DPAD_RIGHT;
+        final long now = SystemClock.uptimeMillis();
+        super.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
+        super.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
+    }
+
     private void handleUiStick(MotionEvent event) {
-        if ((event.getSource() & InputDevice.SOURCE_JOYSTICK) == 0 ||
-            event.getAction() != MotionEvent.ACTION_MOVE) {
+        if (event.getAction() != MotionEvent.ACTION_MOVE)
+            return;
+
+        // D-pads are often reported as a hat axis rather than key events.
+        final float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
+        final float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
+        int hatDirection = -1;
+        if (Math.abs(hatX) >= 0.5f)
+            hatDirection = (hatX < 0.0f) ? VirtualPad.LEFT : VirtualPad.RIGHT;
+        else if (Math.abs(hatY) >= 0.5f)
+            hatDirection = (hatY < 0.0f) ? VirtualPad.UP : VirtualPad.DOWN;
+
+        if (hatDirection >= 0) {
+            if (mUiHatDirection != hatDirection) {
+                mUiHatDirection = hatDirection;
+                sendUiDirection(hatDirection);
+            }
             return;
         }
+        mUiHatDirection = -1;
 
         final float x = event.getAxisValue(MotionEvent.AXIS_X);
         final float y = event.getAxisValue(MotionEvent.AXIS_Y);
@@ -2869,20 +2898,20 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         // One focus move per push; the stick must return near center first.
         mUiStickDirection = direction;
-        final int keyCode = (direction == VirtualPad.UP) ? KeyEvent.KEYCODE_DPAD_UP :
-                            (direction == VirtualPad.DOWN) ? KeyEvent.KEYCODE_DPAD_DOWN :
-                            (direction == VirtualPad.LEFT) ? KeyEvent.KEYCODE_DPAD_LEFT :
-                                                          KeyEvent.KEYCODE_DPAD_RIGHT;
-        final long now = SystemClock.uptimeMillis();
-        super.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
-        super.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
+        sendUiDirection(direction);
     }
 
     @Override
     public boolean onGenericMotionEvent(MotionEvent event) {
         if (isUiGamepadMode()) {
-            handleUiStick(event);
-            return true;
+            final int sources = event.getSource();
+            if ((sources & InputDevice.SOURCE_JOYSTICK) != 0 || (sources & InputDevice.SOURCE_GAMEPAD) != 0) {
+                handleUiStick(event);
+                return true;
+            }
+
+            // Mouse/touchpad and other pointer sources still move the cursor.
+            return super.onGenericMotionEvent(event);
         }
 
         if ((event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK &&
