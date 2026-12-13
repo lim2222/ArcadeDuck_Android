@@ -118,7 +118,8 @@ public final class TouchControlsView extends View {
     private final Path mPath = new Path();
     private final Control[] mControls = new Control[NUM_CONTROLS];
     private final String[] mDefaultLabels = new String[NUM_CONTROLS];
-    private final Map<Integer, Integer> mPointerButtonMasks = new HashMap<>();
+    // 64-bit: control indices go past 31, and Java's int shifts wrap at 32.
+    private final Map<Integer, Long> mPointerButtonMasks = new HashMap<>();
     private final Map<Integer, Integer> mPointerDPadMasks = new HashMap<>();
 
     // Customizable layout: normalized center position and per-control scale.
@@ -1833,7 +1834,7 @@ public final class TouchControlsView extends View {
                 return true;
             }
 
-            setPointerButtonMask(pointerId, 1 << core);
+            setPointerButtonMask(pointerId, 1L << core);
             return true;
         }
 
@@ -1855,7 +1856,7 @@ public final class TouchControlsView extends View {
 
         // Points in the reserved margin around buttons fire every covered button, which
         // makes overlapping margins a combined-press zone (e.g. two Tekken buttons).
-        final int margin = computeButtonMarginMask(x, y);
+        final long margin = computeButtonMarginMask(x, y);
         if (margin != 0) {
             releaseDPad(pointerId);
             setPointerButtonMask(pointerId, margin);
@@ -2010,16 +2011,16 @@ public final class TouchControlsView extends View {
     };
 
     /** Presses/releases the buttons needed for a pointer's desired mask. */
-    private void setPointerButtonMask(int pointerId, int mask) {
-        final Integer previous = mask != 0 ? mPointerButtonMasks.put(pointerId, mask) :
-                                             mPointerButtonMasks.remove(pointerId);
-        final int oldMask = (previous != null) ? previous : 0;
-        final int changed = oldMask ^ mask;
+    private void setPointerButtonMask(int pointerId, long mask) {
+        final Long previous = mask != 0 ? mPointerButtonMasks.put(pointerId, mask) :
+                                         mPointerButtonMasks.remove(pointerId);
+        final long oldMask = (previous != null) ? previous : 0;
+        final long changed = oldMask ^ mask;
         if (changed == 0)
             return;
 
         for (int i : BUTTON_CONTROLS) {
-            final int bit = 1 << i;
+            final long bit = 1L << i;
             if ((changed & bit) == 0)
                 continue;
             if ((mask & bit) != 0) {
@@ -2356,20 +2357,20 @@ public final class TouchControlsView extends View {
     }
 
     /** Mask of all buttons whose reserved margin covers the point, for combined presses. */
-    private int computeButtonMarginMask(float x, float y) {
-        int mask = 0;
+    private long computeButtonMarginMask(float x, float y) {
+        long mask = 0;
         for (int i = VirtualPad.BUTTON_1; i <= VirtualPad.COIN; i++) {
             if (!mItemVisible[i] || mItemMargin[i] <= 0.0f)
                 continue;
             if (isInsideMargin(i, x, y))
-                mask |= 1 << i;
+                mask |= 1L << i;
         }
         // Extra buttons (L2/R2/L3/R3 and the operator switches) have margins too.
         for (int i : EXTRA_CONTROLS) {
             if (!mItemVisible[i] || mItemMargin[i] <= 0.0f)
                 continue;
             if (isInsideMargin(i, x, y))
-                mask |= 1 << i;
+                mask |= 1L << i;
         }
         return mask;
     }
