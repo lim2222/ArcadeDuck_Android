@@ -26,8 +26,6 @@ public final class SettingsView extends FrameLayout {
     public interface Listener {
         void onClose();
 
-        void onClearImportedRoms();
-
         void onOpenSetup();
 
         void onCreateMemoryCard(int slot, String name);
@@ -319,10 +317,6 @@ public final class SettingsView extends FrameLayout {
             final LinearLayout storageCard = addCard(content);
             addActionRow(storageCard, getResources().getString(R.string.application_setup),
                          getResources().getString(R.string.application_setup_summary), mListener::onOpenSetup);
-            addDivider(storageCard);
-            addActionRow(storageCard, getResources().getString(R.string.clear_imported_roms),
-                         getResources().getString(R.string.clear_imported_roms_summary),
-                         mListener::onClearImportedRoms);
         }
 
         // About.

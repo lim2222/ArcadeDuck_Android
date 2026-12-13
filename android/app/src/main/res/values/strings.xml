@@ -216,9 +216,6 @@
     <string name="setting_skip_duplicate">Skip duplicate frames</string>
     <string name="setting_reduce_latency">Reduce input latency</string>
     <string name="setting_latency_buffer">Input latency buffer</string>
-    <string name="clear_imported_roms">Clear imported ROMs</string>
-    <string name="clear_imported_roms_summary">Delete ROM and CHD copies from app storage</string>
-    <string name="cleared_imported_roms">Removed %1$s of imported ROMs</string>
     <string name="memory_card_slot">Slot %1$d</string>
     <string name="memory_card_none">No card</string>
     <string name="memory_card_create">Create</string>

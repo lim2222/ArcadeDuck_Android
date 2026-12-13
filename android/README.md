@@ -204,8 +204,9 @@ adb shell am start -n org.arcadeduck/.MainActivity \
 
 - Only `arm64-v8a` is supported.
 - There is no audio-device selection UI yet.
-- The ROM folder is read in place, so the app needs broad storage access on Android 11+. Older
-  builds copied ROMs into app storage; Settings → "Clear imported ROMs" deletes those copies.
+- The ROM folder is read in place, so the app needs broad storage access on Android 11+.
+  Very old builds copied ROMs into app storage; delete any leftovers through Android's
+  app storage settings.
 - A Surface change that happens while a ROM is still booting can block the UI thread until boot
   finishes. Normal play and rotation are handled per frame.
 - ROMs are user-supplied and are not bundled with the app.

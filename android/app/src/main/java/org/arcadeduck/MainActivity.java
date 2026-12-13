@@ -28,7 +28,6 @@ import android.os.Vibrator;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
-import android.text.format.Formatter;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.InputDevice;
@@ -888,11 +887,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                     mGameSettingsId = null;
                 }
                 showLibrary();
-            }
-
-            @Override
-            public void onClearImportedRoms() {
-                clearImportedRoms();
             }
 
             @Override
@@ -2461,48 +2455,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mSettingsView.refreshMemoryCards();
         applyMemoryCardPathsToNative();
         Toast.makeText(this, getString(R.string.memory_card_erased, name), Toast.LENGTH_SHORT).show();
-    }
-
-    /** Deletes the ROM/CHD copies made by older importing builds. */
-    private void clearImportedRoms() {
-        nativeHandler().post(() -> {
-            final File imported = new File(getFilesDir(), "roms");
-            long freed = 0;
-            if (imported.isDirectory()) {
-                freed = directorySize(imported);
-                deleteRecursively(imported);
-            }
-
-            final long freedBytes = freed;
-            runOnUiThread(() -> Toast.makeText(
-                                    this, getString(R.string.cleared_imported_roms,
-                                                    Formatter.formatShortFileSize(this, freedBytes)),
-                                    Toast.LENGTH_LONG)
-                                    .show());
-        });
-    }
-
-    private static long directorySize(File directory) {
-        final File[] children = directory.listFiles();
-        if (children == null)
-            return 0;
-
-        long size = 0;
-        for (File child : children)
-            size += child.isDirectory() ? directorySize(child) : child.length();
-        return size;
-    }
-
-    private static void deleteRecursively(File file) {
-        if (file.isDirectory()) {
-            final File[] children = file.listFiles();
-            if (children != null) {
-                for (File child : children)
-                    deleteRecursively(child);
-            }
-        }
-        //noinspection ResultOfMethodCallIgnored
-        file.delete();
     }
 
     private void handleLaunchIntent(Intent intent) {
