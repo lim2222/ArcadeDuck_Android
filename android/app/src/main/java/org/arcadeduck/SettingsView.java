@@ -113,6 +113,18 @@ public final class SettingsView extends FrameLayout {
         addDivider(audioCard);
         addSwitchRow(audioCard, getResources().getString(R.string.mute), null, Prefs.getMuted(context),
                      checked -> Prefs.setMuted(context, checked));
+        addCoreSelectRow(audioCard, R.string.audio_expansion_mode, "Audio", "ExpansionMode",
+                         new String[]{"Disabled", "StereoLFE", "Quadraphonic", "QuadraphonicLFE", "Surround51",
+                                      "Surround71"},
+                         new String[]{"Disabled (Stereo)", "Stereo + LFE", "Quadraphonic", "Quadraphonic + LFE",
+                                      "5.1 Surround", "7.1 Surround"},
+                         "Disabled", false);
+        addCoreSelectRow(audioCard, R.string.audio_stretch_mode, "Audio", "StretchMode",
+                         new String[]{"None", "Resample", "TimeStretch", "LowLatency"},
+                         new String[]{"Off (Noisy)", "Resampling", "Time Stretch (Best Sound)", "Low Latency"},
+                         "LowLatency", false);
+        addCoreSeekRow(audioCard, R.string.audio_ff_volume, "Audio", "FastForwardVolume", 0, 200, 100, "%");
+        addCoreSeekRow(audioCard, R.string.audio_arcade_gain, "Audio", "ArcadeGainAdjustmentDB", -30, 12, 0, " dB");
 
         // Display.
         addSection(content, getResources().getString(R.string.section_display));
