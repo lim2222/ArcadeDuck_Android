@@ -38,6 +38,7 @@ import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -2649,11 +2650,81 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     // --- Gamepad input ---
 
+    /** True when the gamepad should drive the Android UI instead of the emulated pad. */
+    private boolean isUiGamepadMode() {
+        if (!sBooted)
+            return true;
+        if (mMenuOverlay != null && mMenuOverlay.getVisibility() == View.VISIBLE)
+            return true;
+        if (mEditBar != null && mEditBar.getVisibility() == View.VISIBLE)
+            return true;
+        return mSettingsView != null && mSettingsView.getVisibility() == View.VISIBLE;
+    }
+
+    private void ensureUiFocus() {
+        if (getCurrentFocus() != null)
+            return;
+
+        if (mMenuOverlay != null && mMenuOverlay.getVisibility() == View.VISIBLE)
+            focusFirst(mMenuPanel);
+        else if (mSettingsView != null && mSettingsView.getVisibility() == View.VISIBLE)
+            focusFirst(mSettingsView);
+        else if (mLibraryView != null)
+            focusFirst(mLibraryView);
+    }
+
+    private static boolean focusFirst(View view) {
+        if (view == null || view.getVisibility() != View.VISIBLE)
+            return false;
+        if (view.isFocusable() && view.requestFocus())
+            return true;
+        if (view instanceof ViewGroup) {
+            final ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                if (focusFirst(group.getChildAt(i)))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean dispatchUiGamepadKey(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN)
+            ensureUiFocus();
+
+        switch (event.getKeyCode()) {
+            case KeyEvent.KEYCODE_BUTTON_A:
+            case KeyEvent.KEYCODE_BUTTON_START:
+            {
+                // Let the focused Android view handle it as a normal confirm key.
+                final KeyEvent confirm =
+                    new KeyEvent(event.getDownTime(), event.getEventTime(), event.getAction(),
+                                 KeyEvent.KEYCODE_DPAD_CENTER, event.getRepeatCount());
+                return super.dispatchKeyEvent(confirm);
+            }
+
+            case KeyEvent.KEYCODE_BUTTON_B:
+            {
+                if (event.getAction() == KeyEvent.ACTION_UP)
+                    handleBackPressed();
+                return true;
+            }
+
+            default:
+                // D-pad and everything else keeps Android's normal focus navigation.
+                return super.dispatchKeyEvent(event);
+        }
+    }
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        final int gamepad_button = gamepadButtonForKeyCode(event.getKeyCode());
+        if (gamepad_button >= 0 && isUiGamepadMode())
+            return dispatchUiGamepadKey(event);
+
         // Only capture gamepad keys while a game is running, so the rest of the
         // UI keeps normal focus navigation.
-        final int button = sBooted ? gamepadButtonForKeyCode(event.getKeyCode()) : -1;
+        final int button = sBooted ? gamepad_button : -1;
         if (button >= 0) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
                 if (event.getRepeatCount() == 0)
@@ -2668,6 +2739,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     @Override
     public boolean onGenericMotionEvent(MotionEvent event) {
+        if (isUiGamepadMode())
+            return super.onGenericMotionEvent(event);
+
         if ((event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK &&
             event.getAction() == MotionEvent.ACTION_MOVE) {
             handleJoystickAxes(event);
