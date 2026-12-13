@@ -63,6 +63,7 @@ public final class SettingsView extends FrameLayout {
 
     private final Listener mListener;
     private final TextView[] mMemoryCardLabels = new TextView[2];
+    private TextView mExtraButtonSummary;
 
     public SettingsView(Context context, Listener listener) {
         this(context, listener, false);
@@ -294,10 +295,11 @@ public final class SettingsView extends FrameLayout {
                      mListener::onResetTouchMapping);
         addDivider(mappingCard);
         final int menuKeycode = Prefs.getMenuButtonKeycode(context);
-        addActionRow(mappingCard, getResources().getString(R.string.extra_button_mapping),
-                     menuKeycode >= 0 ? KeyEvent.keyCodeToString(menuKeycode) :
-                                        getResources().getString(R.string.extra_button_none),
-                     mListener::onExtraButtonMapping);
+        mExtraButtonSummary =
+            addActionRow(mappingCard, getResources().getString(R.string.extra_button_mapping),
+                         menuKeycode >= 0 ? KeyEvent.keyCodeToString(menuKeycode) :
+                                            getResources().getString(R.string.extra_button_none),
+                         mListener::onExtraButtonMapping);
 
         // Memory cards.
         addSection(content, getResources().getString(R.string.section_memory_cards));
@@ -518,7 +520,15 @@ public final class SettingsView extends FrameLayout {
         return toggle;
     }
 
-    private void addActionRow(LinearLayout card, String title, String summary, Runnable action) {
+    /** Updates the Extra button mapping row in place, without rebuilding the screen. */
+    public void updateExtraButtonSummary(int keycode) {
+        if (mExtraButtonSummary == null)
+            return;
+        mExtraButtonSummary.setText(keycode >= 0 ? KeyEvent.keyCodeToString(keycode) :
+                                                   getResources().getString(R.string.extra_button_none));
+    }
+
+    private TextView addActionRow(LinearLayout card, String title, String summary, Runnable action) {
         final Context context = getContext();
         final LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -531,13 +541,15 @@ public final class SettingsView extends FrameLayout {
         final LinearLayout texts = new LinearLayout(context);
         texts.setOrientation(LinearLayout.VERTICAL);
         texts.addView(Ui.text(context, title, 15.0f, Ui.TEXT, false));
-        texts.addView(Ui.text(context, summary, 12.0f, Ui.TEXT_SECONDARY, false));
+        final TextView summaryView = Ui.text(context, summary, 12.0f, Ui.TEXT_SECONDARY, false);
+        texts.addView(summaryView);
         row.addView(texts, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f));
 
         final TextView chevron = Ui.text(context, "\u203A", 20.0f, Ui.TEXT_SECONDARY, false);
         row.addView(chevron);
 
         card.addView(row);
+        return summaryView;
     }
 
     private void addChoiceRow(LinearLayout card, String title, String[] options, int selected,

@@ -2739,6 +2739,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                     cancelMappingCapture();
                 } else {
                     Prefs.setMenuButtonKeycode(this, event.getKeyCode());
+                    if (mSettingsView != null)
+                        mSettingsView.updateExtraButtonSummary(event.getKeyCode());
                     mCaptureMenuButton = false;
                     mOsdHandler.removeCallbacks(mCancelCapture);
                     Toast.makeText(this,
