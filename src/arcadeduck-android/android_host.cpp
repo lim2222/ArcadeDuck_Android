@@ -462,8 +462,14 @@ static void InstallDefaultSettings()
   // Player 2 start/coin, used to leave some test menus.
   append_binding("ArcadeControllerPort1", "Button7", "Android-0/Button18");
   append_binding("ArcadeControllerPort1", "Button8", "Android-0/Button19");
+  // The dedicated P2 touch controls belong to port 2 whether the overlay is
+  // currently reporting as P1 (Android-0) or P2 (Android-3).
   append_binding("ArcadeControllerPort2", "Start", "Android-0/Button20");
+  append_binding("ArcadeControllerPort2", "Start", "Android-3/Button20");
+  append_binding("ArcadeControllerPort2", "Start", "Android-2/Button20");
   append_binding("ArcadeControllerPort2", "Coin", "Android-0/Button21");
+  append_binding("ArcadeControllerPort2", "Coin", "Android-3/Button21");
+  append_binding("ArcadeControllerPort2", "Coin", "Android-2/Button21");
 
   // Light gun games: draw the built-in crosshair for the first port.
   si.SetBoolValue("ArcadeControllerPort1", "CrosshairEnabled", true);
