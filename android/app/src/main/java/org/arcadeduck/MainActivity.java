@@ -2876,6 +2876,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private int getGamepadSlot(int deviceId) {
+        final InputDevice inputDevice = InputDevice.getDevice(deviceId);
+        if (inputDevice != null) {
+            final int controller = inputDevice.getControllerNumber();
+            if (controller > 0)
+                return Math.min(controller, 2);
+        }
+
         final int[] ids = InputDevice.getDeviceIds();
         int slot = 0;
         for (int id : ids) {
