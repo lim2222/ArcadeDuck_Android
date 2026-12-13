@@ -2725,8 +2725,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void ensureUiFocus() {
-        if (getCurrentFocus() != null)
+        final View current = getCurrentFocus();
+        if (current != null && current.isShown())
             return;
+        if (current != null)
+            current.clearFocus();
 
         if (mMenuOverlay != null && mMenuOverlay.getVisibility() == View.VISIBLE)
             focusFirst(mMenuPanel);
@@ -2850,10 +2853,22 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private boolean moveUiFocus(int focusDirection) {
         ensureUiFocus();
         final View focused = getCurrentFocus();
-        if (focused == null)
-            return false;
-        final View next = focused.focusSearch(focusDirection);
-        return next != null && next != focused && next.requestFocus();
+        if (focused != null) {
+            final View next = focused.focusSearch(focusDirection);
+            if (next != null && next != focused && next.requestFocus())
+                return true;
+        }
+
+        // Direct focus search can hit a dead end inside a scroll container; let
+        // Android's own key navigation try as well.
+        final int keyCode = (focusDirection == View.FOCUS_UP) ? KeyEvent.KEYCODE_DPAD_UP :
+                            (focusDirection == View.FOCUS_DOWN) ? KeyEvent.KEYCODE_DPAD_DOWN :
+                            (focusDirection == View.FOCUS_LEFT) ? KeyEvent.KEYCODE_DPAD_LEFT :
+                                                                 KeyEvent.KEYCODE_DPAD_RIGHT;
+        final long now = SystemClock.uptimeMillis();
+        super.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
+        super.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
+        return true;
     }
 
     private void sendUiDirection(int direction) {
