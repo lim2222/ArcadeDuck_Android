@@ -352,11 +352,34 @@ static void InstallDefaultSettings()
     // Horn / cannon fire on button 3.
     {"Horn", "Android-0/Button6"},
   };
-  std::map<std::string, std::vector<std::string>> grouped_arcade_bindings;
-  for (const auto& [key, binding] : default_arcade_bindings)
-    grouped_arcade_bindings[key].emplace_back(binding);
-  for (const auto& [key, bindings] : grouped_arcade_bindings)
-    si.SetStringList("ArcadeControllerPort1", key.c_str(), bindings);
+  const auto replace_source = [](const std::string& binding, const char* source) {
+    return binding.starts_with("Android-0/") ? (std::string(source) + binding.substr(10)) : binding;
+  };
+
+  for (u32 port = 0; port < 2; port++)
+  {
+    std::map<std::string, std::vector<std::string>> grouped_arcade_bindings;
+    for (const auto& [key, binding] : default_arcade_bindings)
+    {
+      const std::string binding_string(binding);
+      if (port == 0)
+      {
+        // Touch player 1 and gamepad 1.
+        grouped_arcade_bindings[key].emplace_back(binding_string);
+        grouped_arcade_bindings[key].emplace_back(replace_source(binding_string, "Android-1/"));
+      }
+      else
+      {
+        // Touch player 2 (Android-3) and gamepad 2.
+        grouped_arcade_bindings[key].emplace_back(replace_source(binding_string, "Android-3/"));
+        grouped_arcade_bindings[key].emplace_back(replace_source(binding_string, "Android-2/"));
+      }
+    }
+
+    const std::string section = fmt::format("ArcadeControllerPort{}", port + 1);
+    for (const auto& [key, bindings] : grouped_arcade_bindings)
+      si.SetStringList(section.c_str(), key.c_str(), bindings);
+  }
 
   // PlayStation DualShock controller for PS1 discs. The DS touch preset provides these
   // buttons, and both virtual-pad indices for L2/R2 are bound so older layouts keep working.
@@ -422,14 +445,22 @@ static void InstallDefaultSettings()
   }
 
   // Operator switches live in their own section; every controller shows their pills.
-  si.SetStringList("ArcadeOperator", "Test", {"Android-0/Button16"});
-  si.SetStringList("ArcadeOperator", "Service", {"Android-0/Button17"});
+  // The touch overlay can report as player 1 or player 2.
+  si.SetStringList("ArcadeOperator", "Test", {"Android-0/Button16", "Android-3/Button16"});
+  si.SetStringList("ArcadeOperator", "Service", {"Android-0/Button17", "Android-3/Button17"});
+
+  const auto append_binding = [&si](const char* section, const char* key, const char* binding) {
+    std::vector<std::string> values = si.GetStringList(section, key);
+    if (std::find(values.begin(), values.end(), binding) == values.end())
+      values.emplace_back(binding);
+    si.SetStringList(section, key, values);
+  };
 
   // Player 2 start/coin, used to leave some test menus.
-  si.SetStringList("ArcadeControllerPort1", "Button7", {"Android-0/Button18"});
-  si.SetStringList("ArcadeControllerPort1", "Button8", {"Android-0/Button19"});
-  si.SetStringList("ArcadeControllerPort2", "Start", {"Android-0/Button20"});
-  si.SetStringList("ArcadeControllerPort2", "Coin", {"Android-0/Button21"});
+  append_binding("ArcadeControllerPort1", "Button7", "Android-0/Button18");
+  append_binding("ArcadeControllerPort1", "Button8", "Android-0/Button19");
+  append_binding("ArcadeControllerPort2", "Start", "Android-0/Button20");
+  append_binding("ArcadeControllerPort2", "Coin", "Android-0/Button21");
 
   // Light gun games: draw the built-in crosshair for the first port.
   si.SetBoolValue("ArcadeControllerPort1", "CrosshairEnabled", true);
