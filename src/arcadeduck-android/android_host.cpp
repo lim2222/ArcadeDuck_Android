@@ -49,6 +49,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cctype>
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
@@ -833,6 +834,41 @@ std::vector<std::string> GetArcadeInputTargets()
 {
   std::vector<std::string> targets;
 
+  const auto to_lower = [](std::string_view value) {
+    std::string ret(value);
+    std::transform(ret.begin(), ret.end(), ret.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    return ret;
+  };
+
+  const auto classify = [&to_lower](std::string_view layout_name, std::string_view binding_name) {
+    const std::string layout = to_lower(layout_name);
+    const std::string binding = to_lower(binding_name);
+    const auto has = [](const std::string& text, const char* word) {
+      return text.find(word) != std::string::npos;
+    };
+
+    if (has(binding, "dip") || has(layout, "dip"))
+      return "DIP Switches";
+    if (has(binding, "test") || has(binding, "service") || has(layout, "test"))
+      return "Test / Service";
+    if (has(layout, "guitar") || has(binding, "guitar") || has(binding, "pick") || has(binding, "fret"))
+      return "Guitar";
+    if (has(layout, "drum") || has(layout, "taiko") || has(binding, "drum") || has(binding, "drumhead"))
+      return "Drums";
+    if (has(layout, "fish") || has(binding, "reel") || has(binding, "rod"))
+      return "Fishing";
+    if (has(layout, "mahjong"))
+      return "Mahjong";
+    if (has(layout, "dance"))
+      return "Dance";
+    if (has(layout, "gun") || has(binding, "gun") || has(binding, "trigger"))
+      return "Light Gun";
+    if (has(layout, "punch") || has(binding, "punch"))
+      return "Punching";
+    return "Other";
+  };
+
   for (const Arcade::ArcadeControlLayoutInfo& layout : Arcade::GetArcadeControlLayoutInfos())
   {
     for (const Arcade::ArcadeControlLayoutBindingInfo& binding : layout.bindings)
@@ -849,7 +885,8 @@ std::vector<std::string> GetArcadeInputTargets()
         }
 
         // Several layouts reuse the same key with different names; keep every name.
-        const std::string record = fmt::format("{}\tb\t{}", binding.display_name, parsed->data);
+        const std::string record = fmt::format("{}\t{}\tb\t{}", classify(layout.display_name, binding.display_name),
+                                               binding.display_name, parsed->data);
         if (std::find(targets.begin(), targets.end(), record) == targets.end())
           targets.push_back(record);
         break;

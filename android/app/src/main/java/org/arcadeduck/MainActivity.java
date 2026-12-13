@@ -54,6 +54,7 @@ import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -1634,7 +1635,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mTouchControls.setMappingMode(false);
         stylePresetButton(mEditMapButton, false);
 
-        final List<MapTarget> targets = buildMapTargets();
+        final Map<String, List<MapTarget>> groups = buildMapTargets();
+        final String[] groupNames = groups.keySet().toArray(new String[0]);
+        new AlertDialog.Builder(this)
+            .setTitle(getString(R.string.edit_map_title, TouchControlsView.controlName(control)))
+            .setItems(groupNames, (dialog, which) -> showMapTargetDialog(control, groups.get(groupNames[which])))
+            .setNegativeButton(android.R.string.cancel, null)
+            .setOnDismissListener(d -> updateEditSizeLabel())
+            .show();
+    }
+
+    private void showMapTargetDialog(int control, List<MapTarget> targets) {
         final String[] names = new String[targets.size()];
         for (int i = 0; i < targets.size(); i++)
             names[i] = targets.get(i).name;
@@ -1680,37 +1691,73 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
     }
 
-    private List<MapTarget> buildMapTargets() {
-        final List<MapTarget> targets = new ArrayList<>();
+    private Map<String, List<MapTarget>> buildMapTargets() {
+        final Map<String, List<MapTarget>> groups = new LinkedHashMap<>();
 
+        // DualShock targets first.
+        final List<MapTarget> ds = new ArrayList<>();
         for (int i = 0; i < BUTTON_TARGET_NAMES.length; i++)
-            targets.add(new MapTarget(BUTTON_TARGET_NAMES[i], TouchControlsView.MAP_BUTTON, i));
+            ds.add(new MapTarget(BUTTON_TARGET_NAMES[i], TouchControlsView.MAP_BUTTON, i));
+        for (int i = 0; i < AXIS_TARGET_NAMES.length; i++)
+            ds.add(new MapTarget(AXIS_TARGET_NAMES[i], TouchControlsView.MAP_AXIS, i));
+        groups.put("DS Controller", ds);
 
-        // Arcade controls the driver knows about, already resolved to a virtual button.
+        // Arcade controls, already resolved to a virtual button and classified by the driver.
+        final Map<String, List<MapTarget>> arcade = new HashMap<>();
         final String[] arcadeTargets = NativeBridge.getArcadeInputTargets();
         if (arcadeTargets != null) {
             for (String record : arcadeTargets) {
                 final String[] fields = record.split("\t", -1);
-                if (fields.length < 3 || !"b".equals(fields[1]))
+                if (fields.length < 4 || !"b".equals(fields[2]))
                     continue;
                 try {
-                    final int index = Integer.parseInt(fields[2]);
-                    // Show which virtual button an arcade name resolves to, e.g.
-                    // "Upper Left -> Button 1 (Cross)".
-                    final String resolved = (index >= 0 && index < BUTTON_TARGET_NAMES.length) ?
-                                                (" → " + BUTTON_TARGET_NAMES[index]) :
-                                                "";
-                    targets.add(new MapTarget(fields[0] + resolved, TouchControlsView.MAP_BUTTON, index));
+                    final int index = Integer.parseInt(fields[3]);
+                    final String name = cleanMapAction(fields[1]) + " → " + shortButtonName(index);
+                    arcade.computeIfAbsent(fields[0], k -> new ArrayList<>())
+                        .add(new MapTarget(name, TouchControlsView.MAP_BUTTON, index));
                 } catch (NumberFormatException ignored) {
                 }
             }
         }
 
-        for (int i = 0; i < AXIS_TARGET_NAMES.length; i++)
-            targets.add(new MapTarget(AXIS_TARGET_NAMES[i], TouchControlsView.MAP_AXIS, i));
+        for (String category : ARCADE_CATEGORY_ORDER) {
+            final List<MapTarget> targets = arcade.remove(category);
+            if (targets == null)
+                continue;
+            targets.sort((a, b) -> a.name.compareToIgnoreCase(b.name));
+            groups.put(category, targets);
+        }
+        for (Map.Entry<String, List<MapTarget>> entry : arcade.entrySet()) {
+            entry.getValue().sort((a, b) -> a.name.compareToIgnoreCase(b.name));
+            groups.put(entry.getKey(), entry.getValue());
+        }
 
-        return targets;
+        return groups;
     }
+
+    /** "Button 1 - Left Punch" becomes "Left Punch". */
+    private static String cleanMapAction(String value) {
+        String text = value.trim();
+        text = text.replaceFirst("(?i)^Button\\s*\\d+\\s*[-–—]\\s*", "");
+        int dash = text.indexOf(" - ");
+        if (dash < 0)
+            dash = text.indexOf(" – ");
+        if (dash < 0)
+            dash = text.indexOf(" — ");
+        if (dash >= 0)
+            text = text.substring(dash + 3).trim();
+        return text.isEmpty() ? value : text;
+    }
+
+    private static String shortButtonName(int index) {
+        return (index >= 0 && index < BUTTON_SHORT_NAMES.length) ? BUTTON_SHORT_NAMES[index] :
+                                                                  ("Button " + index);
+    }
+
+    private static final String[] ARCADE_CATEGORY_ORDER = {
+        "Drums", "Guitar", "Fishing", "DIP Switches", "Test / Service",
+        "Punching", "Light Gun", "Mahjong", "Dance", "Other",
+    };
 
     private static final String[] BUTTON_TARGET_NAMES = {
         "D-Pad Up",         "D-Pad Down",       "D-Pad Left",       "D-Pad Right",
@@ -1720,6 +1767,16 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         "Test",             "Service",          "Button 7",         "Button 8",
         "P2 Start",         "P2 Coin",          "DS Cross",         "DS Circle",
         "DS Square",        "DS Triangle",      "DS Start",         "DS Select",
+    };
+
+    private static final String[] BUTTON_SHORT_NAMES = {
+        "D-Pad Up",   "D-Pad Down", "D-Pad Left", "D-Pad Right",
+        "Button 1",   "Button 2",   "Button 3",   "Button 4",
+        "Button 5",   "Button 6",   "Start",      "Select/Coin",
+        "L2",         "R2",         "L3",         "R3",
+        "Test",       "Service",    "Button 7",   "Button 8",
+        "P2 Start",   "P2 Coin",    "DS Cross",   "DS Circle",
+        "DS Square",  "DS Triangle", "DS Start",   "DS Select",
     };
 
     private static final String[] AXIS_TARGET_NAMES = {
