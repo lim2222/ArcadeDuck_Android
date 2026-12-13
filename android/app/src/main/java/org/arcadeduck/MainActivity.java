@@ -2778,10 +2778,20 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
 
             default:
-                // D-pad: one move per press, not one per auto-repeat event.
-                if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() > 0)
+            {
+                final int direction = (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP) ? VirtualPad.UP :
+                                      (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_DOWN) ? VirtualPad.DOWN :
+                                      (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_LEFT) ? VirtualPad.LEFT :
+                                      (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_RIGHT) ? VirtualPad.RIGHT :
+                                                                                          -1;
+                if (direction >= 0) {
+                    // One move per press, not one per auto-repeat event.
+                    if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
+                        sendUiDirection(direction);
                     return true;
+                }
                 return super.dispatchKeyEvent(event);
+            }
         }
     }
 
@@ -2837,15 +2847,21 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         return super.dispatchKeyEvent(event);
     }
 
-    private void sendUiDirection(int direction) {
+    private boolean moveUiFocus(int focusDirection) {
         ensureUiFocus();
-        final int keyCode = (direction == VirtualPad.UP) ? KeyEvent.KEYCODE_DPAD_UP :
-                            (direction == VirtualPad.DOWN) ? KeyEvent.KEYCODE_DPAD_DOWN :
-                            (direction == VirtualPad.LEFT) ? KeyEvent.KEYCODE_DPAD_LEFT :
-                                                          KeyEvent.KEYCODE_DPAD_RIGHT;
-        final long now = SystemClock.uptimeMillis();
-        super.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
-        super.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
+        final View focused = getCurrentFocus();
+        if (focused == null)
+            return false;
+        final View next = focused.focusSearch(focusDirection);
+        return next != null && next != focused && next.requestFocus();
+    }
+
+    private void sendUiDirection(int direction) {
+        final int focusDirection = (direction == VirtualPad.UP) ? View.FOCUS_UP :
+                                   (direction == VirtualPad.DOWN) ? View.FOCUS_DOWN :
+                                   (direction == VirtualPad.LEFT) ? View.FOCUS_LEFT :
+                                                                   View.FOCUS_RIGHT;
+        moveUiFocus(focusDirection);
     }
 
     private void handleUiStick(MotionEvent event) {
