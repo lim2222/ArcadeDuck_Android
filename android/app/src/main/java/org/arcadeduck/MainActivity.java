@@ -143,8 +143,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private int mPendingSetupStep = -1;
     private int mSetupStep;
     private int mSurfaceGeneration;
-    private int mHatX;
-    private int mHatY;
+    // Per controller: a shared hat state made one pad's release clear the other pad.
+    private final int[] mHatX = new int[2];
+    private final int[] mHatY = new int[2];
     private int mPendingMemoryCardSlot = -1;
     private GameInfo mPendingCoverGame;
     private String mGameSettingsId;
@@ -228,6 +229,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (mTouchControls != null)
             mTouchControls.releaseAll();
         NativeBridge.releaseAllInputs();
+        for (int i = 0; i < mHatX.length; i++) {
+            mHatX[i] = 0;
+            mHatY[i] = 0;
+        }
         for (Vibrator vibrator : mGamepadVibrators) {
             if (vibrator != null)
                 vibrator.cancel();
@@ -2921,20 +2926,21 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void updateHat(int controller, int hatX, int hatY) {
-        if (hatX == mHatX && hatY == mHatY)
+        final int slot = Math.max(0, Math.min(mHatX.length - 1, controller - 1));
+        if (hatX == mHatX[slot] && hatY == mHatY[slot])
             return;
 
-        if (mHatX != 0)
-            NativeBridge.setGamepadButton(controller, mHatX < 0 ? VirtualPad.LEFT : VirtualPad.RIGHT, false);
-        if (mHatY != 0)
-            NativeBridge.setGamepadButton(controller, mHatY < 0 ? VirtualPad.UP : VirtualPad.DOWN, false);
+        if (mHatX[slot] != 0)
+            NativeBridge.setGamepadButton(controller, mHatX[slot] < 0 ? VirtualPad.LEFT : VirtualPad.RIGHT, false);
+        if (mHatY[slot] != 0)
+            NativeBridge.setGamepadButton(controller, mHatY[slot] < 0 ? VirtualPad.UP : VirtualPad.DOWN, false);
         if (hatX != 0)
             NativeBridge.setGamepadButton(controller, hatX < 0 ? VirtualPad.LEFT : VirtualPad.RIGHT, true);
         if (hatY != 0)
             NativeBridge.setGamepadButton(controller, hatY < 0 ? VirtualPad.UP : VirtualPad.DOWN, true);
 
-        mHatX = hatX;
-        mHatY = hatY;
+        mHatX[slot] = hatX;
+        mHatY[slot] = hatY;
     }
 
     private static float applyDeadzone(float value, float deadzone) {
