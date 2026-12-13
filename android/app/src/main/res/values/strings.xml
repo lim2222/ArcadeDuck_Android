@@ -181,11 +181,7 @@
     <string name="auto_map_gamepad_summary">Restore the default gamepad mapping</string>
     <string name="map_waiting_title">Map %1$s</string>
     <string name="map_waiting_message">Waiting for input… Press a gamepad button or move a stick.</string>
-    <string name="map_axis_invert_title">Invert axis?</string>
-    <string name="map_axis_invert_message">Captured %1$s. Invert it (for example to swap analog X/Y)?</string>
-    <string name="map_invert">Invert</string>
-    <string name="map_keep">Keep</string>
-    <string name="map_saved">Mapped %1$s to %2$s. Takes effect on the next launch.</string>
+    <string name="map_wrong_input">Press a button for a button entry, or move a stick for an analog entry.</string>
     <string name="map_auto_done">Default gamepad mapping restored.</string>
     <string name="map_not_gamepad">That is not a gamepad input. Try again.</string>
     <string name="custom_driver_note">Experimental. The selected driver is used automatically by Vulkan. Verified on Adreno; other GPUs are untested.</string>

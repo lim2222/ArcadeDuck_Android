@@ -148,6 +148,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private GameInfo mPendingCoverGame;
     private String mGameSettingsId;
     private String mCaptureBindingKey;
+    private int mCaptureExpectedSign;
     private AlertDialog mMappingDialog;
     private ArrayAdapter<String> mMappingAdapter;
     private final List<String> mMappingItems = new ArrayList<>();
@@ -2449,17 +2450,25 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     // --- Gamepad mapping ---
 
     private static final String[] PAD_BINDING_KEYS = {
-        "Up",      "Down",    "Left",    "Right",   "Triangle", "Circle", "Cross",  "Square",
-        "L1",      "L2",      "L3",      "R1",      "R2",       "R3",     "Start",  "Select",
-        "LeftX",   "LeftY",   "RightX",  "RightY",
+        "Up",    "Down",  "Left",  "Right", "Triangle", "Circle", "Cross",  "Square",
+        "L1",    "L2",    "L3",    "R1",    "R2",       "R3",     "Start",  "Select",
+        "LeftX", "LeftX", "LeftY", "LeftY", "RightX",   "RightX", "RightY", "RightY",
     };
 
     private static final String[] PAD_BINDING_NAMES = {
-        "Up",             "Down",           "Left",           "Right",
-        "Triangle",       "Circle",         "Cross",          "Square",
-        "L1",             "L2",             "L3",             "R1",
-        "R2",             "R3",             "Start",          "Select",
-        "Left Analog X",  "Left Analog Y",  "Right Analog X", "Right Analog Y",
+        "Up",               "Down",             "Left",             "Right",
+        "Triangle",         "Circle",           "Cross",            "Square",
+        "L1",               "L2",               "L3",               "R1",
+        "R2",               "R3",               "Start",            "Select",
+        "Left Analog X ←",  "Left Analog X →",  "Left Analog Y ↑",  "Left Analog Y ↓",
+        "Right Analog X ←", "Right Analog X →", "Right Analog Y ↑", "Right Analog Y ↓",
+    };
+
+    // 0 for buttons, -1/+1 for the direction each analog row expects.
+    private static final int[] PAD_BINDING_EXPECTED = {
+        0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0,
+        -1, 1, -1, 1, -1, 1, -1, 1,
     };
 
     private static String getDefaultPadBinding(String key) {
@@ -2490,14 +2499,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private String getEffectivePadBinding(String key) {
         return Prefs.getCoreSetting(this, "Pad1", key, getDefaultPadBinding(key));
-    }
-
-    private static String padBindingDisplayName(String key) {
-        for (int i = 0; i < PAD_BINDING_KEYS.length; i++) {
-            if (PAD_BINDING_KEYS[i].equals(key))
-                return PAD_BINDING_NAMES[i];
-        }
-        return key;
     }
 
     private String buildMappingItem(int index) {
@@ -2531,16 +2532,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void beginMappingCapture(int position) {
         mCaptureBindingKey = PAD_BINDING_KEYS[position];
+        mCaptureExpectedSign = PAD_BINDING_EXPECTED[position];
         mOsdHandler.removeCallbacks(mCancelCapture);
         mOsdHandler.postDelayed(mCancelCapture, 10000);
 
-        final String key = mCaptureBindingKey;
-        Toast.makeText(this, getString(R.string.map_waiting_title, padBindingDisplayName(key)) + "\n" +
+        final String display_name = PAD_BINDING_NAMES[position];
+        Toast.makeText(this, getString(R.string.map_waiting_title, display_name) + "\n" +
                                 getString(R.string.map_waiting_message),
                        Toast.LENGTH_LONG)
             .show();
         handleOSDMessage(0, "gamepad_capture",
-                         getString(R.string.map_waiting_title, padBindingDisplayName(key)) + "\n" +
+                         getString(R.string.map_waiting_title, display_name) + "\n" +
                              getString(R.string.map_waiting_message),
                          10.0f);
 
@@ -2551,7 +2553,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 } else {
                     final int captured = gamepadButtonForKeyCode(keyCode);
                     if (captured >= 0)
-                        finishGamepadCapture("Android-0/Button" + captured, false);
+                        finishGamepadCapture("Android-0/Button" + captured, false, 0.0f);
                 }
             }
             return true;
@@ -2576,20 +2578,27 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mMappingDialog.getWindow().getDecorView().setOnGenericMotionListener(null);
     }
 
-    private void finishGamepadCapture(String binding, boolean axis) {
+    private void finishGamepadCapture(String binding, boolean axis, float axis_value) {
         final String key = mCaptureBindingKey;
         mOsdHandler.removeCallbacks(mCancelCapture);
         if (key == null)
             return;
 
         if (axis) {
-            new AlertDialog.Builder(this)
-                .setTitle(R.string.map_axis_invert_title)
-                .setMessage(getString(R.string.map_axis_invert_message, binding))
-                .setPositiveButton(R.string.map_invert, (dialog, which) -> applyGamepadBinding(key, binding + "~"))
-                .setNegativeButton(R.string.map_keep, (dialog, which) -> applyGamepadBinding(key, binding))
-                .show();
+            if (mCaptureExpectedSign == 0) {
+                Toast.makeText(this, R.string.map_wrong_input, Toast.LENGTH_SHORT).show();
+                return;
+            }
+
+            // The row already says which direction it means; invert silently if the user
+            // pushed the other way, instead of asking a confusing keep/invert question.
+            final int direction = (axis_value < 0.0f) ? -1 : 1;
+            applyGamepadBinding(key, (direction == mCaptureExpectedSign) ? binding : (binding + "~"));
         } else {
+            if (mCaptureExpectedSign != 0) {
+                Toast.makeText(this, R.string.map_wrong_input, Toast.LENGTH_SHORT).show();
+                return;
+            }
             applyGamepadBinding(key, binding);
         }
     }
@@ -2599,8 +2608,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mCaptureBindingKey = null;
         clearMappingCaptureListeners();
         refreshMappingItems();
-        Toast.makeText(this, getString(R.string.map_saved, padBindingDisplayName(key), binding), Toast.LENGTH_LONG)
-            .show();
     }
 
     private void autoMapGamepad() {
@@ -2643,11 +2650,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         final float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
         final float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
         if (Math.abs(hatX) > 0.5f) {
-            finishGamepadCapture("Android-0/Button" + (hatX < 0.0f ? VirtualPad.LEFT : VirtualPad.RIGHT), false);
+            finishGamepadCapture("Android-0/Button" + (hatX < 0.0f ? VirtualPad.LEFT : VirtualPad.RIGHT), false, 0.0f);
             return;
         }
         if (Math.abs(hatY) > 0.5f) {
-            finishGamepadCapture("Android-0/Button" + (hatY < 0.0f ? VirtualPad.UP : VirtualPad.DOWN), false);
+            finishGamepadCapture("Android-0/Button" + (hatY < 0.0f ? VirtualPad.UP : VirtualPad.DOWN), false, 0.0f);
             return;
         }
 
@@ -2665,7 +2672,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
         }
         if (best >= 0)
-            finishGamepadCapture("Android-0/FullAxis" + virtual[best], true);
+            finishGamepadCapture("Android-0/FullAxis" + virtual[best], true, best_value);
     }
 
     private static int gamepadButtonForKeyCode(int keyCode) {
