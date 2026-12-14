@@ -168,8 +168,7 @@ bool OboeAudioStream::OpenStreamLocked(bool prefer_aaudio, Error* error)
     return false;
   }
 
-  // Bluetooth and other high-latency outputs glitch with a very small queue. Keep at
-  // least four bursts of headroom, still well below the native AAudio default.
+  // Very short queues glitch on some Android HALs. Keep at least four bursts.
   static constexpr s32 MIN_BUFFER_BURSTS = 4;
   const s32 burst = m_stream->getFramesPerBurst();
   if (burst > 0 && m_stream->getBufferCapacityInFrames() < burst * MIN_BUFFER_BURSTS)
