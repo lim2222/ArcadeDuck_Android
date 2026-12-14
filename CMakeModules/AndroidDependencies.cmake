@@ -206,6 +206,16 @@ FetchContent_Declare(libadrenotools
   GIT_SHALLOW FALSE)
 FetchContent_MakeAvailable(libadrenotools)
 
+# --- Oboe ------------------------------------------------------------------
+# Oboe 1.9.3 (tag), pinned to its release commit.
+set(OBOE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(OBOE_BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(oboe
+  GIT_REPOSITORY https://github.com/google/oboe.git
+  GIT_TAG b15f5e39c01a7ada306d959e5129620b145fb8b4
+  GIT_SHALLOW FALSE)
+FetchContent_MakeAvailable(oboe)
+
 # --- Shaderc ---------------------------------------------------------------
 # The commits are the ones recorded in shaderc v2025.4's DEPS file. Populate
 # them separately and point shaderc at the sources, instead of git-sync-deps.

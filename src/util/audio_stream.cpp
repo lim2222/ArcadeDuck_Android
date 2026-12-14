@@ -79,6 +79,13 @@ std::unique_ptr<AudioStream> AudioStream::CreateNullStream(u32 sample_rate, u32 
   return stream;
 }
 
+static AudioStream::BackendFallbackCallback s_backend_fallback_callback;
+
+void AudioStream::SetBackendFallbackCallback(BackendFallbackCallback callback)
+{
+  s_backend_fallback_callback = std::move(callback);
+}
+
 std::vector<std::pair<std::string, std::string>> AudioStream::GetDriverNames(AudioBackend backend)
 {
   std::vector<std::pair<std::string, std::string>> ret;
@@ -143,7 +150,51 @@ std::unique_ptr<AudioStream> AudioStream::CreateStream(AudioBackend backend, u32
 #endif
 #ifdef __ANDROID__
     case AudioBackend::AAudio:
-      return CreateAAudioStream(sample_rate, parameters, error);
+    case AudioBackend::AAudioOboe:
+    case AudioBackend::OpenSLOboe:
+    {
+      // Try the selected backend first, then the other Android backends, then Null.
+      std::array<AudioBackend, 3> candidates;
+      if (backend == AudioBackend::AAudio)
+        candidates = {AudioBackend::AAudio, AudioBackend::AAudioOboe, AudioBackend::OpenSLOboe};
+      else if (backend == AudioBackend::AAudioOboe)
+        candidates = {AudioBackend::AAudioOboe, AudioBackend::AAudio, AudioBackend::OpenSLOboe};
+      else
+        candidates = {AudioBackend::OpenSLOboe, AudioBackend::AAudioOboe, AudioBackend::AAudio};
+
+      for (const AudioBackend candidate : candidates)
+      {
+        Error candidate_error;
+        std::unique_ptr<AudioStream> stream;
+        switch (candidate)
+        {
+          case AudioBackend::AAudio:
+            stream = CreateAAudioStream(sample_rate, parameters, &candidate_error);
+            break;
+          case AudioBackend::AAudioOboe:
+            stream = CreateOboeAudioStream(sample_rate, parameters, true, &candidate_error);
+            break;
+          case AudioBackend::OpenSLOboe:
+            stream = CreateOboeAudioStream(sample_rate, parameters, false, &candidate_error);
+            break;
+          default:
+            break;
+        }
+
+        if (stream)
+        {
+          if (candidate != backend && s_backend_fallback_callback)
+            s_backend_fallback_callback(backend, candidate);
+          return stream;
+        }
+
+        WARNING_LOG("Audio backend {} failed: {}", GetBackendName(candidate), candidate_error.GetDescription());
+      }
+
+      if (s_backend_fallback_callback)
+        s_backend_fallback_callback(backend, AudioBackend::Null);
+      return CreateNullStream(sample_rate, parameters.buffer_ms);
+    }
 #endif
 
     case AudioBackend::Null:
@@ -179,6 +230,8 @@ static constexpr const std::array s_backend_names = {
   "WASAPIExclusive",
 #ifdef __ANDROID__
   "AAudio",
+  "AAudioOboe",
+  "OpenSLOboe",
 #endif
 };
 static constexpr const std::array s_backend_display_names = {
@@ -188,6 +241,8 @@ static constexpr const std::array s_backend_display_names = {
   TRANSLATE_NOOP("AudioStream", "WASAPI Exclusive (Windows)"),
 #ifdef __ANDROID__
   TRANSLATE_NOOP("AudioStream", "AAudio"),
+  TRANSLATE_NOOP("AudioStream", "AAudio (Oboe)"),
+  TRANSLATE_NOOP("AudioStream", "OpenSL ES (Oboe)"),
 #endif
 };
 

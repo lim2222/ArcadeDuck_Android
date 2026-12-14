@@ -10,6 +10,7 @@
 
 #include <array>
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -31,6 +32,8 @@ enum class AudioBackend : u8
   WASAPIExclusive,
 #ifdef __ANDROID__
   AAudio,
+  AAudioOboe,
+  OpenSLOboe,
 #endif
   Count
 };
@@ -155,6 +158,10 @@ public:
   static const char* GetBackendName(AudioBackend backend);
   static const char* GetBackendDisplayName(AudioBackend backend);
 
+  /// Called when the requested backend could not be opened and another one was used.
+  using BackendFallbackCallback = std::function<void(AudioBackend requested, AudioBackend used)>;
+  static void SetBackendFallbackCallback(BackendFallbackCallback callback);
+
   static const char* GetExpansionModeName(AudioExpansionMode mode);
   static const char* GetExpansionModeDisplayName(AudioExpansionMode mode);
   static std::optional<AudioExpansionMode> ParseExpansionMode(const char* name);
@@ -265,6 +272,8 @@ private:
 #ifdef __ANDROID__
   static std::unique_ptr<AudioStream> CreateAAudioStream(u32 sample_rate, const AudioStreamParameters& parameters,
                                                          Error* error);
+  static std::unique_ptr<AudioStream> CreateOboeAudioStream(u32 sample_rate, const AudioStreamParameters& parameters,
+                                                            bool prefer_aaudio, Error* error);
 #endif
 
   ALWAYS_INLINE bool IsExpansionEnabled() const { return m_parameters.expansion_mode != AudioExpansionMode::Disabled; }

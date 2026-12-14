@@ -114,7 +114,9 @@ public final class SettingsView extends FrameLayout {
         addSwitchRow(audioCard, getResources().getString(R.string.mute), null, Prefs.getMuted(context),
                      checked -> Prefs.setMuted(context, checked));
         addCoreSelectRow(audioCard, R.string.audio_backend, "Audio", "Backend",
-                         new String[]{"AAudio", "Null"}, new String[]{"AAudio", "Null (no sound)"}, "AAudio", false);
+                         new String[]{"AAudio", "AAudioOboe", "OpenSLOboe", "Null"},
+                         new String[]{"AAudio (native)", "AAudio (Oboe)", "OpenSL ES (Oboe)", "Null (no sound)"},
+                         "AAudio", false);
         addCoreSelectRow(audioCard, R.string.audio_expansion_mode, "Audio", "ExpansionMode",
                          new String[]{"Disabled", "StereoLFE", "Quadraphonic", "QuadraphonicLFE", "Surround51",
                                       "Surround71"},

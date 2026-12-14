@@ -34,6 +34,7 @@
 #include "common/path.h"
 #include "common/string_util.h"
 
+#include "util/audio_stream.h"
 #include "util/gpu_device.h"
 #include "util/imgui_fullscreen.h"
 #include "util/imgui_manager.h"
@@ -546,6 +547,10 @@ bool Initialize()
     ReportPerformanceStats(text);
   });
   PS1Pad::SetRumbleCallback([](u32 port, u8 large, u8 small) { ReportRumble(port, large, small); });
+  AudioStream::SetBackendFallbackCallback([](AudioBackend requested, AudioBackend used) {
+    ReportHostMessage(fmt::format("Audio backend {} unavailable, using {}.", AudioStream::GetBackendName(requested),
+                                  AudioStream::GetBackendName(used)));
+  });
 
   CrashHandler::SetWriteDirectory(EmuFolders::DataRoot);
 
