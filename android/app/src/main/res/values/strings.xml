@@ -162,6 +162,13 @@
     <string name="reset_rendering_summary">Restore all Rendering options to their defaults</string>
     <string name="reset_rendering_confirm">Restore all Rendering options to their defaults? Per-game overrides for these options are cleared too.</string>
     <string name="section_storage">Storage</string>
+    <string name="section_logging">Logging</string>
+    <string name="log_level">Log level</string>
+    <string name="log_detailed">Enable detailed debug logging</string>
+    <string name="log_to_file">Log to file</string>
+    <string name="log_to_logcat">Log to logcat</string>
+    <string name="log_timestamps">Log timestamps</string>
+    <string name="log_file_location">Log file: %1$s\arcadeduck.log</string>
     <string name="section_about">About</string>
     <string name="volume">Volume</string>
     <string name="mute">Mute</string>

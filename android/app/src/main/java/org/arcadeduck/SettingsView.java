@@ -339,6 +339,28 @@ public final class SettingsView extends FrameLayout {
                          getResources().getString(R.string.application_setup_summary), mListener::onOpenSetup);
         }
 
+        // Logging.
+        addSection(content, getResources().getString(R.string.section_logging));
+        final LinearLayout loggingCard = addCard(content);
+        addCoreSelectRow(loggingCard, R.string.log_level, "Logging", "LogLevel",
+                         new String[]{"None", "Error", "Warning", "Info", "Verbose", "Dev", "Debug", "Trace"},
+                         new String[]{"None", "Error", "Warning", "Information", "Verbose", "Developer", "Debug",
+                                      "Trace"},
+                         "Info", true);
+        addCoreSwitchRow(loggingCard, R.string.log_detailed, "Logging", "EnableDebugLogging", false, false);
+        addCoreSwitchRow(loggingCard, R.string.log_to_file, "Logging", "LogToFile", true, false);
+        addCoreSwitchRow(loggingCard, R.string.log_to_logcat, "Logging", "LogToConsole", true, false);
+        addCoreSwitchRow(loggingCard, R.string.log_timestamps, "Logging", "LogTimestamps", true, false);
+
+        final String appFolder = Prefs.getApplicationFolder(context);
+        final String dataRoot =
+            (appFolder != null && !appFolder.isEmpty()) ? appFolder : context.getFilesDir().getAbsolutePath();
+        final TextView logNote =
+            Ui.text(context, getResources().getString(R.string.log_file_location, dataRoot), 12.0f, Ui.TEXT_SECONDARY,
+                    false);
+        logNote.setPadding(0, Ui.dp(context, 8), 0, Ui.dp(context, 8));
+        loggingCard.addView(logNote);
+
         // About.
         addSection(content, getResources().getString(R.string.section_about));
         final LinearLayout aboutCard = addCard(content);
