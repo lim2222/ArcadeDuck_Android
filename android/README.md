@@ -7,7 +7,7 @@ An unofficial Android port of [ArcadeDuck](https://github.com/StillJC/ArcadeDuck
 ## What this is
 
 - An Android (ARM64) frontend and native layer for the ArcadeDuck emulation core, with OpenGL ES, Vulkan and software renderers, optional custom Vulkan driver loading, touch and gamepad controls, and a game library.
-- It also **adds PS BIOS loading, DualShock controller support and PS1 game playback**, which the upstream ArcadeDuck desktop build does not provide. These additions are specific to this port.
+- It also **adds PS BIOS loading, DualShock controller support and PS1 game playback**, which the upstream ArcadeDuck desktop build does not provide. PS1 controller and memory card support was re-implemented with reference to the last GPL-era DuckStation sources (GPL-3.0). These additions are specific to this port.
 - The native layer, Android app and build system are new code written for this project. The emulation core comes from ArcadeDuck and DuckStation.
 
 ## Development and AI assistance

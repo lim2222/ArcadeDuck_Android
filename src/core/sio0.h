@@ -1,5 +1,8 @@
-// SPDX-FileCopyrightText: 2026 StillJC
+// SPDX-FileCopyrightText: 2019-2024 Connor McLaughlin <stenzek@gmail.com>
+// SPDX-FileCopyrightText: 2026 lim2222
 // SPDX-License-Identifier: GPL-3.0-only
+//
+// Modified for ArcadeDuck by lim2222, 2026.
 //
 // PlayStation controller/memory card serial port (SIO0, 0x1F801040).
 
