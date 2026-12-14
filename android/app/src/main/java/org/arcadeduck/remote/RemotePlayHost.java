@@ -1,0 +1,352 @@
+// SPDX-FileCopyrightText: 2026 lim2222
+// SPDX-License-Identifier: GPL-3.0-only
+
+package org.arcadeduck.remote;
+
+import android.content.Context;
+import android.net.nsd.NsdManager;
+import android.net.nsd.NsdServiceInfo;
+import android.util.Log;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.util.Collections;
+
+/** LAN host for Remote Play: DNS-SD advertisement plus the TCP control channel. */
+public final class RemotePlayHost {
+    private static final String TAG = "RemotePlayHost";
+    private static final int MAX_LINE = 8192;
+    private static RemotePlayHost sInstance;
+
+    public interface Listener {
+        void onRemotePlayStatus(String message);
+
+        void onViewerConnected(boolean connected);
+    }
+
+    private final Object mLock = new Object();
+    private Context mAppContext;
+    private Listener mListener;
+    private ServerSocket mServerSocket;
+    private Thread mAcceptThread;
+    private NsdManager mNsdManager;
+    private NsdManager.RegistrationListener mRegistrationListener;
+    private Socket mViewerSocket;
+    private BufferedWriter mViewerWriter;
+    private Thread mViewerThread;
+    private String mPairingCode = "";
+    private int mPort = RemotePlayProtocol.DEFAULT_PORT;
+    private boolean mRunning;
+
+    private RemotePlayHost() {}
+
+    public static synchronized RemotePlayHost getInstance() {
+        if (sInstance == null)
+            sInstance = new RemotePlayHost();
+        return sInstance;
+    }
+
+    public boolean isRunning() {
+        synchronized (mLock) {
+            return mRunning;
+        }
+    }
+
+    public String getPairingCode() {
+        synchronized (mLock) {
+            return mPairingCode;
+        }
+    }
+
+    public int getPort() {
+        synchronized (mLock) {
+            return mPort;
+        }
+    }
+
+    public String getLocalAddress() {
+        try {
+            for (NetworkInterface network : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!network.isUp() || network.isLoopback())
+                    continue;
+                for (InetAddress address : Collections.list(network.getInetAddresses())) {
+                    if (address instanceof Inet4Address && !address.isLoopbackAddress())
+                        return address.getHostAddress();
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Could not enumerate addresses", e);
+        }
+        return "127.0.0.1";
+    }
+
+    public void start(Context context, int port, Listener listener) {
+        synchronized (mLock) {
+            if (mRunning)
+                return;
+
+            mAppContext = context.getApplicationContext();
+            mListener = listener;
+            mPort = port;
+            mPairingCode = String.format(java.util.Locale.ROOT, "%06d", new SecureRandom().nextInt(1000000));
+            mRunning = true;
+        }
+
+        mAcceptThread = new Thread(this::acceptLoop, "RemotePlayAccept");
+        mAcceptThread.start();
+        registerService();
+        notifyStatus("Remote Play listening on " + getLocalAddress() + ":" + mPort + ", code " + mPairingCode);
+    }
+
+    public void stop() {
+        final Socket viewer;
+        final ServerSocket server;
+        final BufferedWriter writer;
+        synchronized (mLock) {
+            if (!mRunning)
+                return;
+            mRunning = false;
+            viewer = mViewerSocket;
+            server = mServerSocket;
+            writer = mViewerWriter;
+            mViewerSocket = null;
+            mViewerWriter = null;
+            mServerSocket = null;
+        }
+
+        if (writer != null) {
+            try {
+                writer.write(new JSONObject().put("t", RemotePlayProtocol.MSG_BYE).put("reason", "host stopped")
+                                 .toString() + "\n");
+                writer.flush();
+            } catch (IOException | JSONException ignored) {
+            }
+        }
+        closeQuietly(viewer);
+        closeQuietly(server);
+        unregisterService();
+        notifyViewerConnected(false);
+        notifyStatus("Remote Play stopped");
+    }
+
+    private void acceptLoop() {
+        ServerSocket server;
+        synchronized (mLock) {
+            try {
+                server = new ServerSocket(mPort);
+                mServerSocket = server;
+            } catch (IOException e) {
+                Log.e(TAG, "Could not listen on port " + mPort, e);
+                notifyStatus("Remote Play could not listen on port " + mPort);
+                synchronized (mLock) {
+                    mRunning = false;
+                }
+                return;
+            }
+        }
+
+        while (true) {
+            try {
+                final Socket socket = server.accept();
+                synchronized (mLock) {
+                    if (!mRunning) {
+                        closeQuietly(socket);
+                        break;
+                    }
+                    if (mViewerSocket != null) {
+                        reject(socket, "busy");
+                        continue;
+                    }
+                    mViewerSocket = socket;
+                }
+                mViewerThread = new Thread(() -> handleViewer(socket), "RemotePlayViewer");
+                mViewerThread.start();
+            } catch (IOException e) {
+                synchronized (mLock) {
+                    if (!mRunning)
+                        break;
+                }
+                Log.w(TAG, "accept failed", e);
+            }
+        }
+    }
+
+    private void reject(Socket socket, String reason) {
+        try (Socket ignored = socket;
+             BufferedWriter writer =
+                 new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8))) {
+            writer.write(new JSONObject().put("t", RemotePlayProtocol.MSG_BYE).put("reason", reason).toString() + "\n");
+            writer.flush();
+        } catch (IOException | JSONException ignored) {
+        }
+    }
+
+    private void handleViewer(Socket socket) {
+        try (BufferedReader reader =
+                 new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+             BufferedWriter writer =
+                 new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8))) {
+            synchronized (mLock) {
+                mViewerWriter = writer;
+            }
+
+            boolean accepted = false;
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.length() > MAX_LINE) {
+                    send(writer, bye("message too large"));
+                    break;
+                }
+
+                final JSONObject message;
+                try {
+                    message = new JSONObject(line);
+                } catch (JSONException e) {
+                    send(writer, bye("invalid message"));
+                    break;
+                }
+
+                final String type = message.optString("t", "");
+                if (!accepted) {
+                    if (!RemotePlayProtocol.MSG_HELLO.equals(type)) {
+                        send(writer, bye("expected hello"));
+                        break;
+                    }
+                    if (message.optInt("v", 0) != RemotePlayProtocol.VERSION) {
+                        send(writer, bye("version"));
+                        break;
+                    }
+                    if (!mPairingCode.equals(message.optString("code", ""))) {
+                        send(writer, bye("code"));
+                        break;
+                    }
+
+                    accepted = true;
+                    send(writer, new JSONObject().put("t", RemotePlayProtocol.MSG_ACCEPT)
+                                     .put("v", RemotePlayProtocol.VERSION));
+                    notifyViewerConnected(true);
+                    continue;
+                }
+
+                switch (type) {
+                    case RemotePlayProtocol.MSG_PING:
+                        send(writer, new JSONObject().put("t", RemotePlayProtocol.MSG_PONG)
+                                         .put("ts", message.optLong("ts")));
+                        break;
+                    case RemotePlayProtocol.MSG_KEYFRAME:
+                        // The encoder is asked for an IDR by the video side.
+                        break;
+                    case RemotePlayProtocol.MSG_BYE:
+                        return;
+                    default:
+                        break;
+                }
+            }
+        } catch (IOException e) {
+            Log.w(TAG, "viewer connection failed", e);
+        } catch (JSONException e) {
+            Log.w(TAG, "viewer message failed", e);
+        } finally {
+            synchronized (mLock) {
+                mViewerSocket = null;
+                mViewerWriter = null;
+            }
+            closeQuietly(socket);
+            notifyViewerConnected(false);
+        }
+    }
+
+    private static JSONObject bye(String reason) throws JSONException {
+        return new JSONObject().put("t", RemotePlayProtocol.MSG_BYE).put("reason", reason);
+    }
+
+    private static void send(BufferedWriter writer, JSONObject message) {
+        try {
+            writer.write(message.toString());
+            writer.write('\n');
+            writer.flush();
+        } catch (IOException e) {
+            Log.w(TAG, "send failed", e);
+        }
+    }
+
+    private void registerService() {
+        mNsdManager = (NsdManager) mAppContext.getSystemService(Context.NSD_SERVICE);
+        if (mNsdManager == null)
+            return;
+
+        final NsdServiceInfo info = new NsdServiceInfo();
+        info.setServiceName("ArcadeDuck Remote Play");
+        info.setServiceType(RemotePlayProtocol.SERVICE_TYPE);
+        info.setPort(mPort);
+        mRegistrationListener = new NsdManager.RegistrationListener() {
+            @Override
+            public void onServiceRegistered(NsdServiceInfo serviceInfo) {
+                Log.i(TAG, "DNS-SD registered as " + serviceInfo.getServiceName());
+            }
+
+            @Override
+            public void onRegistrationFailed(NsdServiceInfo serviceInfo, int errorCode) {
+                Log.w(TAG, "DNS-SD registration failed: " + errorCode);
+            }
+
+            @Override
+            public void onServiceUnregistered(NsdServiceInfo serviceInfo) {}
+
+            @Override
+            public void onUnregistrationFailed(NsdServiceInfo serviceInfo, int errorCode) {}
+        };
+        mNsdManager.registerService(info, NsdManager.PROTOCOL_DNS_SD, mRegistrationListener);
+    }
+
+    private void unregisterService() {
+        if (mNsdManager != null && mRegistrationListener != null) {
+            try {
+                mNsdManager.unregisterService(mRegistrationListener);
+            } catch (IllegalArgumentException e) {
+                Log.w(TAG, "DNS-SD unregister failed", e);
+            }
+            mRegistrationListener = null;
+        }
+    }
+
+    private void notifyStatus(String message) {
+        final Listener listener;
+        synchronized (mLock) {
+            listener = mListener;
+        }
+        if (listener != null)
+            listener.onRemotePlayStatus(message);
+    }
+
+    private void notifyViewerConnected(boolean connected) {
+        final Listener listener;
+        synchronized (mLock) {
+            listener = mListener;
+        }
+        if (listener != null)
+            listener.onViewerConnected(connected);
+    }
+
+    private static void closeQuietly(AutoCloseable closeable) {
+        if (closeable == null)
+            return;
+        try {
+            closeable.close();
+        } catch (Exception ignored) {
+        }
+    }
+}

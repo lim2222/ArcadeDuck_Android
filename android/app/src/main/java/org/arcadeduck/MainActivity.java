@@ -55,6 +55,8 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import org.arcadeduck.remote.RemotePlayHost;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -77,6 +79,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static final int REQUEST_IMPORT_MEMORY_CARD = 7;
     private static final int REQUEST_CUSTOM_COVER = 8;
     private static final int REQUEST_IMPORT_DRIVER = 9;
+    private static final int REQUEST_LOCAL_NETWORK_PERMISSION = 10;
     private static final int QUICK_STATE_SLOT = 1;
     /** Developer/automation hook: boot this path (in app storage) at startup. */
     private static final String EXTRA_ROM_PATH = "rom_path";
@@ -105,6 +108,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private long mLastUiDirectionTime;
     private TextView mOsdButton;
     private TextView mTouchSizeView;
+    private TextView mRemotePlayButton;
     private final Vibrator[] mGamepadVibrators = new Vibrator[2];
     private final int[] mLastRumbleAmplitude = {-1, -1};
     private final long[] mLastRumbleTime = {0, 0};
@@ -221,6 +225,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         // the stop; a later activity's boot task will run after it on the same thread. This is
         // a no-op when nothing is running. Clear sBooted once it is done, otherwise a reopened
         // activity shows the game surface and touch controls over a stopped machine.
+        RemotePlayHost.getInstance().stop();
         nativeHandler().post(() -> {
             NativeBridge.stop();
             sBooted = false;
@@ -391,6 +396,64 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void updateTouchSizeView() {
         if (mTouchSizeView != null)
             mTouchSizeView.setText(getString(R.string.menu_touch_size, Prefs.getTouchScale(this)));
+    }
+
+    private boolean hasLocalNetworkPermission() {
+        return Build.VERSION.SDK_INT < 36 ||
+               checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void toggleRemotePlay() {
+        if (RemotePlayHost.getInstance().isRunning()) {
+            stopRemotePlay();
+            return;
+        }
+
+        if (!hasLocalNetworkPermission()) {
+            requestPermissions(new String[]{"android.permission.ACCESS_LOCAL_NETWORK"},
+                               REQUEST_LOCAL_NETWORK_PERMISSION);
+            return;
+        }
+        startRemotePlay();
+    }
+
+    private void startRemotePlay() {
+        if (RemotePlayHost.getInstance().isRunning())
+            return;
+
+        Prefs.setRemotePlayEnabled(this, true);
+        RemotePlayHost.getInstance().start(this, Prefs.getRemotePlayPort(this), new RemotePlayHost.Listener() {
+            @Override
+            public void onRemotePlayStatus(String message) {
+                runOnUiThread(() -> {
+                    Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+                    handleOSDMessage(0, "remote_play", message, 6.0f);
+                });
+            }
+
+            @Override
+            public void onViewerConnected(boolean connected) {
+                runOnUiThread(() -> Toast
+                                        .makeText(MainActivity.this,
+                                                  connected ? R.string.remote_play_viewer_connected :
+                                                              R.string.remote_play_viewer_disconnected,
+                                                  Toast.LENGTH_SHORT)
+                                        .show());
+            }
+        });
+        updateRemotePlayButton();
+    }
+
+    private void stopRemotePlay() {
+        Prefs.setRemotePlayEnabled(this, false);
+        RemotePlayHost.getInstance().stop();
+        updateRemotePlayButton();
+    }
+
+    private void updateRemotePlayButton() {
+        if (mRemotePlayButton != null)
+            mRemotePlayButton.setText(RemotePlayHost.getInstance().isRunning() ? R.string.menu_remote_play_on :
+                                                                              R.string.menu_remote_play_off);
     }
 
     private void togglePlayAsP2() {
@@ -866,6 +929,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void showLibrary() {
+        if (RemotePlayHost.getInstance().isRunning())
+            stopRemotePlay();
         mLibraryView.setVisibility(View.VISIBLE);
         if (mSettingsView != null)
             mSettingsView.setVisibility(View.GONE);
@@ -1397,6 +1462,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         touchSizeRow.addView(touchSizeUp);
         content.addView(touchSizeRow);
         updateTouchSizeView();
+        mRemotePlayButton = addMenuAction(content, R.string.menu_remote_play_off, false, v -> toggleRemotePlay());
+        updateRemotePlayButton();
 
         final TextView controllerTitle = Ui.text(this, getString(R.string.menu_controller), 13.0f, Ui.TEXT_SECONDARY,
                                                  true);
@@ -2055,6 +2122,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_LOCAL_NETWORK_PERMISSION) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED)
+                startRemotePlay();
+            else
+                Toast.makeText(this, R.string.remote_play_permission, Toast.LENGTH_LONG).show();
+            return;
+        }
+
         if (requestCode != REQUEST_STORAGE_PERMISSION)
             return;
 
