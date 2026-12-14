@@ -104,6 +104,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private int mLastUiDirection = -1;
     private long mLastUiDirectionTime;
     private TextView mOsdButton;
+    private TextView mTouchSizeView;
     private final Vibrator[] mGamepadVibrators = new Vibrator[2];
     private final int[] mLastRumbleAmplitude = {-1, -1};
     private final long[] mLastRumbleTime = {0, 0};
@@ -378,6 +379,18 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             return;
         mStickAsDpadButton.setText(
             Prefs.getStickAsDPad(this) ? R.string.stick_as_dpad_on : R.string.stick_as_dpad_off);
+    }
+
+    private void adjustTouchSize(int delta) {
+        final int value = Math.max(50, Math.min(150, Prefs.getTouchScale(this) + delta));
+        Prefs.setTouchScale(this, value);
+        mTouchControls.setControlScale(value / 100.0f);
+        updateTouchSizeView();
+    }
+
+    private void updateTouchSizeView() {
+        if (mTouchSizeView != null)
+            mTouchSizeView.setText(getString(R.string.menu_touch_size, Prefs.getTouchScale(this)));
     }
 
     private void togglePlayAsP2() {
@@ -1365,6 +1378,25 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         updateStickAsDpadButton();
         mPlayAsP2Button = addMenuAction(content, R.string.menu_play_as_p2_off, false, v -> togglePlayAsP2());
         updatePlayAsP2Button();
+
+        final LinearLayout touchSizeRow = new LinearLayout(this);
+        touchSizeRow.setOrientation(LinearLayout.HORIZONTAL);
+        touchSizeRow.setGravity(Gravity.CENTER_VERTICAL);
+        touchSizeRow.setPadding(0, dp(8), 0, 0);
+        final TextView touchSizeDown = makePill("-", false);
+        touchSizeDown.setPadding(dp(20), dp(10), dp(20), dp(10));
+        touchSizeDown.setOnClickListener(v -> adjustTouchSize(-10));
+        touchSizeRow.addView(touchSizeDown);
+        mTouchSizeView = Ui.text(this, "", 16.0f, Ui.TEXT, true);
+        mTouchSizeView.setGravity(Gravity.CENTER);
+        mTouchSizeView.setMinWidth(dp(160));
+        touchSizeRow.addView(mTouchSizeView);
+        final TextView touchSizeUp = makePill("+", false);
+        touchSizeUp.setPadding(dp(20), dp(10), dp(20), dp(10));
+        touchSizeUp.setOnClickListener(v -> adjustTouchSize(10));
+        touchSizeRow.addView(touchSizeUp);
+        content.addView(touchSizeRow);
+        updateTouchSizeView();
 
         final TextView controllerTitle = Ui.text(this, getString(R.string.menu_controller), 13.0f, Ui.TEXT_SECONDARY,
                                                  true);
