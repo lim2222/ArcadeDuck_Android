@@ -303,6 +303,11 @@ constexpr std::array<PadMotorLines, PunchPads::NUM_PADS> PUNCH_PAD_MOTOR_LINES =
   {16, 19}, {17, 18}, {20, 23}, {22, 21}, {27, 30}, {26, 31},
 }};
 
+// MAME's output names for the pad positions, in ADC channel order.
+constexpr std::array<std::string_view, PunchPads::NUM_PADS> PUNCH_PAD_OUTPUTS = {{
+  "left top pad", "left middle pad", "left bottom pad", "right top pad", "right middle pad", "right bottom pad",
+}};
+
 constexpr u16 LATCH_ADC_CS = UINT16_C(0x0001);
 constexpr u16 LATCH_ADC_CLK = UINT16_C(0x0002);
 constexpr u16 LATCH_ADC_DI = UINT16_C(0x0020);
@@ -553,6 +558,49 @@ constexpr std::array<u8, ATAPI_INQUIRY_SIZE> ATAPI_INQUIRY_DATA = {
   'R',  '-',  '5',  '8',  '9',  ' ',  ' ',  ' ',  //
   'g',  's',  'c',  'b'};                         // revision
 
+// Reads the user data of one sector, physical_lba counted from the start of the disc. The shared reader's data-only
+// mode assumes Mode 2 Form 1 sectors: it skips a 24-byte header. System 573 discs also use Mode 1 sectors (16-byte
+// header) and cooked tracks that store only the user data, so the offset follows the track's mode and, for raw tracks,
+// the mode byte of the sector.
+[[nodiscard]] static bool ReadDiscUserSector(CDImage& media, u32 physical_lba, std::span<u8, ATAPI_SECTOR_SIZE> data)
+{
+  std::array<u8, CDImage::RAW_SECTOR_SIZE> raw;
+  if (!media.Seek(physical_lba))
+    return false;
+
+  const CDImage::TrackMode track_mode = media.GetTrackMode(static_cast<u8>(media.GetTrackNumber()));
+  if (media.Read(CDImage::ReadMode::RawSector, 1, raw.data()) != 1)
+    return false;
+
+  constexpr u32 SECTOR_MODE_OFFSET = 15;
+  constexpr u32 MODE1_DATA_OFFSET = 16;
+  constexpr u32 MODE2_FORM1_DATA_OFFSET = 24;
+  constexpr u32 MODE2_COOKED_DATA_OFFSET = 8; // after the subheader
+  u32 data_offset = MODE2_FORM1_DATA_OFFSET;
+  switch (track_mode)
+  {
+    case CDImage::TrackMode::Mode1:
+    case CDImage::TrackMode::Mode2Form1:
+      data_offset = 0;
+      break;
+
+    case CDImage::TrackMode::Mode2:
+      data_offset = MODE2_COOKED_DATA_OFFSET;
+      break;
+
+    case CDImage::TrackMode::Mode1Raw:
+    case CDImage::TrackMode::Mode2Raw:
+      data_offset = (raw[SECTOR_MODE_OFFSET] == 1) ? MODE1_DATA_OFFSET : MODE2_FORM1_DATA_OFFSET;
+      break;
+
+    default:
+      break;
+  }
+
+  std::copy_n(raw.begin() + data_offset, data.size(), data.begin());
+  return true;
+}
+
 struct ATAPIState
 {
   ATAPIState()
@@ -632,47 +680,7 @@ struct ATAPIState
     }
   }
 
-  // The shared reader's data-only mode assumes Mode 2 Form 1 sectors: it skips a 24-byte header. System 573 discs
-  // also use Mode 1 sectors (16-byte header) and cooked tracks that store only the user data, so the offset follows
-  // the track's mode and, for raw tracks, the mode byte of the sector.
-  [[nodiscard]] bool ReadUserSector(u32 physical_lba)
-  {
-    std::array<u8, CDImage::RAW_SECTOR_SIZE> raw;
-    if (!media->Seek(physical_lba))
-      return false;
-
-    const CDImage::TrackMode track_mode = media->GetTrackMode(static_cast<u8>(media->GetTrackNumber()));
-    if (media->Read(CDImage::ReadMode::RawSector, 1, raw.data()) != 1)
-      return false;
-
-    constexpr u32 SECTOR_MODE_OFFSET = 15;
-    constexpr u32 MODE1_DATA_OFFSET = 16;
-    constexpr u32 MODE2_FORM1_DATA_OFFSET = 24;
-    constexpr u32 MODE2_COOKED_DATA_OFFSET = 8; // after the subheader
-    u32 data_offset = MODE2_FORM1_DATA_OFFSET;
-    switch (track_mode)
-    {
-      case CDImage::TrackMode::Mode1:
-      case CDImage::TrackMode::Mode2Form1:
-        data_offset = 0;
-        break;
-
-      case CDImage::TrackMode::Mode2:
-        data_offset = MODE2_COOKED_DATA_OFFSET;
-        break;
-
-      case CDImage::TrackMode::Mode1Raw:
-      case CDImage::TrackMode::Mode2Raw:
-        data_offset = (raw[SECTOR_MODE_OFFSET] == 1) ? MODE1_DATA_OFFSET : MODE2_FORM1_DATA_OFFSET;
-        break;
-
-      default:
-        break;
-    }
-
-    std::copy_n(raw.begin() + data_offset, data_buffer.size(), data_buffer.begin());
-    return true;
-  }
+  [[nodiscard]] bool ReadUserSector(u32 physical_lba) { return ReadDiscUserSector(*media, physical_lba, data_buffer); }
 
   [[nodiscard]] u32 GetUserLBAOffset() const
   {
@@ -2368,22 +2376,18 @@ struct RuntimeState
       return;
 
     Error error;
-    const auto save = [&](FlashMemory& flash, const std::string& path, Arcade::SaveState::PersistentFile& file) {
+    const auto save = [&](FlashMemory& flash, const std::vector<std::string>& paths,
+                          Arcade::SaveState::PersistentFile& file) {
       if (!flash.IsDirty())
         return;
 
-      if (SavePersistentImage(path, flash.GetData(), &error))
-      {
+      if (SaveFlashChips(paths, flash.GetData(), flash.GetDirtyChips(), &file, &error))
         flash.ClearDirty();
-        file.RecordDiskContents(flash.GetData());
-      }
       else
-      {
-        ERROR_LOG("Failed to save System 573 storage '{}': {}", path, error.GetDescription());
-      }
+        ERROR_LOG("Failed to save System 573 flash: {}", error.GetDescription());
     };
 
-    save(internal_flash, flash_path, flash_file);
+    save(internal_flash, flash_paths, flash_file);
     for (u32 slot = 0; slot < pccard.size(); slot++)
     {
       if (pccard[slot].has_value())
@@ -2558,12 +2562,35 @@ struct RuntimeState
       messages->push_back(GetUnsavedMessage(path, copy));
     };
 
+    // Each changed chip of a flash array gets its own recovery copy, named after its file.
+    const auto recover_chips = [messages](std::string_view name, const std::vector<std::string>& paths,
+                                          const FlashMemory& flash) {
+      std::vector<u8> chip(FlashMemory::CHIP_SIZE);
+      bool saved = true;
+      for (size_t i = 0; i < paths.size(); i++)
+      {
+        if ((flash.GetDirtyChips() & (1u << i)) == 0)
+          continue;
+
+        ExtractFlashChip(flash.GetData(), i, chip);
+        const std::string copy = SaveRecoveryCopy(paths[i], Path::GetExtension(paths[i]), chip);
+        if (copy.empty())
+          saved = false;
+        else
+          WARNING_LOG("Unsaved System 573 storage '{}' written to '{}'", paths[i], copy);
+      }
+      messages->push_back(saved ? fmt::format(TRANSLATE_FS("KonamiSystem573", "{} could not be saved. Its chips were "
+                                                                              "written to files named .unsaved."),
+                                              name) :
+                                  GetUnsavedMessage(name, {}));
+    };
+
     if (internal_flash.IsDirty())
-      recover(flash_path, internal_flash.GetData());
+      recover_chips("flash", flash_paths, internal_flash);
     for (u32 slot = 0; slot < pccard.size(); slot++)
     {
       if (pccard[slot].has_value() && pccard[slot]->IsDirty())
-        recover(pccard_paths[slot], pccard[slot]->GetData());
+        recover_chips(slot == 0 ? "pccard1" : "pccard2", pccard_paths[slot], *pccard[slot]);
     }
     if (timekeeper.IsDirty())
       recover(timekeeper_path, timekeeper.Serialize());
@@ -2602,6 +2629,8 @@ struct RuntimeState
   u8 punch_matrix_bank = 0;
   // Last published value of each cabinet output, -1 before the first.
   std::array<s8, MAX_CABINET_OUTPUTS> output_values{};
+  // Last published Punch Mania pad positions, -1 before the first.
+  std::array<s16, PunchPads::NUM_PADS> pad_output_values{};
   std::optional<MultisessionUnit> msu;
   std::optional<CabinetLink> link;
   std::optional<MartialBeatIO> martial;
@@ -2619,9 +2648,9 @@ struct RuntimeState
   M48T58 timekeeper;
   FlashMemory internal_flash;
   std::array<std::optional<FlashMemory>, PCCARD_SLOT_COUNT> pccard;
-  std::string flash_path;
+  std::vector<std::string> flash_paths;
   std::string timekeeper_path;
-  std::array<std::string, PCCARD_SLOT_COUNT> pccard_paths;
+  std::array<std::vector<std::string>, PCCARD_SLOT_COUNT> pccard_paths;
   std::unique_ptr<TimingEvent> flush_event;
   bool flush_pending = false;
   // The bytes each persistence file held when last read or written, for the save-state NVRAM check.
@@ -2654,6 +2683,20 @@ static void PublishPunchMatrix(const RuntimeState& runtime)
 {
   const std::lock_guard lock(s_punch_matrix_mutex);
   s_punch_matrix_snapshot = runtime.punch_matrix[runtime.punch_matrix_bank];
+}
+
+// Publishes the pad positions that changed. MAME's outputs carry the position truncated to an integer.
+static void PublishPadPositions(RuntimeState& runtime)
+{
+  for (u32 pad = 0; pad < PunchPads::NUM_PADS; pad++)
+  {
+    const s16 value = static_cast<s16>(runtime.punch->GetPosition(pad));
+    if (runtime.pad_output_values[pad] == value)
+      continue;
+
+    runtime.pad_output_values[pad] = value;
+    Arcade::Output::SetValue(PUNCH_PAD_OUTPUTS[pad], value, "Konami System 573");
+  }
 }
 
 static void WritePunchMatrix(RuntimeState& runtime, u8 value)
@@ -2834,13 +2877,12 @@ struct StorageROMTarget
   bool upper;
 };
 
+// The main board flash chips by bank, as MAME names them: 31x on D0-D7, 27x on D8-D15.
+constexpr std::array<std::string_view, 4> INTERNAL_LOWER = {"29f016a.31m", "29f016a.31l", "29f016a.31j", "29f016a.31h"};
+constexpr std::array<std::string_view, 4> INTERNAL_UPPER = {"29f016a.27m", "29f016a.27l", "29f016a.27j", "29f016a.27h"};
+
 [[nodiscard]] std::optional<StorageROMTarget> DecodeStorageROMRegion(std::string_view region)
 {
-  static constexpr std::array<std::string_view, 4> INTERNAL_LOWER = {
-    "29f016a.31m", "29f016a.31l", "29f016a.31j", "29f016a.31h"};
-  static constexpr std::array<std::string_view, 4> INTERNAL_UPPER = {
-    "29f016a.27m", "29f016a.27l", "29f016a.27j", "29f016a.27h"};
-
   for (u8 bank = 0; bank < 4; bank++)
   {
     if (region == INTERNAL_LOWER[bank])
@@ -2959,6 +3001,45 @@ struct StorageROMTarget
     default:
       return 0;
   }
+}
+
+// MAME's NVRAM files for the chips of a flash array, in bank order with the lower byte lane first. Each is the chip's
+// device tag with ':' replaced by '_'. The Konami dual adapter holds two 32 MiB cards, in its slots 3 and 4.
+[[nodiscard]] std::vector<std::string> GetInternalFlashChipPaths(std::string_view directory)
+{
+  std::vector<std::string> paths;
+  for (u32 bank = 0; bank < INTERNAL_LOWER.size(); bank++)
+  {
+    paths.push_back(Path::Combine(directory, INTERNAL_LOWER[bank]));
+    paths.push_back(Path::Combine(directory, INTERNAL_UPPER[bank]));
+  }
+  return paths;
+}
+
+[[nodiscard]] std::vector<std::string> GetPCCardChipPaths(std::string_view directory, u32 slot, PCCardType type)
+{
+  std::vector<std::string> cards;
+  if (type == PCCardType::KonamiDual64MB)
+  {
+    cards.push_back(fmt::format("pccard{}_konami_dual_slot3_32mb", slot + 1));
+    cards.push_back(fmt::format("pccard{}_konami_dual_slot4_32mb", slot + 1));
+  }
+  else
+  {
+    cards.push_back(fmt::format("pccard{}_{}mb", slot + 1, GetPCCardCapacityMB(type)));
+  }
+
+  const u32 banks = (GetPCCardCapacityMB(type) / static_cast<u32>(cards.size())) / 4;
+  std::vector<std::string> paths;
+  for (const std::string& card : cards)
+  {
+    for (u32 bank = 1; bank <= banks; bank++)
+    {
+      paths.push_back(Path::Combine(directory, fmt::format("{}_{}l", card, bank)));
+      paths.push_back(Path::Combine(directory, fmt::format("{}_{}u", card, bank)));
+    }
+  }
+  return paths;
 }
 
 bool ReadSecurityProperty(const Arcade::Database::GameDefinition& game, std::string_view name, bool required,
@@ -3388,6 +3469,7 @@ bool WriteSecurityLatch(u32 width, u32 byte_offset, u32 value)
       for (u32 pad = 0; pad < PunchPads::NUM_PADS; pad++)
         punched[pad] = ArcadeInput::IsDigitalPressed(0, PUNCH_PAD_KEYS[pad]);
       s_runtime->punch->Update(punched, now);
+      PublishPadPositions(*s_runtime);
     }
     s_runtime->punch->GetADC().SetLines((latch & LATCH_ADC_CS) != 0, (latch & LATCH_ADC_CLK) != 0,
                                         (latch & LATCH_ADC_DI) != 0);
@@ -4096,12 +4178,192 @@ std::optional<SetPeripherals> LoadPeripherals(std::string_view archive_path, std
   return peripherals;
 }
 
-// Installers finish by writing a header at the start of the onboard flash: the product code in 8 bytes ("GE949"),
-// the BCD year and the version in 4 bytes ("JAC"). The second letter of the product code is the kit letter, which
-// differs between installation media and set (GC892 media install GE892), so it is not compared.
+// Installers write a header at the start of the onboard flash once the rest of it is written: the product code in 8
+// bytes ("GE949"), the BCD year and the version in 4 bytes ("JAC"). The second letter of the product code is the kit
+// letter, which differs between installation media and set (GC892 media install GE892), so it is not compared. The DDR
+// 3rdMIX installers write their PC card after the header.
 constexpr u32 INSTALL_HEADER_PRODUCT_SIZE = 8;
 constexpr u32 INSTALL_HEADER_VERSION_OFFSET = 10;
 constexpr u32 INSTALL_HEADER_VERSION_SIZE = 4;
+
+// Earlier releases kept each flash array as one interleaved image ('flash', 'pccard1', 'pccard2'), the timekeeper with
+// its save time appended, and the cassettes as 'cassette_game' and 'cassette_install'. Such a directory is converted to
+// MAME's files once. The timekeeper is written last, in MAME's size, so until then the conversion has not happened and
+// is made again from the earlier files, which are then moved to the legacy backup folder. Files of MAME's names that
+// do not hold exactly the converted data belong to another installation; the directory is then left as it is.
+static bool ConvertLegacyStorage(const LoadedStorage& storage, std::string_view directory, Error* error)
+{
+  const std::string timekeeper_path = Path::Combine(directory, "m48t58");
+  FILESYSTEM_STAT_DATA timekeeper_stat;
+  const bool has_timekeeper = FileSystem::StatFile(timekeeper_path.c_str(), &timekeeper_stat);
+  const bool legacy_timekeeper = has_timekeeper && timekeeper_stat.Size == M48T58::LEGACY_PERSISTENT_SIZE;
+
+  // The timekeeper's size tells whether the directory was converted, so any other size leaves it untouched.
+  if (has_timekeeper && !legacy_timekeeper && timekeeper_stat.Size != M48T58::DATA_SIZE)
+  {
+    Error::SetStringFmt(error, "System 573 timekeeper image '{}' has size {}; expected {} bytes.", timekeeper_path,
+                        timekeeper_stat.Size, M48T58::DATA_SIZE);
+    return false;
+  }
+
+  struct Target
+  {
+    std::string legacy_path;
+    std::vector<std::string> paths;
+    size_t size;
+  };
+  std::vector<Target> targets;
+  targets.push_back({Path::Combine(directory, "flash"), GetInternalFlashChipPaths(directory), INTERNAL_FLASH_SIZE});
+  const std::array<PCCardType, PCCARD_SLOT_COUNT> card_types = {storage.pccard1_type, storage.pccard2_type};
+  for (u32 slot = 0; slot < PCCARD_SLOT_COUNT; slot++)
+  {
+    std::string legacy_path = Path::Combine(directory, slot == 0 ? "pccard1" : "pccard2");
+    if (card_types[slot] == PCCardType::None)
+      targets.push_back({std::move(legacy_path), {}, 0});
+    else
+      targets.push_back({std::move(legacy_path), GetPCCardChipPaths(directory, slot, card_types[slot]),
+                         static_cast<size_t>(GetPCCardCapacityMB(card_types[slot])) << 20});
+  }
+  const std::array<const SecurityCassette*, CASSETTE_SLOT_COUNT> cassettes = {&storage.game_cassette,
+                                                                              &storage.install_cassette};
+  for (u32 slot = 0; slot < CASSETTE_SLOT_COUNT; slot++)
+  {
+    const std::string_view name = (slot == CASSETTE_GAME) ? "cassette_game" : "cassette_install";
+    if (cassettes[slot]->type == SecurityDeviceType::None)
+      targets.push_back({Path::Combine(directory, name), {}, 0});
+    else
+      targets.push_back({Path::Combine(directory, name),
+                         {Path::Combine(directory, fmt::format("{}_eeprom", name))},
+                         GetSecurityImageSize(cassettes[slot]->type)});
+  }
+
+  const auto exists = [](const std::string& path) { return FileSystem::FileExists(path.c_str()); };
+  const auto conflict = [&](const std::string& path) {
+    Error::SetStringFmt(error,
+                        "'{}' holds files of an earlier ArcadeDuck release and of MAME that do not match ('{}'). Move "
+                        "one set out of the folder.",
+                        directory, Path::GetFileName(path));
+    return false;
+  };
+  const auto move_legacy_files = [&]() {
+    for (const Target& target : targets)
+    {
+      Error backup_error;
+      if (exists(target.legacy_path) && !Arcade::SaveState::BackupLegacyFile(target.legacy_path, false, &backup_error))
+      {
+        WARNING_LOG("Could not move earlier System 573 storage '{}' aside: {}", target.legacy_path,
+                    backup_error.GetDescription());
+      }
+    }
+  };
+
+  if (!legacy_timekeeper &&
+      std::none_of(targets.begin(), targets.end(), [&](const Target& t) { return exists(t.legacy_path); }))
+  {
+    return true;
+  }
+
+  if (has_timekeeper && !legacy_timekeeper)
+  {
+    // Converted, but the earlier files were not all moved aside. Each must have been converted.
+    for (const Target& target : targets)
+    {
+      if (!exists(target.legacy_path))
+        continue;
+      if (const auto missing = std::find_if_not(target.paths.begin(), target.paths.end(), exists);
+          missing != target.paths.end())
+      {
+        return conflict(target.legacy_path);
+      }
+      WARNING_LOG("Moving converted System 573 storage '{}' aside.", target.legacy_path);
+    }
+    move_legacy_files();
+    return true;
+  }
+
+  // Everything is read and checked before anything is written.
+  std::vector<std::optional<DynamicHeapArray<u8>>> images(targets.size());
+  for (size_t i = 0; i < targets.size(); i++)
+  {
+    const Target& target = targets[i];
+    if (!exists(target.legacy_path))
+    {
+      const auto found = std::find_if(target.paths.begin(), target.paths.end(), exists);
+      if (found != target.paths.end())
+        return conflict(*found);
+      continue;
+    }
+    if (target.paths.empty())
+      continue;
+
+    images[i] = FileSystem::ReadBinaryFile(target.legacy_path.c_str(), error);
+    if (!images[i].has_value())
+      return false;
+    if (images[i]->size() != target.size)
+    {
+      Error::SetStringFmt(error, "System 573 storage '{}' has size {}; expected {} bytes.", target.legacy_path,
+                          images[i]->size(), target.size);
+      return false;
+    }
+
+    // Files from a conversion that was interrupted hold the same data, and are kept.
+    std::vector<u8> expected(target.paths.size() == 1 ? target.size : FlashMemory::CHIP_SIZE);
+    for (size_t chip = 0; chip < target.paths.size(); chip++)
+    {
+      if (!exists(target.paths[chip]))
+        continue;
+
+      if (target.paths.size() == 1)
+        std::copy_n(images[i]->data(), expected.size(), expected.begin());
+      else
+        ExtractFlashChip(images[i]->cspan(), chip, expected);
+      const std::optional<DynamicHeapArray<u8>> current = FileSystem::ReadBinaryFile(target.paths[chip].c_str(), error);
+      if (!current.has_value())
+        return false;
+      if (current->size() != expected.size() || !std::equal(expected.begin(), expected.end(), current->data()))
+        return conflict(target.paths[chip]);
+    }
+  }
+
+  M48T58 timekeeper;
+  std::optional<DynamicHeapArray<u8>> legacy_timekeeper_image;
+  if (legacy_timekeeper)
+  {
+    legacy_timekeeper_image = FileSystem::ReadBinaryFile(timekeeper_path.c_str(), error);
+    if (!legacy_timekeeper_image.has_value())
+      return false;
+  }
+  if (!timekeeper.Initialize(legacy_timekeeper ? legacy_timekeeper_image->cspan() : std::span<const u8>(),
+                             storage.timekeeper_image))
+  {
+    Error::SetStringFmt(error, "System 573 timekeeper image '{}' is not valid.", timekeeper_path);
+    return false;
+  }
+
+  for (size_t i = 0; i < targets.size(); i++)
+  {
+    if (!images[i].has_value())
+      continue;
+
+    const std::span<const u8> image = images[i]->cspan();
+    if (targets[i].paths.size() == 1 ? !SavePersistentImage(targets[i].paths.front(), image, error) :
+                                       !SaveFlashChips(targets[i].paths, image, UINT32_MAX, nullptr, error))
+    {
+      return false;
+    }
+  }
+
+  if ((legacy_timekeeper && !Arcade::SaveState::BackupLegacyFile(timekeeper_path, true, error)) ||
+      !SavePersistentImage(timekeeper_path, timekeeper.Serialize(), error))
+  {
+    return false;
+  }
+
+  move_legacy_files();
+  INFO_LOG("System 573 storage in '{}' converted to MAME's NVRAM files; the earlier files are in '{}'.", directory,
+           Path::Combine(directory, "arcadeduck-legacy"));
+  return true;
+}
 
 // Database "installKit" and "installConversion" name onboard flash bytes as a hexadecimal offset and byte string
 // ("fe6000:0000ff00"). Whether the flash holds them; empty, with the error set, if the value is unusable.
@@ -4121,9 +4383,160 @@ static std::optional<bool> FlashHoldsBytes(const Arcade::Database::GameDefinitio
   return std::equal(bytes->begin(), bytes->end(), image.begin() + *offset);
 }
 
+// Whether the image starts with all of the file 'name' in the root directory of the disc's ISO 9660 file system; empty,
+// with the error set, if the file cannot be read. The erased (0xFF) tail after the file's last data byte is not
+// compared: the installer leaves it as it is, and the game may keep its own data there (DDR 4thMIX can store edit data
+// on the card). Everything up to that byte, erased bytes included, must match.
+static std::optional<bool> ImageHoldsDiscFile(std::span<const u8> image, std::string_view disc_path,
+                                              std::string_view name, Error* error)
+{
+  const std::unique_ptr<CDImage> disc =
+    disc_path.empty() ? nullptr : CDImage::Open(std::string(disc_path).c_str(), false, error);
+  if (!disc || disc->GetTrackCount() == 0)
+  {
+    Error::SetStringFmt(error, "System 573 installer disc '{}' could not be opened to check its file '{}'.", disc_path,
+                        name);
+    return std::nullopt;
+  }
+
+  const u32 user_lba_offset = disc->GetTrackStartPosition(1);
+  std::array<u8, ATAPI_SECTOR_SIZE> sector;
+  const auto read = [&](u32 lba) { return ReadDiscUserSector(*disc, user_lba_offset + lba, sector); };
+  const auto le32 = [&sector](u32 offset) {
+    return static_cast<u32>(sector[offset]) | (static_cast<u32>(sector[offset + 1]) << 8) |
+           (static_cast<u32>(sector[offset + 2]) << 16) | (static_cast<u32>(sector[offset + 3]) << 24);
+  };
+  const auto fail = [&](std::string_view reason) {
+    Error::SetStringFmt(error, "System 573 installer disc file '{}' could not be read from '{}': {}.", name, disc_path,
+                        reason);
+    return std::nullopt;
+  };
+  const auto on_disc = [&](u32 lba, u32 size) {
+    return (static_cast<u64>(user_lba_offset) + lba +
+            (static_cast<u64>(size) + ATAPI_SECTOR_SIZE - 1) / ATAPI_SECTOR_SIZE) <= disc->GetLBACount();
+  };
+
+  // The primary volume descriptor is sector 16; its root directory record is at offset 156.
+  constexpr u32 PVD_LBA = 16;
+  constexpr u32 PVD_ROOT_RECORD = 156;
+  constexpr u32 RECORD_LBA = 2;
+  constexpr u32 RECORD_SIZE = 10;
+  constexpr u32 RECORD_FLAGS = 25;
+  constexpr u32 RECORD_NAME_LENGTH = 32;
+  constexpr u32 RECORD_NAME = 33;
+  constexpr u8 RECORD_FLAG_DIRECTORY = 0x02;
+  if (!read(PVD_LBA) || sector[0] != 1 || std::memcmp(&sector[1], "CD001", 5) != 0)
+    return fail("no ISO 9660 volume descriptor");
+
+  const u32 root_lba = le32(PVD_ROOT_RECORD + RECORD_LBA);
+  const u32 root_size = le32(PVD_ROOT_RECORD + RECORD_SIZE);
+  if (!on_disc(root_lba, root_size))
+    return fail("its root directory lies outside the disc");
+
+  std::optional<std::pair<u32, u32>> file;
+  for (u32 lba = root_lba; lba < root_lba + (root_size + ATAPI_SECTOR_SIZE - 1) / ATAPI_SECTOR_SIZE && !file; lba++)
+  {
+    if (!read(lba))
+      return fail("its root directory could not be read");
+
+    for (u32 offset = 0; offset < ATAPI_SECTOR_SIZE && sector[offset] != 0; offset += sector[offset])
+    {
+      const u32 record_length = sector[offset];
+      const u32 name_length = (offset + RECORD_NAME < ATAPI_SECTOR_SIZE) ? sector[offset + RECORD_NAME_LENGTH] : 0;
+      if (record_length < RECORD_NAME || offset + record_length > ATAPI_SECTOR_SIZE ||
+          RECORD_NAME + name_length > record_length)
+      {
+        return fail("its root directory is damaged");
+      }
+
+      std::string_view entry(reinterpret_cast<const char*>(&sector[offset + RECORD_NAME]), name_length);
+      entry = entry.substr(0, entry.find(';'));
+      if ((sector[offset + RECORD_FLAGS] & RECORD_FLAG_DIRECTORY) == 0 && StringUtil::EqualNoCase(entry, name))
+      {
+        file.emplace(le32(offset + RECORD_LBA), le32(offset + RECORD_SIZE));
+        break;
+      }
+    }
+  }
+  if (!file.has_value())
+    return fail("it is not in the root directory");
+
+  const auto [file_lba, file_size] = *file;
+  if (file_size > image.size())
+    return fail(fmt::format("it is larger than the card ({} bytes)", image.size()));
+  if (!on_disc(file_lba, file_size))
+    return fail("it lies outside the disc");
+
+  // A difference under an erased file byte only counts once a data byte follows it.
+  bool erased_byte_differs = false;
+  for (u32 position = 0; position < file_size; position += ATAPI_SECTOR_SIZE)
+  {
+    if (!read(file_lba + position / ATAPI_SECTOR_SIZE))
+      return fail("a sector could not be read");
+
+    const u32 count = std::min<u32>(ATAPI_SECTOR_SIZE, file_size - position);
+    for (u32 i = 0; i < count; i++)
+    {
+      const u8 card_byte = image[position + i];
+      if (sector[i] == UINT8_C(0xff))
+        erased_byte_differs |= (card_byte != UINT8_C(0xff));
+      else if (erased_byte_differs || card_byte != sector[i])
+        return false;
+    }
+  }
+
+  return true;
+}
+
+static std::string GetIncompleteCardDirectory(std::span<const std::string> paths)
+{
+  return Path::Combine(Path::GetDirectory(paths.front()), "arcadeduck-incomplete-install");
+}
+
+// Moves the chips of a PC card that holds part of its installation into the "arcadeduck-incomplete-install" folder
+// beside them, replacing an earlier such copy, which held install data from the disc as well: the card then starts
+// erased, which the installer writes again. Each chip moves by renaming in the same folder, which needs no free space.
+static bool SetAsideIncompleteCard(std::span<const std::string> paths, Error* error)
+{
+  const std::string directory = GetIncompleteCardDirectory(paths);
+  if (!FileSystem::CreateDirectory(directory.c_str(), false, error))
+    return false;
+
+  for (const std::string& path : paths)
+  {
+    if (FileSystem::FileExists(path.c_str()) &&
+        !FileSystem::RenamePath(path.c_str(), Path::Combine(directory, Path::GetFileName(path)).c_str(), error))
+    {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+// Whether a set-aside of the card stopped part way (the program was closed, or a chip could not be moved): some chips
+// are in the folder and missing from the card, the others are still on the card.
+static bool IsCardPartlySetAside(std::span<const std::string> paths)
+{
+  const std::string directory = GetIncompleteCardDirectory(paths);
+  bool moved = false;
+  bool remaining = false;
+  for (const std::string& path : paths)
+  {
+    if (FileSystem::FileExists(path.c_str()))
+      remaining = true;
+    else if (FileSystem::FileExists(Path::Combine(directory, Path::GetFileName(path)).c_str()))
+      moved = true;
+    else
+      return false;
+  }
+
+  return moved && remaining;
+}
+
 std::optional<PendingInstall> GetPendingInstall(const Arcade::Database::GameDefinition& game,
                                                 const LoadedStorage& storage, std::string_view persistence_directory,
-                                                Error* error)
+                                                std::string_view installer_disc_path, Error* error)
 {
   constexpr std::string_view VERSION_SEPARATOR = " VER. ";
   const std::string_view revision = game.revision;
@@ -4149,9 +4562,22 @@ std::optional<PendingInstall> GetPendingInstall(const Arcade::Database::GameDefi
     return std::nullopt;
   }
 
+  // Database "installVersion" is the version the installer writes where it is not the revision's: the Korean DDR 3rdMIX
+  // installers write the version of the cassette, and the only dumps of those cassettes hold the Asian ones (AAA).
+  if (const std::string* install_version = FindGameProperty(game, "installVersion"))
+  {
+    if (install_version->empty() || install_version->size() > INSTALL_HEADER_VERSION_SIZE)
+    {
+      Error::SetStringFmt(error, "Konami System 573 set '{}' has an unusable installVersion '{}'.", game.id,
+                          *install_version);
+      return std::nullopt;
+    }
+    version = *install_version;
+  }
+
   std::vector<u8> image;
-  if (!ReadPersistentImage(Path::Combine(persistence_directory, "flash"), INTERNAL_FLASH_SIZE, storage.internal_flash,
-                           &image, error))
+  if (!ConvertLegacyStorage(storage, persistence_directory, error) ||
+      !ReadFlashChips(GetInternalFlashChipPaths(persistence_directory), storage.internal_flash, &image, error))
   {
     return std::nullopt;
   }
@@ -4211,35 +4637,76 @@ std::optional<PendingInstall> GetPendingInstall(const Arcade::Database::GameDefi
     INFO_LOG("System 573 set '{}': the install kit is {}.", game.id, kit_installed ? "installed" : "not installed");
   }
 
-  // PC cards the installer writes as well (database "installTargets") must not be left erased.
+  // PC cards the installer writes as well (database "installTargets") must not be left erased. A card listed with the
+  // disc file the installer copies to it ("pccard2:CARD.DAT") must hold all of it: the header can be written before the
+  // card, and DDR 3rdMIX stops at boot with a checksum error on an incomplete card.
   const std::string* targets = FindGameProperty(game, "installTargets");
   if (!targets)
     return kit_installed ? PendingInstall::None : PendingInstall::Kit;
 
-  for (const std::string_view target : StringUtil::SplitString(*targets, ',', true))
+  for (const std::string_view entry : StringUtil::SplitString(*targets, ',', true))
   {
-    if (target == "flash")
+    const std::vector<std::string_view> fields = StringUtil::SplitString(entry, ':', false);
+    const std::string_view target = fields.front();
+    const std::string_view file = (fields.size() == 2) ? fields[1] : std::string_view();
+    if (target == "flash" && fields.size() == 1)
       continue;
 
     const u32 slot = (target == "pccard1") ? 0 : 1;
     const PCCardType type = (slot == 0) ? storage.pccard1_type : storage.pccard2_type;
-    if ((target != "pccard1" && target != "pccard2") || type == PCCardType::None)
+    if ((target != "pccard1" && target != "pccard2") || type == PCCardType::None || fields.size() > 2 ||
+        (fields.size() == 2 && file.empty()))
     {
-      Error::SetStringFmt(error, "Konami System 573 set '{}' has an unusable install target '{}'.", game.id, target);
+      Error::SetStringFmt(error, "Konami System 573 set '{}' has an unusable install target '{}'.", game.id, entry);
       return std::nullopt;
     }
 
-    if (!ReadPersistentImage(Path::Combine(persistence_directory, slot == 0 ? "pccard1" : "pccard2"),
-                             static_cast<size_t>(GetPCCardCapacityMB(type)) << 20,
-                             (slot == 0) ? storage.pccard1 : storage.pccard2, &image, error))
+    const std::vector<std::string> card_paths = GetPCCardChipPaths(persistence_directory, slot, type);
+    if (!file.empty() && IsCardPartlySetAside(card_paths))
     {
-      return std::nullopt;
+      if (!SetAsideIncompleteCard(card_paths, error))
+        return std::nullopt;
+
+      INFO_LOG("System 573 set '{}': the rest of the incomplete {} was moved to 'arcadeduck-incomplete-install'.",
+               game.id, target);
+      return kit ? PendingInstall::BaseSoftware : PendingInstall::Software;
     }
+
+    if (!ReadFlashChips(card_paths, (slot == 0) ? storage.pccard1 : storage.pccard2, &image, error))
+      return std::nullopt;
 
     if (std::all_of(image.begin(), image.end(), [](u8 value) { return value == UINT8_C(0xff); }))
     {
       INFO_LOG("System 573 set '{}': {} is erased.", game.id, target);
       return kit ? PendingInstall::BaseSoftware : PendingInstall::Software;
+    }
+
+    if (!file.empty())
+    {
+      // A card that cannot be compared (the disc is missing or cannot be read) is left as it is: only a difference
+      // from the disc shows it incomplete.
+      Error check_error;
+      const std::optional<bool> complete = ImageHoldsDiscFile(image, installer_disc_path, file, &check_error);
+      if (!complete.has_value())
+      {
+        WARNING_LOG("System 573 set '{}': {} was not checked against the disc and is used as it is: {}", game.id,
+                    target, check_error.GetDescription());
+        continue;
+      }
+
+      INFO_LOG("System 573 set '{}': {} {} the disc's {}.", game.id, target,
+               *complete ? "holds" : "does not hold all of", file);
+      if (!*complete)
+      {
+        // The DDR 3rdMIX installer takes a card that holds most of its data for an installed one, and leaves it.
+        if (!SetAsideIncompleteCard(card_paths, error))
+          return std::nullopt;
+
+        INFO_LOG("System 573 set '{}': the incomplete {} was moved to 'arcadeduck-incomplete-install' to be "
+                 "installed again.",
+                 game.id, target);
+        return kit ? PendingInstall::BaseSoftware : PendingInstall::Software;
+      }
     }
   }
 
@@ -4297,14 +4764,15 @@ void DMARead(u32* words, u32 word_count)
 static bool InitializeStorage(RuntimeState& runtime, std::string_view persistence_directory, Error* error)
 {
   LoadedStorage& storage = runtime.storage;
-
-  runtime.flash_path = Path::Combine(persistence_directory, "flash");
-  const bool flash_existed = FileSystem::FileExists(runtime.flash_path.c_str());
-  std::vector<u8> contents;
-  if (!LoadPersistentImage(runtime.flash_path, INTERNAL_FLASH_SIZE, storage.internal_flash, &contents, error))
+  if (!ConvertLegacyStorage(storage, persistence_directory, error))
     return false;
-  runtime.flash_file.SetPath(runtime.flash_path);
-  runtime.flash_file.RecordDiskContents(contents);
+
+  runtime.flash_paths = GetInternalFlashChipPaths(persistence_directory);
+  const bool flash_existed = std::any_of(runtime.flash_paths.begin(), runtime.flash_paths.end(),
+                                         [](const std::string& path) { return FileSystem::FileExists(path.c_str()); });
+  std::vector<u8> contents;
+  if (!LoadFlashChips(runtime.flash_paths, storage.internal_flash, &contents, &runtime.flash_file, error))
+    return false;
   runtime.internal_flash.Assign(std::move(contents));
 
   std::array<bool, PCCARD_SLOT_COUNT> card_existed{};
@@ -4315,24 +4783,19 @@ static bool InitializeStorage(RuntimeState& runtime, std::string_view persistenc
     if (types[slot] == PCCardType::None)
       continue;
 
-    runtime.pccard_paths[slot] = Path::Combine(persistence_directory, slot == 0 ? "pccard1" : "pccard2");
-    card_existed[slot] = FileSystem::FileExists(runtime.pccard_paths[slot].c_str());
-    if (!LoadPersistentImage(runtime.pccard_paths[slot], static_cast<size_t>(GetPCCardCapacityMB(types[slot])) << 20,
-                             *seeds[slot], &contents, error))
-    {
+    runtime.pccard_paths[slot] = GetPCCardChipPaths(persistence_directory, slot, types[slot]);
+    card_existed[slot] = std::any_of(runtime.pccard_paths[slot].begin(), runtime.pccard_paths[slot].end(),
+                                     [](const std::string& path) { return FileSystem::FileExists(path.c_str()); });
+    if (!LoadFlashChips(runtime.pccard_paths[slot], *seeds[slot], &contents, &runtime.pccard_files[slot], error))
       return false;
-    }
-    runtime.pccard_files[slot].SetPath(runtime.pccard_paths[slot]);
-    runtime.pccard_files[slot].RecordDiskContents(contents);
     runtime.pccard[slot].emplace().Assign(std::move(contents));
   }
 
-  // The first run starts the clock from the host time; later runs continue it.
   runtime.timekeeper_path = Path::Combine(persistence_directory, "m48t58");
   const bool timekeeper_existed = FileSystem::FileExists(runtime.timekeeper_path.c_str());
   runtime.timekeeper.Initialize({}, storage.timekeeper_image);
-  if (!LoadPersistentImage(runtime.timekeeper_path, M48T58::PERSISTENT_SIZE, runtime.timekeeper.Serialize(),
-                           &contents, error))
+  if (!LoadPersistentImage(runtime.timekeeper_path, M48T58::DATA_SIZE, runtime.timekeeper.Serialize(), &contents,
+                           error))
   {
     return false;
   }
@@ -4355,8 +4818,8 @@ static bool InitializeStorage(RuntimeState& runtime, std::string_view persistenc
     if (source.type == SecurityDeviceType::None || source.image.empty())
       continue;
 
-    runtime.cassette_paths[slot] =
-      Path::Combine(persistence_directory, slot == CASSETTE_GAME ? "cassette_game" : "cassette_install");
+    runtime.cassette_paths[slot] = Path::Combine(
+      persistence_directory, slot == CASSETTE_GAME ? "cassette_game_eeprom" : "cassette_install_eeprom");
     const bool existed = FileSystem::FileExists(runtime.cassette_paths[slot].c_str());
     if (!LoadPersistentImage(runtime.cassette_paths[slot], GetSecurityImageSize(source.type), source.image,
                              &contents, error))
@@ -5155,9 +5618,13 @@ void Reset()
   s_runtime->punch_matrix_shift = {};
   s_runtime->punch_matrix_count = 0;
   s_runtime->punch_matrix_bank = 0;
-  if (s_runtime->punch.has_value())
-    PublishPunchMatrix(*s_runtime);
   s_runtime->output_values.fill(-1);
+  s_runtime->pad_output_values.fill(-1);
+  if (s_runtime->punch.has_value())
+  {
+    PublishPunchMatrix(*s_runtime);
+    PublishPadPositions(*s_runtime);
+  }
   if (s_runtime->msu.has_value())
     s_runtime->msu->Reset();
   if (s_runtime->link.has_value())
@@ -5611,6 +6078,7 @@ static void UpdateOutputDevices(RuntimeState& runtime)
       const PadMotorLines& motor = PUNCH_PAD_MOTOR_LINES[pad];
       runtime.punch->SetMotor(pad, static_cast<s32>(line(motor.out)) - static_cast<s32>(line(motor.in)), now);
     }
+    PublishPadPositions(runtime);
   }
 
   PublishCabinetOutputs(runtime);
@@ -6089,9 +6557,13 @@ bool DoState(StateWrapper& sw)
       r.flush_event->Deactivate();
 
     // Outputs are published again from their restored values, and inputs are sampled from the host again.
-    if (r.punch.has_value())
-      PublishPunchMatrix(r);
     r.output_values.fill(-1);
+    r.pad_output_values.fill(-1);
+    if (r.punch.has_value())
+    {
+      PublishPunchMatrix(r);
+      PublishPadPositions(r);
+    }
     r.test_pressed = false;
     r.service_pressed = false;
     r.player_pressed = {};

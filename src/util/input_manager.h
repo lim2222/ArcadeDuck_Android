@@ -137,6 +137,7 @@ struct PointerDeviceInfo
   std::string display_name;
   std::string device_class;
   bool connected;
+  bool permission_denied = false;
 };
 
 /// Hotkeys are actions (e.g. toggle frame limit) which can be bound to keys or chords.

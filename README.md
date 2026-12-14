@@ -14,10 +14,10 @@
 
 <p align="center">
   <a href="https://github.com/StillJC/ArcadeDuck/releases">
-    <img alt="Stable Release" src="https://img.shields.io/badge/Stable-Not%20Released-555555?style=for-the-badge&logo=github">
+    <img alt="Stable Release" src="https://img.shields.io/github/v/release/StillJC/ArcadeDuck?style=for-the-badge&logo=github&label=Stable">
   </a>
   <a href="https://github.com/StillJC/ArcadeDuck/releases/tag/dev">
-    <img alt="Development Release" src="https://img.shields.io/badge/Dev-Pre--Release-2f81f7?style=for-the-badge&logo=github">
+    <img alt="Development Release" src="https://img.shields.io/badge/Dev-Latest%20Build-2f81f7?style=for-the-badge&logo=github">
   </a>
   <a href="https://github.com/StillJC/ArcadeDuck/actions/workflows/release-main.yml">
     <img alt="Stable Build Status" src="https://img.shields.io/github/actions/workflow/status/StillJC/ArcadeDuck/release-main.yml?branch=main&style=for-the-badge&logo=githubactions&label=Stable%20Build">
@@ -37,6 +37,20 @@ ArcadeDuck is not intended to replace DuckStation as a retail PlayStation emulat
 ## Get Started
 
 > Please refer to [our website](https://stilljc.github.io/ArcadeDuck-Site/) for setup, supported hardware, compatibility, and documentation.
+
+### Linux input permissions
+
+Native mouse, trackball and lightgun input uses evdev and requires read access to the corresponding `/dev/input/event*` devices. If a device is detected but its buttons or movement cannot be bound, check your input device permissions.
+
+On distributions that grant this access through the `input` group, run the following as your normal user:
+
+```sh
+sudo usermod -aG input "$USER"
+```
+
+Log out completely and log back in (or reboot), then restart ArcadeDuck. This applies to AppImage, Flatpak and native builds. Flatpak also requires access to the devices inside its sandbox.
+
+Membership in `input` can grant access to keyboard events as well as pointing devices. If your distribution already provides appropriate access through device-specific udev rules or ACLs, no group change is necessary. Batocera installations generally do not need this step. Do not run ArcadeDuck as root.
 
 ## Command-Line Launching
 
