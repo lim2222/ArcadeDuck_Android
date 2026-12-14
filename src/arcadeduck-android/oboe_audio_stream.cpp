@@ -134,31 +134,59 @@ bool OboeAudioStream::OpenStreamLocked(bool prefer_aaudio, Error* error)
     low_latency_mode ? m_parameters.low_latency_buffer_ms : m_parameters.output_latency_ms;
   const bool minimal_latency = m_parameters.output_latency_minimal;
 
-  oboe::AudioStreamBuilder builder;
-  builder.setDirection(oboe::Direction::Output)
-    ->setFormat(oboe::AudioFormat::I16)
-    ->setSampleRate(static_cast<s32>(m_sample_rate))
-    ->setChannelCount(static_cast<s32>(m_output_channels))
-    ->setDataCallback(this)
-    ->setErrorCallback(this)
-    ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
-    ->setSharingMode(oboe::SharingMode::Shared)
-    ->setAudioApi(prefer_aaudio ? oboe::AudioApi::AAudio : oboe::AudioApi::OpenSLES);
-
-  if (!minimal_latency && target_latency_ms > 0)
+  const s32 requested_capacity =
+    (!minimal_latency && target_latency_ms > 0) ?
+      static_cast<s32>(std::max<u32>(1, (m_sample_rate * target_latency_ms) / 1000)) :
+      0;
+  if (requested_capacity > 0)
   {
-    const u32 target_frames = std::max<u32>(1, (m_sample_rate * target_latency_ms) / 1000);
-    builder.setBufferCapacityInFrames(static_cast<s32>(target_frames));
-    INFO_LOG("Oboe requested latency: {} ms ({} frames, {})", target_latency_ms, target_frames,
+    INFO_LOG("Oboe requested latency: {} ms ({} frames, {})", target_latency_ms, requested_capacity,
              low_latency_mode ? "low latency" : "output");
   }
 
-  const oboe::Result result = builder.openStream(m_stream);
+  const auto open_stream = [&](s32 buffer_capacity) {
+    oboe::AudioStreamBuilder builder;
+    builder.setDirection(oboe::Direction::Output)
+      ->setFormat(oboe::AudioFormat::I16)
+      ->setSampleRate(static_cast<s32>(m_sample_rate))
+      ->setChannelCount(static_cast<s32>(m_output_channels))
+      ->setDataCallback(this)
+      ->setErrorCallback(this)
+      ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
+      ->setSharingMode(oboe::SharingMode::Shared)
+      ->setAudioApi(prefer_aaudio ? oboe::AudioApi::AAudio : oboe::AudioApi::OpenSLES);
+    if (buffer_capacity > 0)
+      builder.setBufferCapacityInFrames(buffer_capacity);
+    return builder.openStream(m_stream);
+  };
+
+  oboe::Result result = open_stream(requested_capacity);
   if (result != oboe::Result::OK)
   {
     Error::SetStringFmt(error, "Oboe openStream() failed: {}", oboe::convertToText(result));
     m_stream.reset();
     return false;
+  }
+
+  // Bluetooth and other high-latency outputs glitch with a very small queue. Keep at
+  // least four bursts of headroom, still well below the native AAudio default.
+  static constexpr s32 MIN_BUFFER_BURSTS = 4;
+  const s32 burst = m_stream->getFramesPerBurst();
+  if (burst > 0 && m_stream->getBufferCapacityInFrames() < burst * MIN_BUFFER_BURSTS)
+  {
+    const s32 new_capacity = burst * MIN_BUFFER_BURSTS;
+    WARNING_LOG("Oboe buffer capacity {} is below {} bursts, reopening with {}",
+                m_stream->getBufferCapacityInFrames(), MIN_BUFFER_BURSTS, new_capacity);
+    m_stream->close();
+    m_stream.reset();
+
+    result = open_stream(new_capacity);
+    if (result != oboe::Result::OK)
+    {
+      Error::SetStringFmt(error, "Oboe openStream() failed: {}", oboe::convertToText(result));
+      m_stream.reset();
+      return false;
+    }
   }
 
   static constexpr const std::array<SampleReader, static_cast<size_t>(AudioExpansionMode::Count)> sample_readers = {{
