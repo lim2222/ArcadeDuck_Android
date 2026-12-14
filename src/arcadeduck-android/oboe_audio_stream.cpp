@@ -189,6 +189,17 @@ bool OboeAudioStream::OpenStreamLocked(bool prefer_aaudio, Error* error)
     }
   }
 
+  // Bluetooth sinks often only run at 48 kHz. The base class resamples to m_sample_rate,
+  // so follow the rate Oboe actually opened instead of feeding 44.1 kHz data as 48 kHz
+  // (which sounds sharp).
+  const u32 actual_rate = static_cast<u32>(m_stream->getSampleRate());
+  if (actual_rate != m_sample_rate)
+  {
+    WARNING_LOG("Oboe opened at {} Hz (emulated {} Hz), resampling to the device rate", actual_rate,
+                m_sample_rate);
+    m_sample_rate = actual_rate;
+  }
+
   static constexpr const std::array<SampleReader, static_cast<size_t>(AudioExpansionMode::Count)> sample_readers = {{
     &StereoSampleReaderImpl,
     &SampleReaderImpl<AudioExpansionMode::StereoLFE, READ_CHANNEL_FRONT_LEFT, READ_CHANNEL_FRONT_RIGHT,
