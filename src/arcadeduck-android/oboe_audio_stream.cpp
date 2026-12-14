@@ -189,6 +189,19 @@ bool OboeAudioStream::OpenStreamLocked(bool prefer_aaudio, Error* error)
     }
   }
 
+  // The low-latency target must be at least a couple of hardware bursts, otherwise
+  // every callback starts from an underrun on high-latency outputs (Bluetooth).
+  const s32 final_burst = m_stream->getFramesPerBurst();
+  const u32 burst_ms = (static_cast<u64>(std::max<s32>(final_burst, 1)) * 1000u + m_sample_rate - 1u) / m_sample_rate;
+  if (m_parameters.stretch_mode == AudioStretchMode::LowLatency &&
+      m_parameters.low_latency_buffer_ms < burst_ms * 2u)
+  {
+    const u32 old_target = m_parameters.low_latency_buffer_ms;
+    m_parameters.low_latency_buffer_ms = burst_ms * 2u;
+    INFO_LOG("Oboe burst is {} frames ({} ms), raising low-latency target from {} to {} ms", final_burst,
+             burst_ms, old_target, m_parameters.low_latency_buffer_ms);
+  }
+
   static constexpr const std::array<SampleReader, static_cast<size_t>(AudioExpansionMode::Count)> sample_readers = {{
     &StereoSampleReaderImpl,
     &SampleReaderImpl<AudioExpansionMode::StereoLFE, READ_CHANNEL_FRONT_LEFT, READ_CHANNEL_FRONT_RIGHT,
@@ -206,11 +219,12 @@ bool OboeAudioStream::OpenStreamLocked(bool prefer_aaudio, Error* error)
   BaseInitialize(sample_readers[static_cast<size_t>(m_parameters.expansion_mode)]);
   SetBackendPeriodFrames(static_cast<u32>(m_stream->getFramesPerBurst()));
 
-  INFO_LOG("Opened Oboe stream: API={}, rate={}, framesPerBurst={}, bufferSize={}, bufferCapacity={}, "
-           "performanceMode={}, sharingMode={}",
-           GetApiName(m_stream->getAudioApi()), m_stream->getSampleRate(), m_stream->getFramesPerBurst(),
-           m_stream->getBufferSizeInFrames(), m_stream->getBufferCapacityInFrames(),
-           GetPerformanceModeName(m_stream->getPerformanceMode()), GetSharingModeName(m_stream->getSharingMode()));
+  INFO_LOG("Opened Oboe stream: API={}, rate={}, channels={} (requested {}), framesPerBurst={}, bufferSize={}, "
+           "bufferCapacity={}, performanceMode={}, sharingMode={}",
+           GetApiName(m_stream->getAudioApi()), m_stream->getSampleRate(), m_stream->getChannelCount(),
+           m_output_channels, m_stream->getFramesPerBurst(), m_stream->getBufferSizeInFrames(),
+           m_stream->getBufferCapacityInFrames(), GetPerformanceModeName(m_stream->getPerformanceMode()),
+           GetSharingModeName(m_stream->getSharingMode()));
 
   m_prefer_aaudio = prefer_aaudio;
   const oboe::Result start_result = m_stream->requestStart();
