@@ -1,4 +1,48 @@
-# ArcadeDuck Android frontend
+# <App name>
+
+An unofficial Android port of [ArcadeDuck](https://github.com/StillJC/ArcadeDuck), which is itself based on the final GPL-3.0-era codebase of [DuckStation](https://github.com/stenzek/duckstation).
+
+> **This project is not affiliated with, endorsed by, or supported by StillJC (ArcadeDuck) or the DuckStation authors.** Please do not report problems with this app to them. Use this repository's issue tracker instead.
+
+## What this is
+
+- An Android (ARM64) frontend and native layer for the ArcadeDuck emulation core, with OpenGL ES, Vulkan and software renderers, optional custom Vulkan driver loading, touch and gamepad controls, and a game library.
+- It also **adds PS BIOS loading, DualShock controller support and PS1 game playback**, which the upstream ArcadeDuck desktop build does not provide. These additions are specific to this port.
+- The native layer, Android app and build system are new code written for this project. The emulation core comes from ArcadeDuck and DuckStation.
+
+## Development and AI assistance
+
+This project was developed with heavy use of AI coding assistants. It has been tested on real hardware (Adreno), but expect rough edges and review the code before trusting it.
+
+## What is not included
+
+No ROMs, game images, PS BIOS files, or GPU driver packages are bundled or distributed. You must supply your own, from sources you are legally entitled to use.
+
+## License
+
+Licensed under the **GNU General Public License v3.0 only**, the same as ArcadeDuck. Original copyright notices from ArcadeDuck, DuckStation and third-party components are kept in the source files, in `NOTICE` and in `THIRD-PARTY-LICENSES.txt`. Modified files carry modification notices. This repository is the corresponding source for any build of this app; prebuilt binaries are not distributed.
+
+## Credits
+
+- **StillJC** – [ArcadeDuck](https://github.com/StillJC/ArcadeDuck)
+- **Connor McLaughlin (stenzek) and DuckStation contributors** – [DuckStation](https://github.com/stenzek/duckstation)
+- Third-party libraries: SDL2, zstd, libwebp, libpng, libjpeg-turbo, FreeType, cpuinfo, SoundTouch, Shaderc (with glslang, SPIRV-Tools, SPIRV-Headers), SPIRV-Cross, [libadrenotools](https://github.com/bylaws/libadrenotools), and others listed in `THIRD-PARTY-LICENSES.txt`.
+
+## Features
+
+- **Game library**: arcade sets and PS1 disc images (`.cue`, `.chd`, `.iso`, `.pbp`, `.m3u`), All/Arcade/PS1 filters, title search, custom covers, and long-press actions for covers and per-game settings.
+- **PS1 support (added by this port)**: PS BIOS selection, two memory-card slots (create, import, erase), DualShock pads on both SIO0 controller ports, disc playback, per-game settings, and rumble on gamepads that Android exposes a vibrator for.
+- **Renderers**: OpenGL ES, Vulkan (including a user-imported Vulkan driver) and software; resolution scale, aspect ratio, display alignment, deinterlacing, crop, scaling, texture filtering, PGXP, true colour and the other core rendering options.
+- **Touch controls**: editable on-screen layout with per-game and per-orientation positions, sizes, opacity, visibility and margins; presets for Taiko Drum, Arcade Stick, Twin Stick, D-Pad, Dance Pad, Touch Lightgun, Steering Wheel, DS Controller and Custom Controller; a Map tool for assigning any target, including arcade control names and DS analog axes.
+- **Physical controllers**: two gamepads with separate P1/P2 mappings (`Pad1Gamepad`/`Pad2Gamepad`), manual capture or auto-map, per-game configuration, UI navigation, rumble, and an extra button for the in-game menu.
+- **Arcade peripherals**: control layouts for drums, guitar, dance pads, fishing reels, steering wheels and pedals, light guns, punch pads, mahjong panels and other cabinet controls.
+- **Audio**: AAudio output, volume/mute, surround expansion, time-stretch mode, buffer and latency targets, fast-forward volume and arcade gain.
+- **In-game menu**: resume, save/load state, controller preset and pad mode, analog toggle, stick as D-pad, Play As P2 for the touch overlay, OSD on/off, haptics, volume/mute and exit.
+- **OSD**: performance statistics (FPS, speed, CPU/GPU, frame times, resolution, latency), top-left/top-right position and an on/off toggle.
+- **Hotkeys**: the extra in-game-menu button is configurable; the rest of the core hotkey list is not exposed in the Android UI yet.
+- **Other**: per-game settings saved as INI in the application folder, custom Vulkan driver management with crash protection, portrait/landscape layouts, and pause-on-background.
+
+## Android frontend details
 
 This is the Android app shell for the native layer in `src/arcadeduck-android`. It hosts a
 `SurfaceView`, drives the JNI entry points in `libarcadeduck.so`, and provides a game library,
@@ -111,14 +155,14 @@ validates it) with `meta.json` at the root:
 ```json
 {
   "schemaVersion": 1,
-  "name": "Custom Android 10 @24.1.0",
-  "description": "Custom Mesa Compatibility Driver for Android 10",
-  "author": "example",
-  "packageVersion": "Commit #177b4c8",
-  "vendor": "(11/1/23)",
-  "driverVersion": "24.1.0-devel",
+  "name": "Example Driver",
+  "description": "Example custom Vulkan driver package",
+  "author": "Example Author",
+  "packageVersion": "example",
+  "vendor": "example",
+  "driverVersion": "1.2.3-example",
   "minApi": 27,
-  "libraryName": "vulkan.adtunip.so"
+  "libraryName": "vulkan.example.so"
 }
 ```
 
@@ -135,7 +179,8 @@ which requires `useLegacyPackaging = true`.
 
 ### Reporting driver problems
 
-Attach `adb logcat` output filtered for `ArcadeDuck` (or the app log file). Useful lines
+Attach `adb logcat` output filtered for `ArcadeDuck` (or `arcadeduck.log` in the
+application data folder). Useful lines
 include `Custom Vulkan driver ...`, `Graphics Driver Info`, `Vendor ID`, `deviceName`,
 `driverVersion` and `Enabled device extensions`. If the app crashed while starting the
 driver, the next launch automatically switches back to the system Vulkan driver and shows
@@ -148,8 +193,8 @@ does not reuse stale caches.
 
 - `app/src/main/java/org/arcadeduck/NativeBridge.java` – JNI declarations registered by
   `src/arcadeduck-android/jni_bridge.cpp`.
-- `app/src/main/java/org/arcadeduck/MainActivity.java` – Surface lifecycle, ROM import, gamepad
-  events, in-game menu, screen switching.
+- `app/src/main/java/org/arcadeduck/MainActivity.java` – Surface lifecycle, library/settings
+  screens, gamepad events, in-game menu and screen switching.
 - `app/src/main/java/org/arcadeduck/LibraryView.java` – game grid with add-ROM and settings
   actions.
 - `app/src/main/java/org/arcadeduck/GameCoverView.java` – generated gradient covers, or a user
@@ -157,8 +202,9 @@ does not reuse stale caches.
 - `app/src/main/java/org/arcadeduck/SettingsView.java` – audio, display and emulation settings.
 - `app/src/main/java/org/arcadeduck/GameInfo.java` / `Prefs.java` / `Ui.java` – library model,
   persisted settings and the shared design tokens.
-- `app/src/main/java/org/arcadeduck/TouchControlsView.java` – on-screen D-pad, action buttons,
-  Start and Coin.
+- `app/src/main/java/org/arcadeduck/TouchControlsView.java` – editable on-screen controls:
+  D-pad, action buttons, Start/Coin, sticks, light gun, drum, wheel/pedals, dance pad and the
+  DS-specific buttons.
 - `app/src/main/java/org/arcadeduck/VirtualPad.java` – button/axis indices shared with
   `src/arcadeduck-android/android_input_source.h`.
 - `app/build.gradle` – builds the native layer with `externalNativeBuild` and packages the
@@ -180,24 +226,30 @@ does not reuse stale caches.
 - All native calls are serialized on one `NativeBridge` worker thread, so a stop from an old
   activity always completes before a boot from a new one.
 - Output is rendered with OpenGL ES 3.1 through EGL into the Surface, or with Vulkan
-  when selected in the settings. The software renderer presents through the same GPU device.
-- Audio output uses the native AAudio API. SDL's Android audio driver is not used, because it
-  depends on SDL's Java glue classes, which this frontend does not ship.
-- Input comes from the touch overlay and from physical gamepads (key, hat and axis events).
-  Both feed the `Android` input source through JNI; the Android host installs default
-  `ArcadeControllerPort1` bindings for them.
-- While a game is running, the MENU button opens an in-game menu that pauses emulation and
-  offers save/load state, volume and mute controls, resume, and exiting back to the ROM picker.
-  Backgrounding the app pauses emulation until it returns.
+  when selected in the settings. Vulkan uses the system driver unless a custom driver is
+  selected. The software renderer presents through the same GPU device.
+- Audio output uses the native AAudio API (or the null backend). SDL's Android audio driver is
+  not used, because it depends on SDL's Java glue classes, which this frontend does not ship.
+- Input comes from the touch overlay and from up to two physical gamepads (key, hat and axis
+  events). They feed separate `Android` input sources through JNI: `Android-0` for touch P1,
+  `Android-1/2` for gamepads 1/2 and `Android-3` for touch P2. The Android host installs
+  default arcade and PS1 pad bindings for each.
+- Gamepads also navigate the Android UI while the library, settings, control editor or
+  in-game menu is open: D-pad moves focus, A/Start confirms and B goes back.
+- The in-game menu opens from the left-edge swipe, the Back button, or the mapped extra
+  gamepad button. It pauses emulation and offers save/load state, controller presets, pad
+  mode, OSD/haptics toggles, volume/mute, resume and exit. Backgrounding the app pauses
+  emulation until it returns.
 
 ## Developer hooks
 
-`MainActivity` accepts an optional `rom_path` string extra that boots a ROM already in the
-app's storage (used for automation; the normal flow is the ROM picker):
+`MainActivity` accepts an optional `rom_path` string extra that boots a ROM or disc image
+directly (used for automation; the normal flow is the library). It is handled in release
+builds as well, not only in debug builds:
 
 ```sh
 adb shell am start -n org.arcadeduck/.MainActivity \
-  --es rom_path /data/user/0/org.arcadeduck/files/roms/game.zip
+  --es rom_path /storage/emulated/0/roms/arcade2/taiko2.zip
 ```
 
 ## Limitations
