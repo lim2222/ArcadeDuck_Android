@@ -16,6 +16,7 @@ import android.os.Bundle;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.Surface;
+import android.widget.FrameLayout;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
@@ -53,6 +54,7 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
     private LinearLayout mHostList;
     private TextView mStatus;
     private ScrollView mListScroll;
+    private FrameLayout mVideoContainer;
     private SurfaceView mVideoView;
     private Surface mVideoSurface;
     private Socket mSocket;
@@ -103,10 +105,16 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         actions.addView(disconnect);
         root.addView(actions);
 
-        mVideoView = new SurfaceView(this);
+        mVideoContainer = new FrameLayout(this);
+        mVideoContainer.setVisibility(View.GONE);
+        mVideoView = new AspectSurfaceView(this);
         mVideoView.getHolder().addCallback(this);
-        mVideoView.setVisibility(View.GONE);
-        root.addView(mVideoView, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
+        mVideoContainer.addView(
+            mVideoView,
+            new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
+                                         FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        root.addView(mVideoContainer,
+                     new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
         mListScroll = new ScrollView(this);
         mHostList = new LinearLayout(this);
@@ -339,7 +347,7 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
                         mConnected = true;
                         runOnUiThread(() -> {
                             mStatus.setText("Connected as player 2");
-                            mVideoView.setVisibility(View.VISIBLE);
+                            mVideoContainer.setVisibility(View.VISIBLE);
                             mListScroll.setVisibility(View.GONE);
                             startVideoIfReady();
                         });
@@ -349,7 +357,7 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
                         stopVideo();
                         runOnUiThread(() -> {
                             mStatus.setText(describeBye(reason));
-                            mVideoView.setVisibility(View.GONE);
+                            mVideoContainer.setVisibility(View.GONE);
                             mListScroll.setVisibility(View.VISIBLE);
                         });
                         break;
@@ -575,6 +583,26 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    /** Letterboxes the 16:9 stream instead of stretching it to the screen. */
+    private static final class AspectSurfaceView extends SurfaceView {
+        AspectSurfaceView(Context context) {
+            super(context);
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int width = MeasureSpec.getSize(widthMeasureSpec);
+            int height = MeasureSpec.getSize(heightMeasureSpec);
+            if (width > 0 && height > 0) {
+                if (width * 9 > height * 16)
+                    width = height * 16 / 9;
+                else
+                    height = width * 9 / 16;
+            }
+            setMeasuredDimension(width, height);
+        }
     }
 
     /** Kept in sync with RemotePlay.CAPTURE_WIDTH/HEIGHT in the native layer. */
