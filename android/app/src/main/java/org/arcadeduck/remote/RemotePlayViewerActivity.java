@@ -74,6 +74,8 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
     private int mAssemblyCount;
     private int mAssemblyTimestampMs;
     private int mReceivedFragments;
+    private boolean mAssemblyKeyframe;
+    private boolean mWaitForKeyframe = true;
     private byte[][] mAssemblyData;
     private boolean[] mAssemblyReceived;
 
@@ -363,10 +365,12 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
                             mStreamHeight = height;
                             mVideoView.setAspect(width, height);
                             if (changed) {
-                                // Resolution changed (host rotated): rebuild the decoder.
+                                // Resolution changed (host rotated): rebuild the decoder and
+                                // ignore old/in-flight packets until the new keyframe.
                                 stopVideo();
                                 mAssemblyFrame = -1;
                                 mAssemblyReceived = null;
+                                mWaitForKeyframe = true;
                             }
                             startVideoIfReady();
                         });
@@ -412,6 +416,7 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
             return;
         }
 
+        mWaitForKeyframe = true;
         mVideoRunning = true;
         mVideoThread = new Thread(this::receiveVideo, "RemotePlayDecode");
         mVideoThread.start();
@@ -475,6 +480,14 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
             mReceivedFragments++;
 
             if (mReceivedFragments == mAssemblyCount) {
+                if (mWaitForKeyframe && !mAssemblyKeyframe) {
+                    // Decode from a fresh IDR; older frames may belong to the previous stream.
+                    mAssemblyFrame = -1;
+                    requestKeyframe();
+                    continue;
+                }
+                mWaitForKeyframe = false;
+
                 final int total = totalSize();
                 final byte[] accessUnit = new byte[total];
                 int offset = 0;
@@ -511,6 +524,8 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         mAssemblyFrame = header.frameNumber;
         mAssemblyCount = header.fragmentCount;
         mAssemblyTimestampMs = header.timestampMs;
+        mAssemblyKeyframe = header.isKeyframe();
+        // Later fragments of the same frame carry the same flag; keep it if any says keyframe.
         mReceivedFragments = 0;
         mAssemblyData = new byte[mAssemblyCount][];
         mAssemblyReceived = new boolean[mAssemblyCount];
