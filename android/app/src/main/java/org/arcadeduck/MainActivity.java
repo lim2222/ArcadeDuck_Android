@@ -445,6 +445,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
 
             @Override
+            public void onKeyFrameRequested() {
+                runOnUiThread(() -> {
+                    if (mVideoEncoder != null)
+                        mVideoEncoder.requestKeyFrame();
+                });
+            }
+
+            @Override
             public void onViewerConnected(boolean connected) {
                 runOnUiThread(() -> {
                     Toast.makeText(MainActivity.this,
@@ -482,8 +490,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mVideoEncoder = new RemotePlayVideoEncoder();
         if (!mVideoEncoder.start(
                 width, height, Prefs.getRemotePlayBitrate(this), 60,
-                (data, offset, size, pts, keyFrame) -> RemotePlayHost.getInstance().sendVideo(
-                    data, offset, size, keyFrame, pts))) {
+                (data, offset, size, pts, keyFrame, codecConfig) -> RemotePlayHost.getInstance().sendVideo(
+                    data, offset, size, keyFrame, codecConfig, pts))) {
             mVideoEncoder = null;
             Toast.makeText(this, "Could not start the video encoder", Toast.LENGTH_LONG).show();
         } else {

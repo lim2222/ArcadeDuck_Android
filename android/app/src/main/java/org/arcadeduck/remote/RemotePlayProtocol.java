@@ -43,6 +43,7 @@ public final class RemotePlayProtocol {
     public static final int MAX_INPUT_REDUNDANCY = 4;
 
     public static final int VIDEO_FLAG_KEYFRAME = 1;
+    public static final int VIDEO_FLAG_CODEC_CONFIG = 2;
 
     /** One fragment of an H.264 access unit. */
     public static final class VideoHeader {
@@ -55,6 +56,10 @@ public final class RemotePlayProtocol {
 
         public boolean isKeyframe() {
             return (flags & VIDEO_FLAG_KEYFRAME) != 0;
+        }
+
+        public boolean isCodecConfig() {
+            return (flags & VIDEO_FLAG_CODEC_CONFIG) != 0;
         }
     }
 

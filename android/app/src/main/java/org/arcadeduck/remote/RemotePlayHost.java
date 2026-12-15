@@ -38,6 +38,8 @@ public final class RemotePlayHost {
         void onRemotePlayStatus(String message);
 
         void onViewerConnected(boolean connected);
+
+        void onKeyFrameRequested();
     }
 
     private final Object mLock = new Object();
@@ -261,7 +263,7 @@ public final class RemotePlayHost {
                                          .put("ts", message.optLong("ts")));
                         break;
                     case RemotePlayProtocol.MSG_KEYFRAME:
-                        // The encoder is asked for an IDR by the video side.
+                        notifyKeyFrameRequested();
                         break;
                     case RemotePlayProtocol.MSG_BYE:
                         return;
@@ -378,7 +380,8 @@ public final class RemotePlayHost {
     }
 
     /** Fragments and sends one encoded access unit to the connected viewer. */
-    public void sendVideo(ByteBuffer data, int offset, int size, boolean keyFrame, long ptsUs) {
+    public void sendVideo(ByteBuffer data, int offset, int size, boolean keyFrame, boolean codecConfig,
+                          long ptsUs) {
         synchronized (mVideoLock) {
             if (mVideoSocket == null || mViewerAddress == null || mViewerUdpPort == 0 || size <= 0)
                 return;
@@ -391,7 +394,8 @@ public final class RemotePlayHost {
                 final int payloadOffset = i * RemotePlayProtocol.MAX_UDP_PAYLOAD;
                 final int payloadSize = Math.min(RemotePlayProtocol.MAX_UDP_PAYLOAD, size - payloadOffset);
                 final RemotePlayProtocol.VideoHeader header = new RemotePlayProtocol.VideoHeader();
-                header.flags = keyFrame ? RemotePlayProtocol.VIDEO_FLAG_KEYFRAME : 0;
+                header.flags = (keyFrame ? RemotePlayProtocol.VIDEO_FLAG_KEYFRAME : 0) |
+                               (codecConfig ? RemotePlayProtocol.VIDEO_FLAG_CODEC_CONFIG : 0);
                 header.sequence = ++mVideoSequence;
                 header.frameNumber = frameNumber;
                 header.fragmentIndex = i;
@@ -411,6 +415,15 @@ public final class RemotePlayHost {
                 }
             }
         }
+    }
+
+    private void notifyKeyFrameRequested() {
+        final Listener listener;
+        synchronized (mLock) {
+            listener = mListener;
+        }
+        if (listener != null)
+            listener.onKeyFrameRequested();
     }
 
     private void notifyViewerConnected(boolean connected) {

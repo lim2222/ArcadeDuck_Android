@@ -22,7 +22,8 @@ public final class RemotePlayVideoEncoder {
     private static final String MIME_TYPE = MediaFormat.MIMETYPE_VIDEO_AVC;
 
     public interface Listener {
-        void onAccessUnit(ByteBuffer data, int offset, int size, long presentationTimeUs, boolean keyFrame);
+        void onAccessUnit(ByteBuffer data, int offset, int size, long presentationTimeUs, boolean keyFrame,
+                          boolean codecConfig);
     }
 
     private MediaCodec mCodec;
@@ -197,7 +198,8 @@ public final class RemotePlayVideoEncoder {
         final ByteBuffer buffer = codec.getOutputBuffer(index);
         if (buffer != null && info.size > 0 && listener != null) {
             final boolean keyFrame = (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
-            listener.onAccessUnit(buffer, info.offset, info.size, info.presentationTimeUs, keyFrame);
+            final boolean codecConfig = (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0;
+            listener.onAccessUnit(buffer, info.offset, info.size, info.presentationTimeUs, keyFrame, codecConfig);
         }
         codec.releaseOutputBuffer(index, false);
     }

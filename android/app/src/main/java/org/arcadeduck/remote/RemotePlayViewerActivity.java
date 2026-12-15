@@ -75,6 +75,7 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
     private int mAssemblyTimestampMs;
     private int mReceivedFragments;
     private boolean mAssemblyKeyframe;
+    private boolean mAssemblyCodecConfig;
     private boolean mWaitForKeyframe = true;
     private byte[][] mAssemblyData;
     private boolean[] mAssemblyReceived;
@@ -480,13 +481,15 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
             mReceivedFragments++;
 
             if (mReceivedFragments == mAssemblyCount) {
-                if (mWaitForKeyframe && !mAssemblyKeyframe) {
+                if (mWaitForKeyframe && !mAssemblyKeyframe && !mAssemblyCodecConfig) {
                     // Decode from a fresh IDR; older frames may belong to the previous stream.
+                    // Codec configuration (SPS/PPS) is still queued so the IDR can decode.
                     mAssemblyFrame = -1;
                     requestKeyframe();
                     continue;
                 }
-                mWaitForKeyframe = false;
+                if (mAssemblyKeyframe)
+                    mWaitForKeyframe = false;
 
                 final int total = totalSize();
                 final byte[] accessUnit = new byte[total];
@@ -525,7 +528,7 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         mAssemblyCount = header.fragmentCount;
         mAssemblyTimestampMs = header.timestampMs;
         mAssemblyKeyframe = header.isKeyframe();
-        // Later fragments of the same frame carry the same flag; keep it if any says keyframe.
+        mAssemblyCodecConfig = header.isCodecConfig();
         mReceivedFragments = 0;
         mAssemblyData = new byte[mAssemblyCount][];
         mAssemblyReceived = new boolean[mAssemblyCount];
