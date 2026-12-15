@@ -112,20 +112,6 @@ public final class LibraryView extends FrameLayout {
         settings.setOnClickListener(v -> mListener.onOpenSettings());
         bar.addView(settings);
 
-        final TextView remotePlay =
-            Ui.text(context, getResources().getString(R.string.remote_play), 13.0f, Ui.TEXT, true);
-        remotePlay.setPadding(Ui.dp(context, 16), Ui.dp(context, 8), Ui.dp(context, 16), Ui.dp(context, 8));
-        remotePlay.setBackground(Ui.ripple(Ui.RIPPLE,
-                                          Ui.roundedStroke(context, Ui.SURFACE_RAISED, Ui.DIVIDER, 20.0f, 1.0f)));
-        remotePlay.setClickable(true);
-        remotePlay.setFocusable(true);
-        remotePlay.setOnClickListener(v -> mListener.onOpenRemotePlay());
-        final LinearLayout.LayoutParams remotePlayParams =
-            new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
-                                          LinearLayout.LayoutParams.WRAP_CONTENT);
-        remotePlayParams.leftMargin = Ui.dp(context, 8);
-        bar.addView(remotePlay, remotePlayParams);
-
         final TextView exit = Ui.text(context, getResources().getString(R.string.exit), 13.0f, Ui.TEXT, true);
         exit.setPadding(Ui.dp(context, 16), Ui.dp(context, 8), Ui.dp(context, 16), Ui.dp(context, 8));
         exit.setBackground(Ui.ripple(Ui.RIPPLE,
@@ -162,6 +148,22 @@ public final class LibraryView extends FrameLayout {
             filterRow.addView(chip, params);
             mFilterButtons[i] = chip;
         }
+
+        final TextView remotePlay =
+            Ui.text(context, getResources().getString(R.string.remote_play), 13.0f, Ui.PRIMARY, true);
+        remotePlay.setGravity(Gravity.CENTER);
+        remotePlay.setPadding(Ui.dp(context, 16), Ui.dp(context, 6), Ui.dp(context, 16), Ui.dp(context, 6));
+        remotePlay.setBackground(Ui.ripple(Ui.RIPPLE,
+                                          Ui.roundedStroke(context, Ui.SURFACE_RAISED, Ui.DIVIDER, 20.0f, 1.0f)));
+        remotePlay.setClickable(true);
+        remotePlay.setFocusable(true);
+        remotePlay.setOnClickListener(v -> mListener.onOpenRemotePlay());
+        final LinearLayout.LayoutParams remotePlayParams =
+            new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                                          LinearLayout.LayoutParams.WRAP_CONTENT);
+        remotePlayParams.leftMargin = Ui.dp(context, 8);
+        filterRow.addView(remotePlay, remotePlayParams);
+
         root.addView(filterRow, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                                                              LinearLayout.LayoutParams.WRAP_CONTENT));
         updateFilterButtons();
