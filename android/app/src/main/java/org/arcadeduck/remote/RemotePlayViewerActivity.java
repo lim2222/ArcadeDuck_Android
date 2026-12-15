@@ -358,9 +358,16 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
                         final int width = message.optInt("width", 1280);
                         final int height = message.optInt("height", 720);
                         runOnUiThread(() -> {
+                            final boolean changed = width != mStreamWidth || height != mStreamHeight;
                             mStreamWidth = width;
                             mStreamHeight = height;
                             mVideoView.setAspect(width, height);
+                            if (changed) {
+                                // Resolution changed (host rotated): rebuild the decoder.
+                                stopVideo();
+                                mAssemblyFrame = -1;
+                                mAssemblyReceived = null;
+                            }
                             startVideoIfReady();
                         });
                     } else if (RemotePlayProtocol.MSG_BYE.equals(type)) {

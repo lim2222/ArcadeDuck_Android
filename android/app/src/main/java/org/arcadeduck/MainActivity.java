@@ -103,6 +103,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView mPerformanceView;
     private final Map<String, TextView> mOsdViews = new HashMap<>();
     private final Handler mOsdHandler = new Handler(Looper.getMainLooper());
+    private int mStreamWidth;
+    private int mStreamHeight;
+    private final Runnable mRestartRemoteVideo = this::restartRemoteVideoIfNeeded;
     private int mOsdCounter;
     private int mUiStickDirection = -1;
     private int mUiHatDirection = -1;
@@ -312,6 +315,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         applyTouchSettings();
         applyDisplayAlignment();
         applyDisplayAspectRatio();
+
+        // The encoder size follows the render surface, which settles after the rotation.
+        if (mVideoEncoder != null) {
+            mRoot.removeCallbacks(mRestartRemoteVideo);
+            mRoot.postDelayed(mRestartRemoteVideo, 500);
+        }
     }
 
     /** The picture sits at the top in portrait and is centered in landscape. */
@@ -464,6 +473,25 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (mVideoEncoder != null)
             return;
 
+        final int[] streamSize = computeStreamSize();
+        final int width = streamSize[0];
+        final int height = streamSize[1];
+        mStreamWidth = width;
+        mStreamHeight = height;
+
+        mVideoEncoder = new RemotePlayVideoEncoder();
+        if (!mVideoEncoder.start(
+                width, height, Prefs.getRemotePlayBitrate(this), 60,
+                (data, offset, size, pts, keyFrame) -> RemotePlayHost.getInstance().sendVideo(
+                    data, offset, size, keyFrame, pts))) {
+            mVideoEncoder = null;
+            Toast.makeText(this, "Could not start the video encoder", Toast.LENGTH_LONG).show();
+        } else {
+            RemotePlayHost.getInstance().sendStreamInfo(width, height);
+        }
+    }
+
+    private int[] computeStreamSize() {
         final int[] display = NativeBridge.getDisplaySize();
         final int source_width = Math.max(display[0], 2);
         final int source_height = Math.max(display[1], 2);
@@ -476,19 +504,19 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             height = 1280;
             width = Math.max(2, Math.round(1280.0f * source_width / source_height));
         }
-        width &= ~1;
-        height &= ~1;
+        return new int[]{width & ~1, height & ~1};
+    }
 
-        mVideoEncoder = new RemotePlayVideoEncoder();
-        if (!mVideoEncoder.start(
-                width, height, Prefs.getRemotePlayBitrate(this), 60,
-                (data, offset, size, pts, keyFrame) -> RemotePlayHost.getInstance().sendVideo(
-                    data, offset, size, keyFrame, pts))) {
-            mVideoEncoder = null;
-            Toast.makeText(this, "Could not start the video encoder", Toast.LENGTH_LONG).show();
-        } else {
-            RemotePlayHost.getInstance().sendStreamInfo(width, height);
-        }
+    private void restartRemoteVideoIfNeeded() {
+        if (mVideoEncoder == null)
+            return;
+
+        final int[] size = computeStreamSize();
+        if (size[0] == mStreamWidth && size[1] == mStreamHeight)
+            return;
+
+        stopRemoteVideo();
+        startRemoteVideo();
     }
 
     private void stopRemoteVideo() {
