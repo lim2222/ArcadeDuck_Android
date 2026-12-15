@@ -30,6 +30,8 @@ GLuint s_program = 0;
 GLuint s_vbo = 0;
 u32 s_texture_width = 0;
 u32 s_texture_height = 0;
+u32 s_last_source_width = 0;
+u32 s_last_source_height = 0;
 
 GLuint CompileShader(GLenum type, const char* source)
 {
@@ -163,10 +165,41 @@ bool HasCaptureWindow()
 #endif
 }
 
-void CaptureOpenGLFrame(OpenGLContext* context, u32 source_width, u32 source_height)
+void CopyOpenGLFrameToTexture(OpenGLContext* context, u32 source_width, u32 source_height)
 {
 #ifdef __ANDROID__
   if (!context || source_width == 0 || source_height == 0)
+    return;
+
+  s_last_source_width = source_width;
+  s_last_source_height = source_height;
+
+  if (s_texture == 0)
+    glGenTextures(1, &s_texture);
+  glBindTexture(GL_TEXTURE_2D, s_texture);
+  if (s_texture_width != source_width || s_texture_height != source_height)
+  {
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, static_cast<GLsizei>(source_width),
+                 static_cast<GLsizei>(source_height), 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    s_texture_width = source_width;
+    s_texture_height = source_height;
+  }
+
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, static_cast<GLsizei>(source_width),
+                      static_cast<GLsizei>(source_height));
+  glBindTexture(GL_TEXTURE_2D, 0);
+#endif
+}
+
+void PresentCapturedTexture(OpenGLContext* context)
+{
+#ifdef __ANDROID__
+  if (!context || s_texture == 0)
     return;
 
   ANativeWindow* window;
@@ -212,25 +245,6 @@ void CaptureOpenGLFrame(OpenGLContext* context, u32 source_width, u32 source_hei
   if (!original_surface)
     return;
 
-  // Copy the presented frame to a texture.
-  if (s_texture == 0)
-    glGenTextures(1, &s_texture);
-  glBindTexture(GL_TEXTURE_2D, s_texture);
-  if (s_texture_width != source_width || s_texture_height != source_height)
-  {
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, static_cast<GLsizei>(source_width),
-                 static_cast<GLsizei>(source_height), 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    s_texture_width = source_width;
-    s_texture_height = source_height;
-  }
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, static_cast<GLsizei>(source_width),
-                      static_cast<GLsizei>(source_height));
-
   if (!context->MakeCurrentSurface(s_surface))
   {
     context->MakeCurrentSurface(original_surface);
@@ -261,8 +275,7 @@ void CaptureOpenGLFrame(OpenGLContext* context, u32 source_width, u32 source_hei
 
   context->SwapSurface(s_surface);
   context->MakeCurrentSurface(original_surface);
-  glViewport(0, 0, static_cast<GLsizei>(source_width), static_cast<GLsizei>(source_height));
+  glViewport(0, 0, static_cast<GLsizei>(s_last_source_width), static_cast<GLsizei>(s_last_source_height));
 #endif
 }
-
 } // namespace RemotePlay

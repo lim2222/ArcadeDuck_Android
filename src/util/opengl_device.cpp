@@ -786,11 +786,17 @@ void OpenGLDevice::EndPresent(bool explicit_present)
     PopTimestampQuery();
 
 #ifdef __ANDROID__
-  if (RemotePlay::HasCaptureWindow())
-    RemotePlay::CaptureOpenGLFrame(m_gl_context.get(), m_window_info.surface_width, m_window_info.surface_height);
-#endif
+  const bool capture_frame = RemotePlay::HasCaptureWindow();
+  if (capture_frame)
+    RemotePlay::CopyOpenGLFrameToTexture(m_gl_context.get(), m_window_info.surface_width, m_window_info.surface_height);
 
   m_gl_context->SwapBuffers();
+
+  if (capture_frame)
+    RemotePlay::PresentCapturedTexture(m_gl_context.get());
+#else
+  m_gl_context->SwapBuffers();
+#endif
 
   if (m_gpu_timing_enabled)
     KickTimestampQuery();

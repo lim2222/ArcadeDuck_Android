@@ -15,8 +15,11 @@ void SetCaptureWindow(void* native_window);
 void ReleaseCaptureWindow();
 bool HasCaptureWindow();
 
-/// Copies the current default framebuffer into the capture window and presents it.
-/// Must be called on the thread with the GL context current.
-void CaptureOpenGLFrame(OpenGLContext* context, u32 source_width, u32 source_height);
+/// Copies the current default framebuffer into a texture. Call before swapping the main surface.
+void CopyOpenGLFrameToTexture(OpenGLContext* context, u32 source_width, u32 source_height);
+
+/// Draws the copied texture into the capture window and presents it. Call after swapping
+/// the main surface, so the main back buffer is not touched.
+void PresentCapturedTexture(OpenGLContext* context);
 
 } // namespace RemotePlay
