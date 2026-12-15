@@ -155,6 +155,7 @@ private:
   void DestroyBuffers();
 
   void SetSwapInterval();
+  void InvalidateCachedState();
   void RenderBlankFrame();
 
   s32 IsRenderTargetBound(const GPUTexture* tex) const;
