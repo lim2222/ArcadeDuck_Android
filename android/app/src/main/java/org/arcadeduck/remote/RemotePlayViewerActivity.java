@@ -399,13 +399,8 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
 
     private void stopVideo() {
         mVideoRunning = false;
-        if (mUdpSocket != null) {
-            // The receive thread owns it, but closing unblocks receive().
-            try {
-                mUdpSocket.close();
-            } catch (Exception ignored) {
-            }
-        }
+        // Keep the UDP socket: on rotation the Surface is recreated and the same
+        // connection must resume. The receive loop uses a 500 ms timeout.
         if (mVideoThread != null) {
             try {
                 mVideoThread.join(1000);
