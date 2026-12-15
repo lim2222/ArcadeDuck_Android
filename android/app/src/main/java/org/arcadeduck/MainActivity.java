@@ -464,13 +464,30 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (mVideoEncoder != null)
             return;
 
+        final int[] display = NativeBridge.getDisplaySize();
+        final int source_width = Math.max(display[0], 2);
+        final int source_height = Math.max(display[1], 2);
+        int width;
+        int height;
+        if (source_width >= source_height) {
+            width = 1280;
+            height = Math.max(2, Math.round(1280.0f * source_height / source_width));
+        } else {
+            height = 1280;
+            width = Math.max(2, Math.round(1280.0f * source_width / source_height));
+        }
+        width &= ~1;
+        height &= ~1;
+
         mVideoEncoder = new RemotePlayVideoEncoder();
         if (!mVideoEncoder.start(
-                1280, 720, Prefs.getRemotePlayBitrate(this), 60,
+                width, height, Prefs.getRemotePlayBitrate(this), 60,
                 (data, offset, size, pts, keyFrame) -> RemotePlayHost.getInstance().sendVideo(
                     data, offset, size, keyFrame, pts))) {
             mVideoEncoder = null;
             Toast.makeText(this, "Could not start the video encoder", Toast.LENGTH_LONG).show();
+        } else {
+            RemotePlayHost.getInstance().sendStreamInfo(width, height);
         }
     }
 

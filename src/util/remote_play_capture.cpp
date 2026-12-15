@@ -7,6 +7,7 @@
 
 #include "common/log.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -20,6 +21,8 @@ namespace RemotePlay {
 namespace {
 
 std::atomic<bool> s_capture_enabled{false};
+std::atomic<u32> s_capture_width{1280};
+std::atomic<u32> s_capture_height{720};
 
 #ifdef __ANDROID__
 std::vector<u8> s_source_readback;
@@ -39,41 +42,42 @@ u64 NowMicroseconds()
                             .count());
 }
 
-void ConvertScaledRgbaToNv12(const u8* source, u32 source_width, u32 source_height, u8* destination)
+void ConvertScaledRgbaToNv12(const u8* source, u32 source_width, u32 source_height, u8* destination,
+                             u32 target_width, u32 target_height)
 {
   const float source_aspect = static_cast<float>(source_width) / static_cast<float>(source_height);
-  const float target_aspect = static_cast<float>(CAPTURE_WIDTH) / static_cast<float>(CAPTURE_HEIGHT);
+  const float target_aspect = static_cast<float>(target_width) / static_cast<float>(target_height);
   u32 draw_width;
   u32 draw_height;
   if (source_aspect >= target_aspect)
   {
-    draw_width = CAPTURE_WIDTH;
-    draw_height = static_cast<u32>(static_cast<float>(CAPTURE_WIDTH) / source_aspect);
+    draw_width = target_width;
+    draw_height = static_cast<u32>(static_cast<float>(target_width) / source_aspect);
   }
   else
   {
-    draw_height = CAPTURE_HEIGHT;
-    draw_width = static_cast<u32>(static_cast<float>(CAPTURE_HEIGHT) * source_aspect);
+    draw_height = target_height;
+    draw_width = static_cast<u32>(static_cast<float>(target_height) * source_aspect);
   }
-  const u32 draw_x = (CAPTURE_WIDTH - draw_width) / 2;
-  const u32 draw_y = (CAPTURE_HEIGHT - draw_height) / 2;
+  const u32 draw_x = (target_width - draw_width) / 2;
+  const u32 draw_y = (target_height - draw_height) / 2;
 
   u8* const y_plane = destination;
-  u8* const uv_plane = destination + CAPTURE_WIDTH * CAPTURE_HEIGHT;
-  std::memset(uv_plane, 128, CAPTURE_WIDTH * CAPTURE_HEIGHT / 2);
+  u8* const uv_plane = destination + target_width * target_height;
+  std::memset(uv_plane, 128, target_width * target_height / 2);
 
-  for (u32 y = 0; y < CAPTURE_HEIGHT; y++)
+  for (u32 y = 0; y < target_height; y++)
   {
-    u8* const row = y_plane + static_cast<size_t>(y) * CAPTURE_WIDTH;
+    u8* const row = y_plane + static_cast<size_t>(y) * target_width;
     if (y < draw_y || y >= (draw_y + draw_height))
     {
-      std::memset(row, 16, CAPTURE_WIDTH);
+      std::memset(row, 16, target_width);
       continue;
     }
 
     const u32 source_y = source_height - 1 - ((y - draw_y) * source_height / draw_height);
     const u8* const source_row = source + static_cast<size_t>(source_y) * source_width * 4;
-    for (u32 x = 0; x < CAPTURE_WIDTH; x++)
+    for (u32 x = 0; x < target_width; x++)
     {
       if (x < draw_x || x >= (draw_x + draw_width))
       {
@@ -87,11 +91,11 @@ void ConvertScaledRgbaToNv12(const u8* source, u32 source_width, u32 source_heig
     }
   }
 
-  for (u32 y = 0; y < CAPTURE_HEIGHT / 2; y++)
+  for (u32 y = 0; y < target_height / 2; y++)
   {
-    u8* const row = uv_plane + static_cast<size_t>(y) * CAPTURE_WIDTH;
+    u8* const row = uv_plane + static_cast<size_t>(y) * target_width;
     const u32 destination_y = y * 2;
-    for (u32 x = 0; x < CAPTURE_WIDTH / 2; x++)
+    for (u32 x = 0; x < target_width / 2; x++)
     {
       const u32 destination_x = x * 2;
       if (destination_x < draw_x || destination_x >= (draw_x + draw_width) || destination_y < draw_y ||
@@ -116,9 +120,12 @@ void ConvertScaledRgbaToNv12(const u8* source, u32 source_width, u32 source_heig
 #endif
 } // namespace
 
-void SetCaptureEnabled(bool enabled)
+void SetCaptureEnabled(bool enabled, u32 width, u32 height)
 {
 #ifdef __ANDROID__
+  s_capture_width.store(std::max(2u, width) & ~1u);
+  s_capture_height.store(std::max(2u, height) & ~1u);
+
   if (s_capture_enabled.exchange(enabled) == enabled)
     return;
 
@@ -128,9 +135,12 @@ void SetCaptureEnabled(bool enabled)
     s_frame_sequence = 0;
     s_polled_sequence = 0;
   }
-  INFO_LOG("Remote Play capture {}", enabled ? "enabled" : "disabled");
+  INFO_LOG("Remote Play capture {} at {}x{}", enabled ? "enabled" : "disabled", s_capture_width.load(),
+           s_capture_height.load());
 #else
   (void)enabled;
+  (void)width;
+  (void)height;
 #endif
 }
 
@@ -159,9 +169,9 @@ u32 PollVideoFrame(u8* buffer, u32 buffer_size, u32* width, u32* height, u64* ti
 
   std::memcpy(buffer, s_nv12_latest.data(), size);
   if (width)
-    *width = CAPTURE_WIDTH;
+    *width = s_capture_width.load();
   if (height)
-    *height = CAPTURE_HEIGHT;
+    *height = s_capture_height.load();
   if (timestamp_us)
     *timestamp_us = s_frame_timestamp_us;
   s_polled_sequence = s_frame_sequence;
@@ -183,19 +193,27 @@ void CaptureOpenGLFrame(OpenGLContext* context, u32 source_width, u32 source_hei
   if (!s_capture_enabled.load(std::memory_order_relaxed) || !context || source_width == 0 || source_height == 0)
     return;
 
+  const u32 target_width = s_capture_width.load();
+  const u32 target_height = s_capture_height.load();
+
   const size_t readback_size = static_cast<size_t>(source_width) * source_height * 4;
   if (s_source_readback.size() < readback_size)
     s_source_readback.resize(readback_size);
-  if (s_nv12_work.empty())
   {
-    s_nv12_work.resize(CAPTURE_WIDTH * CAPTURE_HEIGHT * 3 / 2);
-    s_nv12_latest.resize(CAPTURE_WIDTH * CAPTURE_HEIGHT * 3 / 2);
+    std::lock_guard lock(s_frame_mutex);
+    const size_t nv12_size = static_cast<size_t>(target_width) * target_height * 3 / 2;
+    if (s_nv12_work.size() != nv12_size)
+    {
+      s_nv12_work.resize(nv12_size);
+      s_nv12_latest.resize(nv12_size);
+    }
   }
 
   // Read-only: no framebuffer, viewport or scissor changes.
   glReadPixels(0, 0, static_cast<GLsizei>(source_width), static_cast<GLsizei>(source_height), GL_RGBA,
                GL_UNSIGNED_BYTE, s_source_readback.data());
-  ConvertScaledRgbaToNv12(s_source_readback.data(), source_width, source_height, s_nv12_work.data());
+  ConvertScaledRgbaToNv12(s_source_readback.data(), source_width, source_height, s_nv12_work.data(),
+                          target_width, target_height);
 
   {
     std::lock_guard lock(s_frame_mutex);

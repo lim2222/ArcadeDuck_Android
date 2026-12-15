@@ -56,7 +56,7 @@ public final class RemotePlayVideoEncoder {
             mHeight = height;
             mFrameBuffer = ByteBuffer.allocateDirect(width * height * 3 / 2);
 
-            NativeBridge.setRemotePlayCaptureEnabled(true);
+            NativeBridge.setRemotePlayCaptureEnabled(true, width, height);
             mRunning = true;
             mThread = new Thread(() -> run(listener), "RemotePlayEncode");
             mThread.start();
@@ -84,7 +84,7 @@ public final class RemotePlayVideoEncoder {
 
     public void stop() {
         mRunning = false;
-        NativeBridge.setRemotePlayCaptureEnabled(false);
+        NativeBridge.setRemotePlayCaptureEnabled(false, mWidth, mHeight);
 
         if (mThread != null) {
             try {

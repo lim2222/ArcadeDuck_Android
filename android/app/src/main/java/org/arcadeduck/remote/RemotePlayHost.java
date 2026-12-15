@@ -297,11 +297,29 @@ public final class RemotePlayHost {
 
     private static void send(BufferedWriter writer, JSONObject message) {
         try {
-            writer.write(message.toString());
-            writer.write('\n');
-            writer.flush();
+            synchronized (writer) {
+                writer.write(message.toString());
+                writer.write('\n');
+                writer.flush();
+            }
         } catch (IOException e) {
             Log.w(TAG, "send failed", e);
+        }
+    }
+
+    /** Tells the viewer the encoded picture size, so it can configure its decoder and aspect. */
+    public void sendStreamInfo(int width, int height) {
+        final BufferedWriter writer;
+        synchronized (mLock) {
+            writer = mViewerWriter;
+        }
+        if (writer == null)
+            return;
+
+        try {
+            send(writer, new JSONObject().put("t", "stream").put("width", width).put("height", height));
+        } catch (JSONException e) {
+            Log.w(TAG, "stream info failed", e);
         }
     }
 

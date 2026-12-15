@@ -173,6 +173,15 @@ static void JNI_shutdown(JNIEnv* env, jclass clazz)
   AndroidHost::Shutdown();
 }
 
+static jintArray JNI_getDisplaySize(JNIEnv* env, jclass clazz)
+{
+  const std::array<u32, 2> size = AndroidHost::GetDisplaySize();
+  const jint values[2] = {static_cast<jint>(size[0]), static_cast<jint>(size[1])};
+  jintArray result = env->NewIntArray(2);
+  env->SetIntArrayRegion(result, 0, 2, values);
+  return result;
+}
+
 static jint JNI_setSurface(JNIEnv* env, jclass clazz, jobject surface, jint width, jint height)
 {
   ANativeWindow* window = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
@@ -184,9 +193,11 @@ static void JNI_clearSurface(JNIEnv* env, jclass clazz, jint generation)
   AndroidHost::ClearNativeWindow(static_cast<u32>(generation));
 }
 
-static void JNI_setRemotePlayCaptureEnabled(JNIEnv* env, jclass clazz, jboolean enabled)
+static void JNI_setRemotePlayCaptureEnabled(JNIEnv* env, jclass clazz, jboolean enabled, jint width,
+                                            jint height)
 {
-  RemotePlay::SetCaptureEnabled(enabled == JNI_TRUE);
+  RemotePlay::SetCaptureEnabled(enabled == JNI_TRUE, static_cast<u32>(std::max<jint>(width, 2)),
+                                static_cast<u32>(std::max<jint>(height, 2)));
 }
 
 static jint JNI_pollRemoteVideo(JNIEnv* env, jclass clazz, jobject buffer, jlongArray info, jint timeout_ms)
@@ -448,10 +459,11 @@ static const JNINativeMethod s_native_methods[] = {
   {const_cast<char*>("bootArcade"), const_cast<char*>("(Ljava/lang/String;)Z"), reinterpret_cast<void*>(JNI_bootArcade)},
   {const_cast<char*>("stop"), const_cast<char*>("()V"), reinterpret_cast<void*>(JNI_stop)},
   {const_cast<char*>("shutdown"), const_cast<char*>("()V"), reinterpret_cast<void*>(JNI_shutdown)},
+  {const_cast<char*>("getDisplaySize"), const_cast<char*>("()[I"), reinterpret_cast<void*>(JNI_getDisplaySize)},
   {const_cast<char*>("setSurface"), const_cast<char*>("(Landroid/view/Surface;II)I"),
    reinterpret_cast<void*>(JNI_setSurface)},
   {const_cast<char*>("clearSurface"), const_cast<char*>("(I)V"), reinterpret_cast<void*>(JNI_clearSurface)},
-  {const_cast<char*>("setRemotePlayCaptureEnabled"), const_cast<char*>("(Z)V"),
+  {const_cast<char*>("setRemotePlayCaptureEnabled"), const_cast<char*>("(ZII)V"),
    reinterpret_cast<void*>(JNI_setRemotePlayCaptureEnabled)},
   {const_cast<char*>("pollRemoteVideo"), const_cast<char*>("(Ljava/nio/ByteBuffer;[JI)I"),
    reinterpret_cast<void*>(JNI_pollRemoteVideo)},

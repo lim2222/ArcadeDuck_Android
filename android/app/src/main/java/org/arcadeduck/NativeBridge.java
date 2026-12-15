@@ -128,6 +128,9 @@ public final class NativeBridge {
     /** Stops the running system and tears down the native CPU thread. */
     public static native void shutdown();
 
+    /** Current render surface size as {width, height}, or zeroes before boot. */
+    public static native int[] getDisplaySize();
+
     /**
      * Attaches (or resizes) the renderer's EGL surface for the given Android Surface. Blocks
      * until the renderer has processed the change, so the Surface stays valid for the call.
@@ -144,7 +147,7 @@ public final class NativeBridge {
     public static native void clearSurface(int generation);
 
     /** Enables or disables copying presented frames into the Remote Play capture queue. */
-    public static native void setRemotePlayCaptureEnabled(boolean enabled);
+    public static native void setRemotePlayCaptureEnabled(boolean enabled, int width, int height);
 
     /** Copies the newest captured NV12 frame. info receives width, height and timestamp (us). */
     public static native int pollRemoteVideo(ByteBuffer buffer, long[] info, int timeoutMs);

@@ -55,7 +55,9 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
     private TextView mStatus;
     private ScrollView mListScroll;
     private FrameLayout mVideoContainer;
-    private SurfaceView mVideoView;
+    private AspectSurfaceView mVideoView;
+    private int mStreamWidth;
+    private int mStreamHeight;
     private Surface mVideoSurface;
     private Socket mSocket;
     private BufferedWriter mControlWriter;
@@ -309,6 +311,8 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
 
     private void connect(String host, int port, String code) {
         closeSocket();
+        mStreamWidth = 0;
+        mStreamHeight = 0;
         mStatus.setText("Connecting to " + host + ":" + port + "…");
 
         final Thread thread = new Thread(() -> {
@@ -349,6 +353,14 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
                             mStatus.setText("Connected as player 2");
                             mVideoContainer.setVisibility(View.VISIBLE);
                             mListScroll.setVisibility(View.GONE);
+                        });
+                    } else if ("stream".equals(type)) {
+                        final int width = message.optInt("width", 1280);
+                        final int height = message.optInt("height", 720);
+                        runOnUiThread(() -> {
+                            mStreamWidth = width;
+                            mStreamHeight = height;
+                            mVideoView.setAspect(width, height);
                             startVideoIfReady();
                         });
                     } else if (RemotePlayProtocol.MSG_BYE.equals(type)) {
@@ -359,6 +371,8 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
                             mStatus.setText(describeBye(reason));
                             mVideoContainer.setVisibility(View.GONE);
                             mListScroll.setVisibility(View.VISIBLE);
+                            mStreamWidth = 0;
+                            mStreamHeight = 0;
                         });
                         break;
                     }
@@ -375,13 +389,12 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
     }
 
     private void startVideoIfReady() {
-        if (!mConnected || mVideoSurface == null || mDecoder != null)
+        if (!mConnected || mVideoSurface == null || mDecoder != null || mStreamWidth <= 0 || mStreamHeight <= 0)
             return;
 
         try {
             mDecoder = MediaCodec.createDecoderByType(MIME_TYPE);
-            final MediaFormat format = MediaFormat.createVideoFormat(MIME_TYPE, RemotePlayCaptureSize.WIDTH,
-                                                                     RemotePlayCaptureSize.HEIGHT);
+            final MediaFormat format = MediaFormat.createVideoFormat(MIME_TYPE, mStreamWidth, mStreamHeight);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
                 format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
             mDecoder.configure(format, mVideoSurface, null, 0);
@@ -580,10 +593,21 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    /** Letterboxes the 16:9 stream instead of stretching it to the screen. */
+    /** Letterboxes the stream instead of stretching it to the screen. */
     private static final class AspectSurfaceView extends SurfaceView {
+        private int mAspectWidth = 16;
+        private int mAspectHeight = 9;
+
         AspectSurfaceView(Context context) {
             super(context);
+        }
+
+        void setAspect(int width, int height) {
+            if (width <= 0 || height <= 0)
+                return;
+            mAspectWidth = width;
+            mAspectHeight = height;
+            requestLayout();
         }
 
         @Override
@@ -591,18 +615,12 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
             int width = MeasureSpec.getSize(widthMeasureSpec);
             int height = MeasureSpec.getSize(heightMeasureSpec);
             if (width > 0 && height > 0) {
-                if (width * 9 > height * 16)
-                    width = height * 16 / 9;
+                if (width * mAspectHeight > height * mAspectWidth)
+                    width = height * mAspectWidth / mAspectHeight;
                 else
-                    height = width * 9 / 16;
+                    height = width * mAspectHeight / mAspectWidth;
             }
             setMeasuredDimension(width, height);
         }
-    }
-
-    /** Kept in sync with RemotePlay.CAPTURE_WIDTH/HEIGHT in the native layer. */
-    private static final class RemotePlayCaptureSize {
-        static final int WIDTH = 1280;
-        static final int HEIGHT = 720;
     }
 }

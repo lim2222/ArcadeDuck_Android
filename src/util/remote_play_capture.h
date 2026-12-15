@@ -9,11 +9,10 @@ class OpenGLContext;
 
 namespace RemotePlay {
 
-constexpr u32 CAPTURE_WIDTH = 1280;
-constexpr u32 CAPTURE_HEIGHT = 720;
+constexpr u32 MAX_CAPTURE_DIMENSION = 1280;
 
-/// Enables or disables copying presented GL frames into the capture queue.
-void SetCaptureEnabled(bool enabled);
+/// Enables or disables copying presented GL frames into the capture queue, at width x height.
+void SetCaptureEnabled(bool enabled, u32 width, u32 height);
 bool IsCaptureEnabled();
 
 /// Copies the newest captured NV12 frame. info receives the timestamp in microseconds.
