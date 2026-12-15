@@ -88,9 +88,15 @@ public final class RemotePlayVideoEncoder {
 
         if (mThread != null) {
             try {
-                mThread.join(1000);
+                mThread.join(2000);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+            }
+            if (mThread.isAlive()) {
+                // Do not release the codec under a thread that is still using it.
+                Log.e(TAG, "Encoder thread did not stop; leaving the codec allocated");
+                mThread = null;
+                return;
             }
             mThread = null;
         }

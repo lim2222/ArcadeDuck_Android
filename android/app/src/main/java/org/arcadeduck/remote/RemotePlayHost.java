@@ -114,27 +114,18 @@ public final class RemotePlayHost {
     public void stop() {
         final Socket viewer;
         final ServerSocket server;
-        final BufferedWriter writer;
         synchronized (mLock) {
             if (!mRunning)
                 return;
             mRunning = false;
             viewer = mViewerSocket;
             server = mServerSocket;
-            writer = mViewerWriter;
             mViewerSocket = null;
             mViewerWriter = null;
             mServerSocket = null;
         }
 
-        if (writer != null) {
-            try {
-                writer.write(new JSONObject().put("t", RemotePlayProtocol.MSG_BYE).put("reason", "host stopped")
-                                 .toString() + "\n");
-                writer.flush();
-            } catch (IOException | JSONException ignored) {
-            }
-        }
+        // Closing the socket is enough; writing a bye here would race the viewer thread's writes.
         closeQuietly(viewer);
         closeQuietly(server);
         unregisterService();
