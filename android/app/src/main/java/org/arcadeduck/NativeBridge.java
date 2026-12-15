@@ -6,6 +6,8 @@ package org.arcadeduck;
 import android.content.res.AssetManager;
 import android.view.Surface;
 
+import java.nio.ByteBuffer;
+
 /**
  * Thin Java binding for libarcadeduck.so.
  *
@@ -141,8 +143,11 @@ public final class NativeBridge {
      */
     public static native void clearSurface(int generation);
 
-    /** Sets the Surface that receives a copy of each presented frame for Remote Play, or null. */
-    public static native void setRemotePlaySurface(Surface surface);
+    /** Enables or disables copying presented frames into the Remote Play capture queue. */
+    public static native void setRemotePlayCaptureEnabled(boolean enabled);
+
+    /** Copies the newest captured NV12 frame. info receives width, height and timestamp (us). */
+    public static native int pollRemoteVideo(ByteBuffer buffer, long[] info, int timeoutMs);
 
     /** Selects whether the touch overlay acts as player 1 or player 2. */
     public static native void setTouchPlayer(int player);

@@ -13,6 +13,7 @@
 #include <android/native_window_jni.h>
 #include <jni.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -183,12 +184,30 @@ static void JNI_clearSurface(JNIEnv* env, jclass clazz, jint generation)
   AndroidHost::ClearNativeWindow(static_cast<u32>(generation));
 }
 
-static void JNI_setRemotePlaySurface(JNIEnv* env, jclass clazz, jobject surface)
+static void JNI_setRemotePlayCaptureEnabled(JNIEnv* env, jclass clazz, jboolean enabled)
 {
-  ANativeWindow* const window = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
-  RemotePlay::SetCaptureWindow(window);
-  if (window)
-    ANativeWindow_release(window);
+  RemotePlay::SetCaptureEnabled(enabled == JNI_TRUE);
+}
+
+static jint JNI_pollRemoteVideo(JNIEnv* env, jclass clazz, jobject buffer, jlongArray info, jint timeout_ms)
+{
+  u8* const dst = static_cast<u8*>(env->GetDirectBufferAddress(buffer));
+  const jlong capacity = env->GetDirectBufferCapacity(buffer);
+  if (!dst || capacity <= 0 || !info || env->GetArrayLength(info) < 3)
+    return 0;
+
+  u32 width = 0;
+  u32 height = 0;
+  u64 timestamp_us = 0;
+  const u32 size = RemotePlay::PollVideoFrame(dst, static_cast<u32>(capacity), &width, &height,
+                                             &timestamp_us, static_cast<u32>(std::max<jint>(timeout_ms, 0)));
+  if (size == 0)
+    return 0;
+
+  const jlong values[3] = {static_cast<jlong>(width), static_cast<jlong>(height),
+                           static_cast<jlong>(timestamp_us)};
+  env->SetLongArrayRegion(info, 0, 3, values);
+  return static_cast<jint>(size);
 }
 
 static void JNI_setTouchPlayer(JNIEnv* env, jclass clazz, jint player)
@@ -432,8 +451,10 @@ static const JNINativeMethod s_native_methods[] = {
   {const_cast<char*>("setSurface"), const_cast<char*>("(Landroid/view/Surface;II)I"),
    reinterpret_cast<void*>(JNI_setSurface)},
   {const_cast<char*>("clearSurface"), const_cast<char*>("(I)V"), reinterpret_cast<void*>(JNI_clearSurface)},
-  {const_cast<char*>("setRemotePlaySurface"), const_cast<char*>("(Landroid/view/Surface;)V"),
-   reinterpret_cast<void*>(JNI_setRemotePlaySurface)},
+  {const_cast<char*>("setRemotePlayCaptureEnabled"), const_cast<char*>("(Z)V"),
+   reinterpret_cast<void*>(JNI_setRemotePlayCaptureEnabled)},
+  {const_cast<char*>("pollRemoteVideo"), const_cast<char*>("(Ljava/nio/ByteBuffer;[JI)I"),
+   reinterpret_cast<void*>(JNI_pollRemoteVideo)},
   {const_cast<char*>("setTouchPlayer"), const_cast<char*>("(I)V"), reinterpret_cast<void*>(JNI_setTouchPlayer)},
   {const_cast<char*>("setButton"), const_cast<char*>("(IZ)V"), reinterpret_cast<void*>(JNI_setButton)},
   {const_cast<char*>("setAxis"), const_cast<char*>("(IF)V"), reinterpret_cast<void*>(JNI_setAxis)},

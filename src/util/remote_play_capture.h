@@ -9,17 +9,19 @@ class OpenGLContext;
 
 namespace RemotePlay {
 
-/// Sets the ANativeWindow that receives a copy of each presented GL frame.
-/// Pass nullptr to release it. Only used on Android.
-void SetCaptureWindow(void* native_window);
-void ReleaseCaptureWindow();
-bool HasCaptureWindow();
+constexpr u32 CAPTURE_WIDTH = 1280;
+constexpr u32 CAPTURE_HEIGHT = 720;
 
-/// Copies the current default framebuffer into a texture. Call before swapping the main surface.
-void CopyOpenGLFrameToTexture(OpenGLContext* context, u32 source_width, u32 source_height);
+/// Enables or disables copying presented GL frames into the capture queue.
+void SetCaptureEnabled(bool enabled);
+bool IsCaptureEnabled();
 
-/// Draws the copied texture into the capture window and presents it. Call after swapping
-/// the main surface, so the main back buffer is not touched.
-void PresentCapturedTexture(OpenGLContext* context);
+/// Copies the newest captured NV12 frame. info receives the timestamp in microseconds.
+/// Returns the number of bytes written, or 0 on timeout.
+u32 PollVideoFrame(u8* buffer, u32 buffer_size, u32* width, u32* height, u64* timestamp_us,
+                   u32 timeout_ms);
+
+/// Called by OpenGLDevice::EndPresent() before the main surface is swapped.
+void CaptureOpenGLFrame(OpenGLContext* context, u32 source_width, u32 source_height);
 
 } // namespace RemotePlay

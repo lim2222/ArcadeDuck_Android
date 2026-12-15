@@ -5,277 +5,229 @@
 #include "opengl_context.h"
 #include "opengl_loader.h"
 
-#include "common/error.h"
 #include "common/log.h"
 
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstring>
 #include <mutex>
-
-#ifdef __ANDROID__
-#include <android/native_window.h>
-#endif
+#include <vector>
 
 Log_SetChannel(RemotePlayCapture);
 
 namespace RemotePlay {
 namespace {
 
-std::mutex s_window_mutex;
-#ifdef __ANDROID__
-ANativeWindow* s_window = nullptr;
-OpenGLContext* s_surface_context = nullptr;
-void* s_surface = nullptr;
-ANativeWindow* s_surface_window = nullptr;
-GLuint s_texture = 0;
-GLuint s_program = 0;
-GLuint s_vbo = 0;
-u32 s_texture_width = 0;
-u32 s_texture_height = 0;
-u32 s_last_source_width = 0;
-u32 s_last_source_height = 0;
+std::atomic<bool> s_capture_enabled{false};
 
-GLuint CompileShader(GLenum type, const char* source)
+#ifdef __ANDROID__
+GLuint s_fbo = 0;
+GLuint s_capture_texture = 0;
+std::vector<u8> s_readback;
+std::vector<u8> s_nv12_work;
+std::vector<u8> s_nv12_latest;
+
+std::mutex s_frame_mutex;
+std::condition_variable s_frame_cv;
+u32 s_frame_sequence = 0;
+u32 s_polled_sequence = 0;
+u64 s_frame_timestamp_us = 0;
+
+u64 NowMicroseconds()
 {
-  const GLuint shader = glCreateShader(type);
-  glShaderSource(shader, 1, &source, nullptr);
-  glCompileShader(shader);
-  GLint ok = GL_FALSE;
-  glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
-  if (!ok)
-  {
-    char log[512];
-    glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
-    ERROR_LOG("Remote Play shader compile failed: {}", log);
-    glDeleteShader(shader);
-    return 0;
-  }
-  return shader;
+  return static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch())
+                            .count());
 }
 
-bool EnsureProgram()
+bool EnsureCaptureTarget()
 {
-  if (s_program != 0)
+  if (s_fbo != 0)
     return true;
 
-  static constexpr char VERTEX_SHADER[] = R"(
-attribute vec2 a_pos;
-varying vec2 v_uv;
-void main()
-{
-  v_uv = vec2(a_pos.x * 0.5 + 0.5, 0.5 - a_pos.y * 0.5);
-  gl_Position = vec4(a_pos, 0.0, 1.0);
-})";
+  glGenFramebuffers(1, &s_fbo);
+  glGenTextures(1, &s_capture_texture);
+  glBindTexture(GL_TEXTURE_2D, s_capture_texture);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, CAPTURE_WIDTH, CAPTURE_HEIGHT, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+               nullptr);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glBindTexture(GL_TEXTURE_2D, 0);
 
-  static constexpr char FRAGMENT_SHADER[] = R"(
-precision mediump float;
-varying vec2 v_uv;
-uniform sampler2D u_tex;
-void main()
-{
-  gl_FragColor = texture2D(u_tex, v_uv);
-})";
-
-  const GLuint vs = CompileShader(GL_VERTEX_SHADER, VERTEX_SHADER);
-  const GLuint fs = CompileShader(GL_FRAGMENT_SHADER, FRAGMENT_SHADER);
-  if (vs == 0 || fs == 0)
+  glBindFramebuffer(GL_FRAMEBUFFER, s_fbo);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_capture_texture, 0);
+  const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  if (status != GL_FRAMEBUFFER_COMPLETE)
   {
-    if (vs != 0)
-      glDeleteShader(vs);
-    if (fs != 0)
-      glDeleteShader(fs);
+    ERROR_LOG("Remote Play capture framebuffer is incomplete: 0x{:X}", static_cast<u32>(status));
+    glDeleteFramebuffers(1, &s_fbo);
+    glDeleteTextures(1, &s_capture_texture);
+    s_fbo = 0;
+    s_capture_texture = 0;
     return false;
   }
 
-  s_program = glCreateProgram();
-  glAttachShader(s_program, vs);
-  glAttachShader(s_program, fs);
-  glBindAttribLocation(s_program, 0, "a_pos");
-  glLinkProgram(s_program);
-  glDeleteShader(vs);
-  glDeleteShader(fs);
-
-  GLint ok = GL_FALSE;
-  glGetProgramiv(s_program, GL_LINK_STATUS, &ok);
-  if (!ok)
-  {
-    char log[512];
-    glGetProgramInfoLog(s_program, sizeof(log), nullptr, log);
-    ERROR_LOG("Remote Play program link failed: {}", log);
-    glDeleteProgram(s_program);
-    s_program = 0;
-    return false;
-  }
-
-  static constexpr float QUAD[] = {-1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f};
-  glGenBuffers(1, &s_vbo);
-  glBindBuffer(GL_ARRAY_BUFFER, s_vbo);
-  glBufferData(GL_ARRAY_BUFFER, sizeof(QUAD), QUAD, GL_STATIC_DRAW);
-  glBindBuffer(GL_ARRAY_BUFFER, 0);
+  s_readback.resize(CAPTURE_WIDTH * CAPTURE_HEIGHT * 4);
+  s_nv12_work.resize(CAPTURE_WIDTH * CAPTURE_HEIGHT * 3 / 2);
+  s_nv12_latest.resize(CAPTURE_WIDTH * CAPTURE_HEIGHT * 3 / 2);
   return true;
 }
 
-void DestroySurfaceResources()
+// BT.601 limited range, with each chroma sample from its 2x2 block average.
+void ConvertRgbaToNv12(const u8* rgba, u8* nv12)
 {
-  if (s_program != 0)
+  u8* const y_plane = nv12;
+  u8* const uv_plane = nv12 + CAPTURE_WIDTH * CAPTURE_HEIGHT;
+
+  for (u32 row = 0; row < CAPTURE_HEIGHT; row++)
   {
-    glDeleteProgram(s_program);
-    s_program = 0;
+    const u8* src = rgba + static_cast<size_t>(row) * CAPTURE_WIDTH * 4;
+    u8* dst = y_plane + static_cast<size_t>(row) * CAPTURE_WIDTH;
+    for (u32 x = 0; x < CAPTURE_WIDTH; x++)
+    {
+      const s32 r = src[x * 4];
+      const s32 g = src[x * 4 + 1];
+      const s32 b = src[x * 4 + 2];
+      dst[x] = static_cast<u8>(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16);
+    }
   }
-  if (s_texture != 0)
+
+  for (u32 row = 0; row < CAPTURE_HEIGHT / 2; row++)
   {
-    glDeleteTextures(1, &s_texture);
-    s_texture = 0;
+    const u8* top = rgba + static_cast<size_t>(row * 2) * CAPTURE_WIDTH * 4;
+    const u8* bottom = top + CAPTURE_WIDTH * 4;
+    u8* dst = uv_plane + static_cast<size_t>(row) * CAPTURE_WIDTH;
+    for (u32 x = 0; x < CAPTURE_WIDTH / 2; x++)
+    {
+      const u32 i = x * 8;
+      const s32 r = (top[i] + top[i + 4] + bottom[i] + bottom[i + 4] + 2) >> 2;
+      const s32 g = (top[i + 1] + top[i + 5] + bottom[i + 1] + bottom[i + 5] + 2) >> 2;
+      const s32 b = (top[i + 2] + top[i + 6] + bottom[i + 2] + bottom[i + 6] + 2) >> 2;
+      dst[x * 2] = static_cast<u8>(((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128);
+      dst[x * 2 + 1] = static_cast<u8>(((112 * r - 94 * g - 18 * b + 128) >> 8) + 128);
+    }
   }
-  if (s_vbo != 0)
-  {
-    glDeleteBuffers(1, &s_vbo);
-    s_vbo = 0;
-  }
-  s_texture_width = 0;
-  s_texture_height = 0;
 }
 #endif
 } // namespace
 
-void SetCaptureWindow(void* native_window)
+void SetCaptureEnabled(bool enabled)
 {
-  std::lock_guard lock(s_window_mutex);
 #ifdef __ANDROID__
-  ANativeWindow* const window = static_cast<ANativeWindow*>(native_window);
-  if (window)
-    ANativeWindow_acquire(window);
-  if (s_window)
-    ANativeWindow_release(s_window);
-  s_window = window;
-  INFO_LOG("Remote Play capture window {}", s_window ? "set" : "released");
-#endif
-}
+  if (s_capture_enabled.exchange(enabled) == enabled)
+    return;
 
-void ReleaseCaptureWindow()
-{
-  SetCaptureWindow(nullptr);
-}
-
-bool HasCaptureWindow()
-{
-  std::lock_guard lock(s_window_mutex);
-#ifdef __ANDROID__
-  return s_window != nullptr;
+  if (!enabled)
+  {
+    std::lock_guard lock(s_frame_mutex);
+    s_frame_sequence = 0;
+    s_polled_sequence = 0;
+  }
+  INFO_LOG("Remote Play capture {}", enabled ? "enabled" : "disabled");
 #else
-  return false;
+  (void)enabled;
 #endif
 }
 
-void CopyOpenGLFrameToTexture(OpenGLContext* context, u32 source_width, u32 source_height)
+bool IsCaptureEnabled()
+{
+  return s_capture_enabled.load(std::memory_order_relaxed);
+}
+
+u32 PollVideoFrame(u8* buffer, u32 buffer_size, u32* width, u32* height, u64* timestamp_us,
+                   u32 timeout_ms)
 {
 #ifdef __ANDROID__
-  if (!context || source_width == 0 || source_height == 0)
-    return;
+  if (!buffer)
+    return 0;
 
-  s_last_source_width = source_width;
-  s_last_source_height = source_height;
-
-  if (s_texture == 0)
-    glGenTextures(1, &s_texture);
-  glBindTexture(GL_TEXTURE_2D, s_texture);
-  if (s_texture_width != source_width || s_texture_height != source_height)
+  std::unique_lock lock(s_frame_mutex);
+  if (!s_frame_cv.wait_for(lock, std::chrono::milliseconds(timeout_ms),
+                           []() { return s_frame_sequence != s_polled_sequence; }))
   {
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, static_cast<GLsizei>(source_width),
-                 static_cast<GLsizei>(source_height), 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    s_texture_width = source_width;
-    s_texture_height = source_height;
+    return 0;
   }
 
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, static_cast<GLsizei>(source_width),
-                      static_cast<GLsizei>(source_height));
-  glBindTexture(GL_TEXTURE_2D, 0);
+  const u32 size = static_cast<u32>(s_nv12_latest.size());
+  if (buffer_size < size)
+    return 0;
+
+  std::memcpy(buffer, s_nv12_latest.data(), size);
+  if (width)
+    *width = CAPTURE_WIDTH;
+  if (height)
+    *height = CAPTURE_HEIGHT;
+  if (timestamp_us)
+    *timestamp_us = s_frame_timestamp_us;
+  s_polled_sequence = s_frame_sequence;
+  return size;
+#else
+  (void)buffer;
+  (void)buffer_size;
+  (void)width;
+  (void)height;
+  (void)timestamp_us;
+  (void)timeout_ms;
+  return 0;
 #endif
 }
 
-void PresentCapturedTexture(OpenGLContext* context)
+void CaptureOpenGLFrame(OpenGLContext* context, u32 source_width, u32 source_height)
 {
 #ifdef __ANDROID__
-  if (!context || s_texture == 0)
+  if (!s_capture_enabled.load(std::memory_order_relaxed) || !context || source_width == 0 || source_height == 0)
+    return;
+  if (!EnsureCaptureTarget())
     return;
 
-  ANativeWindow* window;
+  const float source_aspect = static_cast<float>(source_width) / static_cast<float>(source_height);
+  const float target_aspect = static_cast<float>(CAPTURE_WIDTH) / static_cast<float>(CAPTURE_HEIGHT);
+  u32 draw_width;
+  u32 draw_height;
+  if (source_aspect >= target_aspect)
   {
-    std::lock_guard lock(s_window_mutex);
-    window = s_window;
-    if (window)
-      ANativeWindow_acquire(window);
+    draw_width = CAPTURE_WIDTH;
+    draw_height = static_cast<u32>(static_cast<float>(CAPTURE_WIDTH) / source_aspect);
   }
-
-  if (!window)
+  else
   {
-    if (s_surface && s_surface_context)
-    {
-      s_surface_context->DestroyWindowSurface(s_surface);
-      s_surface = nullptr;
-      s_surface_context = nullptr;
-      s_surface_window = nullptr;
-      DestroySurfaceResources();
-    }
-    return;
+    draw_height = CAPTURE_HEIGHT;
+    draw_width = static_cast<u32>(static_cast<float>(CAPTURE_HEIGHT) * source_aspect);
   }
+  const u32 draw_x = (CAPTURE_WIDTH - draw_width) / 2;
+  const u32 draw_y = (CAPTURE_HEIGHT - draw_height) / 2;
 
-  if (s_surface_window != window || s_surface_context != context)
-  {
-    if (s_surface && s_surface_context)
-      s_surface_context->DestroyWindowSurface(s_surface);
-    s_surface = nullptr;
-    s_surface_context = context;
-    s_surface_window = window;
-
-    Error error;
-    s_surface = context->CreateWindowSurface(window, &error);
-    if (!s_surface)
-      WARNING_LOG("Failed to create Remote Play capture surface: {}", error.GetDescription());
-  }
-  ANativeWindow_release(window);
-
-  if (!s_surface || !EnsureProgram())
-    return;
-
-  void* const original_surface = context->GetCurrentSurface();
-  if (!original_surface)
-    return;
-
-  if (!context->MakeCurrentSurface(s_surface))
-  {
-    context->MakeCurrentSurface(original_surface);
-    return;
-  }
-
-  const u32 destination_width = static_cast<u32>(ANativeWindow_getWidth(s_surface_window));
-  const u32 destination_height = static_cast<u32>(ANativeWindow_getHeight(s_surface_window));
-  glViewport(0, 0, static_cast<GLsizei>(destination_width), static_cast<GLsizei>(destination_height));
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s_fbo);
   glDisable(GL_SCISSOR_TEST);
-  glDisable(GL_DEPTH_TEST);
-  glDisable(GL_BLEND);
-  glDisable(GL_CULL_FACE);
   glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
   glClear(GL_COLOR_BUFFER_BIT);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+  glBlitFramebuffer(0, 0, static_cast<GLint>(source_width), static_cast<GLint>(source_height),
+                    static_cast<GLint>(draw_x), static_cast<GLint>(draw_y),
+                    static_cast<GLint>(draw_x + draw_width), static_cast<GLint>(draw_y + draw_height),
+                    GL_COLOR_BUFFER_BIT, GL_LINEAR);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, s_fbo);
+  glReadPixels(0, 0, CAPTURE_WIDTH, CAPTURE_HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, s_readback.data());
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-  glUseProgram(s_program);
-  glActiveTexture(GL_TEXTURE0);
-  glBindTexture(GL_TEXTURE_2D, s_texture);
-  glUniform1i(glGetUniformLocation(s_program, "u_tex"), 0);
-  glBindBuffer(GL_ARRAY_BUFFER, s_vbo);
-  glEnableVertexAttribArray(0);
-  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
-  glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-  glDisableVertexAttribArray(0);
-  glBindBuffer(GL_ARRAY_BUFFER, 0);
-  glUseProgram(0);
+  ConvertRgbaToNv12(s_readback.data(), s_nv12_work.data());
 
-  context->SwapSurface(s_surface);
-  context->MakeCurrentSurface(original_surface);
-  glViewport(0, 0, static_cast<GLsizei>(s_last_source_width), static_cast<GLsizei>(s_last_source_height));
+  {
+    std::lock_guard lock(s_frame_mutex);
+    s_nv12_work.swap(s_nv12_latest);
+    s_frame_timestamp_us = NowMicroseconds();
+    s_frame_sequence++;
+  }
+  s_frame_cv.notify_one();
+#else
+  (void)context;
+  (void)source_width;
+  (void)source_height;
 #endif
 }
+
 } // namespace RemotePlay
