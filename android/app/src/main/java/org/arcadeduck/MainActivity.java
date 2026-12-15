@@ -901,6 +901,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
 
             @Override
+            public void onOpenRemotePlay() {
+                startActivity(new Intent(MainActivity.this, RemotePlayViewerActivity.class));
+            }
+
+            @Override
             public void onExitApp() {
                 exitApp();
             }
@@ -1049,10 +1054,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 beginMenuButtonCapture();
             }
 
-            @Override
-            public void onOpenRemotePlayViewer() {
-                startActivity(new Intent(MainActivity.this, RemotePlayViewerActivity.class));
-            }
         }, perGame);
 
         mRoot.addView(mSettingsView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,

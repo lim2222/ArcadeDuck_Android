@@ -42,6 +42,8 @@ public final class LibraryView extends FrameLayout {
 
         void onOpenSettings();
 
+        void onOpenRemotePlay();
+
         void onExitApp();
     }
 
@@ -109,6 +111,20 @@ public final class LibraryView extends FrameLayout {
         settings.setFocusable(true);
         settings.setOnClickListener(v -> mListener.onOpenSettings());
         bar.addView(settings);
+
+        final TextView remotePlay =
+            Ui.text(context, getResources().getString(R.string.remote_play), 13.0f, Ui.TEXT, true);
+        remotePlay.setPadding(Ui.dp(context, 16), Ui.dp(context, 8), Ui.dp(context, 16), Ui.dp(context, 8));
+        remotePlay.setBackground(Ui.ripple(Ui.RIPPLE,
+                                          Ui.roundedStroke(context, Ui.SURFACE_RAISED, Ui.DIVIDER, 20.0f, 1.0f)));
+        remotePlay.setClickable(true);
+        remotePlay.setFocusable(true);
+        remotePlay.setOnClickListener(v -> mListener.onOpenRemotePlay());
+        final LinearLayout.LayoutParams remotePlayParams =
+            new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                                          LinearLayout.LayoutParams.WRAP_CONTENT);
+        remotePlayParams.leftMargin = Ui.dp(context, 8);
+        bar.addView(remotePlay, remotePlayParams);
 
         final TextView exit = Ui.text(context, getResources().getString(R.string.exit), 13.0f, Ui.TEXT, true);
         exit.setPadding(Ui.dp(context, 16), Ui.dp(context, 8), Ui.dp(context, 16), Ui.dp(context, 8));

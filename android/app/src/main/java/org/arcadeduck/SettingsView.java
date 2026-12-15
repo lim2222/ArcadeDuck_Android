@@ -49,8 +49,6 @@ public final class SettingsView extends FrameLayout {
         void onResetTouchMapping();
 
         void onExtraButtonMapping();
-
-        void onOpenRemotePlayViewer();
     }
 
     private interface IntConsumer {
@@ -325,13 +323,6 @@ public final class SettingsView extends FrameLayout {
                          menuKeycode >= 0 ? KeyEvent.keyCodeToString(menuKeycode) :
                                             getResources().getString(R.string.extra_button_none),
                          mListener::onExtraButtonMapping);
-
-        // Remote Play.
-        addSection(content, getResources().getString(R.string.section_remote_play));
-        final LinearLayout remotePlayCard = addCard(content);
-        addActionRow(remotePlayCard, getResources().getString(R.string.open_remote_play_viewer),
-                     getResources().getString(R.string.open_remote_play_viewer_summary),
-                     mListener::onOpenRemotePlayViewer);
 
         // Memory cards.
         addSection(content, getResources().getString(R.string.section_memory_cards));
