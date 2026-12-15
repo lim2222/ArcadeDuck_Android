@@ -56,6 +56,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import org.arcadeduck.remote.RemotePlayHost;
+import org.arcadeduck.remote.RemotePlayViewerActivity;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -1033,6 +1034,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             @Override
             public void onExtraButtonMapping() {
                 beginMenuButtonCapture();
+            }
+
+            @Override
+            public void onOpenRemotePlayViewer() {
+                startActivity(new Intent(MainActivity.this, RemotePlayViewerActivity.class));
             }
         }, perGame);
 

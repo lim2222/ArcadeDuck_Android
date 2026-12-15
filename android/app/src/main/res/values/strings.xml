@@ -199,6 +199,9 @@
     <string name="renderer_sw">Software</string>
     <string name="section_custom_driver">Custom Vulkan Driver</string>
     <string name="section_ds_mapping">DS Controller Mapping</string>
+    <string name="section_remote_play">Remote Play</string>
+    <string name="open_remote_play_viewer">Open Remote Play viewer</string>
+    <string name="open_remote_play_viewer_summary">Connect to a host on the same Wi-Fi and play as player 2</string>
     <string name="gamepad_port">Gamepad port</string>
     <string name="gamepad_port_1">Port 1</string>
     <string name="gamepad_port_2">Port 2</string>

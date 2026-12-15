@@ -1,0 +1,306 @@
+// SPDX-FileCopyrightText: 2026 lim2222
+// SPDX-License-Identifier: GPL-3.0-only
+
+package org.arcadeduck.remote;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.net.nsd.NsdManager;
+import android.net.nsd.NsdServiceInfo;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.net.InetAddress;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+
+/** Discovers and connects to a Remote Play host. v1 only shows the control-channel status. */
+public final class RemotePlayViewerActivity extends Activity {
+    private static final String TAG = "RemotePlayViewer";
+
+    private final Object mLock = new Object();
+    private NsdManager mNsdManager;
+    private NsdManager.DiscoveryListener mDiscoveryListener;
+    private LinearLayout mHostList;
+    private TextView mStatus;
+    private Socket mSocket;
+    private Thread mReadThread;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        final LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(24), dp(20), dp(20));
+        root.setBackgroundColor(0xFF101217);
+
+        final TextView title = text("Remote Play Viewer", 24.0f, 0xFFFFFFFF);
+        root.addView(title);
+        mStatus = text("Searching for hosts…", 14.0f, 0xFFB8C4D8);
+        mStatus.setPadding(0, dp(8), 0, dp(12));
+        root.addView(mStatus);
+
+        final LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        final Button refresh = button("Refresh");
+        refresh.setOnClickListener(v -> restartDiscovery());
+        actions.addView(refresh);
+        final Button manual = button("Manual connect");
+        manual.setOnClickListener(v -> showManualConnectDialog());
+        actions.addView(manual);
+        root.addView(actions);
+
+        final ScrollView scroll = new ScrollView(this);
+        mHostList = new LinearLayout(this);
+        mHostList.setOrientation(LinearLayout.VERTICAL);
+        mHostList.setPadding(0, dp(12), 0, dp(12));
+        scroll.addView(mHostList);
+        root.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
+
+        setContentView(root);
+        restartDiscovery();
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopDiscovery();
+        closeSocket();
+        super.onDestroy();
+    }
+
+    private void restartDiscovery() {
+        stopDiscovery();
+        mHostList.removeAllViews();
+        mStatus.setText("Searching for hosts…");
+
+        mNsdManager = (NsdManager) getSystemService(Context.NSD_SERVICE);
+        if (mNsdManager == null) {
+            mStatus.setText("DNS-SD is not available");
+            return;
+        }
+
+        mDiscoveryListener = new NsdManager.DiscoveryListener() {
+            @Override
+            public void onDiscoveryStarted(String serviceType) {}
+
+            @Override
+            public void onServiceFound(NsdServiceInfo serviceInfo) {
+                if (!RemotePlayProtocol.SERVICE_TYPE.equals(serviceInfo.getServiceType()))
+                    return;
+                try {
+                    mNsdManager.resolveService(serviceInfo, new NsdManager.ResolveListener() {
+                        @Override
+                        public void onResolveFailed(NsdServiceInfo info, int errorCode) {}
+
+                        @Override
+                        public void onServiceResolved(NsdServiceInfo info) {
+                            runOnUiThread(() -> addHost(info));
+                        }
+                    });
+                } catch (IllegalArgumentException ignored) {
+                }
+            }
+
+            @Override
+            public void onServiceLost(NsdServiceInfo serviceInfo) {}
+
+            @Override
+            public void onDiscoveryStopped(String serviceType) {}
+
+            @Override
+            public void onStartDiscoveryFailed(String serviceType, int errorCode) {
+                runOnUiThread(() -> mStatus.setText("Discovery failed: " + errorCode));
+            }
+
+            @Override
+            public void onStopDiscoveryFailed(String serviceType, int errorCode) {}
+        };
+
+        try {
+            mNsdManager.discoverServices(RemotePlayProtocol.SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD,
+                                        mDiscoveryListener);
+        } catch (IllegalArgumentException e) {
+            mStatus.setText("Discovery could not start");
+        }
+    }
+
+    private void stopDiscovery() {
+        if (mNsdManager == null || mDiscoveryListener == null)
+            return;
+        try {
+            mNsdManager.stopServiceDiscovery(mDiscoveryListener);
+        } catch (IllegalArgumentException ignored) {
+        }
+        mDiscoveryListener = null;
+    }
+
+    private void addHost(NsdServiceInfo info) {
+        final InetAddress address = info.getHost();
+        if (address == null)
+            return;
+
+        final String host = address.getHostAddress();
+        final int port = info.getPort();
+        final String label = info.getServiceName() + "\n" + host + ":" + port;
+        final TextView entry = text(label, 15.0f, 0xFFFFFFFF);
+        entry.setPadding(dp(12), dp(12), dp(12), dp(12));
+        entry.setOnClickListener(v -> showPairingDialog(host, port));
+        mHostList.addView(entry);
+        mStatus.setText("Tap a host to connect");
+    }
+
+    private void showManualConnectDialog() {
+        final EditText address = new EditText(this);
+        address.setHint("Host address");
+        final EditText port = new EditText(this);
+        port.setHint("Port");
+        port.setText(Integer.toString(RemotePlayProtocol.DEFAULT_PORT));
+        final EditText code = new EditText(this);
+        code.setHint("Pairing code");
+
+        final LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.addView(address);
+        layout.addView(port);
+        layout.addView(code);
+
+        new AlertDialog.Builder(this)
+            .setTitle("Manual connect")
+            .setView(layout)
+            .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                final String host = address.getText().toString().trim();
+                final int portNumber;
+                try {
+                    portNumber = Integer.parseInt(port.getText().toString().trim());
+                } catch (NumberFormatException e) {
+                    Toast.makeText(this, "Invalid port", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                connect(host, portNumber, code.getText().toString().trim());
+            })
+            .setNegativeButton(android.R.string.cancel, null)
+            .show();
+    }
+
+    private void showPairingDialog(String host, int port) {
+        final EditText code = new EditText(this);
+        code.setHint("Pairing code shown on the host");
+        new AlertDialog.Builder(this)
+            .setTitle(host + ":" + port)
+            .setView(code)
+            .setPositiveButton("Connect", (dialog, which) -> connect(host, port, code.getText().toString().trim()))
+            .setNegativeButton(android.R.string.cancel, null)
+            .show();
+    }
+
+    private void connect(String host, int port, String code) {
+        closeSocket();
+        mStatus.setText("Connecting to " + host + ":" + port + "…");
+
+        final Thread thread = new Thread(() -> {
+            try {
+                final Socket socket = new Socket(host, port);
+                socket.setTcpNoDelay(true);
+                synchronized (mLock) {
+                    mSocket = socket;
+                }
+
+                final BufferedWriter writer =
+                    new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
+                final JSONObject hello = new JSONObject();
+                hello.put("t", RemotePlayProtocol.MSG_HELLO);
+                hello.put("v", RemotePlayProtocol.VERSION);
+                hello.put("code", code);
+                writer.write(hello.toString());
+                writer.write('\n');
+                writer.flush();
+
+                final BufferedReader reader =
+                    new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    final JSONObject message = new JSONObject(line);
+                    final String type = message.optString("t", "");
+                    if (RemotePlayProtocol.MSG_ACCEPT.equals(type)) {
+                        runOnUiThread(() -> mStatus.setText("Connected as player 2"));
+                    } else if (RemotePlayProtocol.MSG_BYE.equals(type)) {
+                        final String reason = message.optString("reason", "");
+                        runOnUiThread(() -> mStatus.setText(describeBye(reason)));
+                        break;
+                    }
+                }
+            } catch (Exception e) {
+                runOnUiThread(() -> mStatus.setText("Connection failed: " + e.getMessage()));
+            } finally {
+                closeSocket();
+            }
+        }, "RemotePlayViewerConnect");
+        mReadThread = thread;
+        thread.start();
+    }
+
+    private static String describeBye(String reason) {
+        switch (reason) {
+            case "version":
+                return "Host version is too old, please update";
+            case "code":
+                return "Pairing code is incorrect";
+            case "busy":
+                return "Host already has a viewer";
+            default:
+                return "Disconnected: " + reason;
+        }
+    }
+
+    private void closeSocket() {
+        final Socket socket;
+        synchronized (mLock) {
+            socket = mSocket;
+            mSocket = null;
+        }
+        if (socket != null) {
+            try {
+                socket.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private TextView text(String value, float size, int color) {
+        final TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        return view;
+    }
+
+    private Button button(String label) {
+        final Button button = new Button(this);
+        button.setText(label);
+        final LinearLayout.LayoutParams params =
+            new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                                          LinearLayout.LayoutParams.WRAP_CONTENT);
+        params.rightMargin = dp(8);
+        button.setLayoutParams(params);
+        return button;
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+}
