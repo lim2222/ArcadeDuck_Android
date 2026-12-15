@@ -28,6 +28,8 @@ std::atomic<u32> s_capture_height{720};
 std::vector<u8> s_source_readback;
 std::vector<u8> s_nv12_work;
 std::vector<u8> s_nv12_latest;
+GLuint s_capture_fbo = 0;
+GLuint s_capture_texture = 0;
 
 // Held for the whole capture (readback + conversion), so a mode change cannot
 // resize the buffers while they are being written.
@@ -44,6 +46,54 @@ u64 NowMicroseconds()
   return static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
                             std::chrono::steady_clock::now().time_since_epoch())
                             .count());
+}
+
+bool EnsureCaptureTarget()
+{
+  if (s_capture_fbo != 0)
+    return true;
+
+  glGenFramebuffers(1, &s_capture_fbo);
+  glGenTextures(1, &s_capture_texture);
+  glBindTexture(GL_TEXTURE_2D, s_capture_texture);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, MAX_CAPTURE_DIMENSION, MAX_CAPTURE_DIMENSION, 0, GL_RGBA,
+               GL_UNSIGNED_BYTE, nullptr);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glBindTexture(GL_TEXTURE_2D, 0);
+  glBindFramebuffer(GL_FRAMEBUFFER, s_capture_fbo);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_capture_texture, 0);
+  const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  if (status != GL_FRAMEBUFFER_COMPLETE)
+  {
+    ERROR_LOG("Remote Play capture framebuffer incomplete: 0x{:X}", static_cast<u32>(status));
+    glDeleteFramebuffers(1, &s_capture_fbo);
+    glDeleteTextures(1, &s_capture_texture);
+    s_capture_fbo = 0;
+    s_capture_texture = 0;
+    return false;
+  }
+  return true;
+}
+
+void ComputeDrawRect(u32 source_width, u32 source_height, u32 target_width, u32 target_height, u32* draw_x,
+                     u32* draw_y, u32* draw_width, u32* draw_height)
+{
+  const float source_aspect = static_cast<float>(source_width) / static_cast<float>(source_height);
+  const float target_aspect = static_cast<float>(target_width) / static_cast<float>(target_height);
+  if (source_aspect >= target_aspect)
+  {
+    *draw_width = target_width;
+    *draw_height = static_cast<u32>(static_cast<float>(target_width) / source_aspect);
+  }
+  else
+  {
+    *draw_height = target_height;
+    *draw_width = static_cast<u32>(static_cast<float>(target_height) * source_aspect);
+  }
+  *draw_x = (target_width - *draw_width) / 2;
+  *draw_y = (target_height - *draw_height) / 2;
 }
 
 void ConvertScaledRgbaToNv12(const u8* source, u32 source_width, u32 source_height, u8* destination,
@@ -210,7 +260,10 @@ void CaptureOpenGLFrame(OpenGLContext* context, u32 source_width, u32 source_hei
   const u32 target_width = s_capture_width.load();
   const u32 target_height = s_capture_height.load();
 
-  const size_t readback_size = static_cast<size_t>(source_width) * source_height * 4;
+  if (!EnsureCaptureTarget())
+    return;
+
+  const size_t readback_size = static_cast<size_t>(target_width) * target_height * 4;
   if (s_source_readback.size() < readback_size)
     s_source_readback.resize(readback_size);
   {
@@ -222,10 +275,27 @@ void CaptureOpenGLFrame(OpenGLContext* context, u32 source_width, u32 source_hei
     }
   }
 
-  // Read-only: no framebuffer, viewport or scissor changes.
-  glReadPixels(0, 0, static_cast<GLsizei>(source_width), static_cast<GLsizei>(source_height), GL_RGBA,
+  // Scale on the GPU into a small FBO, then read back at the stream size.
+  u32 draw_x;
+  u32 draw_y;
+  u32 draw_width;
+  u32 draw_height;
+  ComputeDrawRect(source_width, source_height, target_width, target_height, &draw_x, &draw_y, &draw_width,
+                  &draw_height);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s_capture_fbo);
+  glDisable(GL_SCISSOR_TEST);
+  glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+  glClear(GL_COLOR_BUFFER_BIT);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+  glBlitFramebuffer(0, 0, static_cast<GLint>(source_width), static_cast<GLint>(source_height),
+                    static_cast<GLint>(draw_x), static_cast<GLint>(draw_y),
+                    static_cast<GLint>(draw_x + draw_width), static_cast<GLint>(draw_y + draw_height),
+                    GL_COLOR_BUFFER_BIT, GL_LINEAR);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, s_capture_fbo);
+  glReadPixels(0, 0, static_cast<GLsizei>(target_width), static_cast<GLsizei>(target_height), GL_RGBA,
                GL_UNSIGNED_BYTE, s_source_readback.data());
-  ConvertScaledRgbaToNv12(s_source_readback.data(), source_width, source_height, s_nv12_work.data(),
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  ConvertScaledRgbaToNv12(s_source_readback.data(), target_width, target_height, s_nv12_work.data(),
                           target_width, target_height);
 
   s_nv12_work.swap(s_nv12_latest);

@@ -48,6 +48,8 @@ public final class RemotePlayVideoEncoder {
                               MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR);
             format.setInteger(MediaFormat.KEY_LATENCY, 1);
             format.setInteger(MediaFormat.KEY_PRIORITY, 0);
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R)
+                format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
 
             mCodec = MediaCodec.createEncoderByType(MIME_TYPE);
             mCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
