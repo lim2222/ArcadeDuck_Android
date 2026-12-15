@@ -29,8 +29,12 @@ std::vector<u8> s_source_readback;
 std::vector<u8> s_nv12_work;
 std::vector<u8> s_nv12_latest;
 
+// Held for the whole capture (readback + conversion), so a mode change cannot
+// resize the buffers while they are being written.
 std::mutex s_frame_mutex;
 std::condition_variable s_frame_cv;
+u32 s_frame_width = 1280;
+u32 s_frame_height = 720;
 u32 s_frame_sequence = 0;
 u32 s_polled_sequence = 0;
 u64 s_frame_timestamp_us = 0;
@@ -123,20 +127,29 @@ void ConvertScaledRgbaToNv12(const u8* source, u32 source_width, u32 source_heig
 void SetCaptureEnabled(bool enabled, u32 width, u32 height)
 {
 #ifdef __ANDROID__
-  s_capture_width.store(std::max(2u, width) & ~1u);
-  s_capture_height.store(std::max(2u, height) & ~1u);
+  const u32 new_width = std::max(2u, width) & ~1u;
+  const u32 new_height = std::max(2u, height) & ~1u;
 
-  if (s_capture_enabled.exchange(enabled) == enabled)
-    return;
-
-  if (!enabled)
   {
     std::lock_guard lock(s_frame_mutex);
-    s_frame_sequence = 0;
-    s_polled_sequence = 0;
+    const bool changed = (s_capture_width.load() != new_width || s_capture_height.load() != new_height);
+    s_capture_width.store(new_width);
+    s_capture_height.store(new_height);
+
+    if (changed || !enabled)
+    {
+      // Do not hand a frame captured for the old size to the new encoder.
+      s_frame_width = new_width;
+      s_frame_height = new_height;
+      s_frame_sequence = 0;
+      s_polled_sequence = 0;
+      s_nv12_latest.assign(static_cast<size_t>(new_width) * new_height * 3 / 2, 0);
+    }
   }
-  INFO_LOG("Remote Play capture {} at {}x{}", enabled ? "enabled" : "disabled", s_capture_width.load(),
-           s_capture_height.load());
+
+  const bool was_enabled = s_capture_enabled.exchange(enabled);
+  if (was_enabled != enabled)
+    INFO_LOG("Remote Play capture {} at {}x{}", enabled ? "enabled" : "disabled", new_width, new_height);
 #else
   (void)enabled;
   (void)width;
@@ -169,9 +182,9 @@ u32 PollVideoFrame(u8* buffer, u32 buffer_size, u32* width, u32* height, u64* ti
 
   std::memcpy(buffer, s_nv12_latest.data(), size);
   if (width)
-    *width = s_capture_width.load();
+    *width = s_frame_width;
   if (height)
-    *height = s_capture_height.load();
+    *height = s_frame_height;
   if (timestamp_us)
     *timestamp_us = s_frame_timestamp_us;
   s_polled_sequence = s_frame_sequence;
@@ -193,6 +206,7 @@ void CaptureOpenGLFrame(OpenGLContext* context, u32 source_width, u32 source_hei
   if (!s_capture_enabled.load(std::memory_order_relaxed) || !context || source_width == 0 || source_height == 0)
     return;
 
+  std::unique_lock lock(s_frame_mutex);
   const u32 target_width = s_capture_width.load();
   const u32 target_height = s_capture_height.load();
 
@@ -200,7 +214,6 @@ void CaptureOpenGLFrame(OpenGLContext* context, u32 source_width, u32 source_hei
   if (s_source_readback.size() < readback_size)
     s_source_readback.resize(readback_size);
   {
-    std::lock_guard lock(s_frame_mutex);
     const size_t nv12_size = static_cast<size_t>(target_width) * target_height * 3 / 2;
     if (s_nv12_work.size() != nv12_size)
     {
@@ -215,12 +228,13 @@ void CaptureOpenGLFrame(OpenGLContext* context, u32 source_width, u32 source_hei
   ConvertScaledRgbaToNv12(s_source_readback.data(), source_width, source_height, s_nv12_work.data(),
                           target_width, target_height);
 
-  {
-    std::lock_guard lock(s_frame_mutex);
-    s_nv12_work.swap(s_nv12_latest);
-    s_frame_timestamp_us = NowMicroseconds();
-    s_frame_sequence++;
-  }
+  s_nv12_work.swap(s_nv12_latest);
+  s_frame_width = target_width;
+  s_frame_height = target_height;
+  s_frame_timestamp_us = NowMicroseconds();
+  s_frame_sequence++;
+
+  lock.unlock();
   s_frame_cv.notify_one();
 #else
   (void)context;
