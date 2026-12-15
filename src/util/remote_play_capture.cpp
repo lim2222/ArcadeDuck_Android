@@ -53,6 +53,15 @@ bool EnsureCaptureTarget()
   if (s_capture_fbo != 0)
     return true;
 
+  // Creation happens on the first captured frame; leave the renderer's bindings untouched.
+  GLint old_active_texture = GL_TEXTURE0;
+  GLint old_texture = 0;
+  GLint old_draw_fbo = 0;
+  glGetIntegerv(GL_ACTIVE_TEXTURE, &old_active_texture);
+  glActiveTexture(GL_TEXTURE0);
+  glGetIntegerv(GL_TEXTURE_BINDING_2D, &old_texture);
+  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &old_draw_fbo);
+
   glGenFramebuffers(1, &s_capture_fbo);
   glGenTextures(1, &s_capture_texture);
   glBindTexture(GL_TEXTURE_2D, s_capture_texture);
@@ -60,11 +69,14 @@ bool EnsureCaptureTarget()
                GL_UNSIGNED_BYTE, nullptr);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  glBindTexture(GL_TEXTURE_2D, 0);
-  glBindFramebuffer(GL_FRAMEBUFFER, s_capture_fbo);
-  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_capture_texture, 0);
-  const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s_capture_fbo);
+  glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_capture_texture, 0);
+  const GLenum status = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
+
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(old_draw_fbo));
+  glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(old_texture));
+  glActiveTexture(static_cast<GLenum>(old_active_texture));
+
   if (status != GL_FRAMEBUFFER_COMPLETE)
   {
     ERROR_LOG("Remote Play capture framebuffer incomplete: 0x{:X}", static_cast<u32>(status));
@@ -276,6 +288,14 @@ void CaptureOpenGLFrame(OpenGLContext* context, u32 source_width, u32 source_hei
   }
 
   // Scale on the GPU into a small FBO, then read back at the stream size.
+  GLint old_draw_fbo = 0;
+  GLint old_read_fbo = 0;
+  GLfloat old_clear_color[4] = {};
+  const bool scissor_enabled = glIsEnabled(GL_SCISSOR_TEST) != GL_FALSE;
+  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &old_draw_fbo);
+  glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &old_read_fbo);
+  glGetFloatv(GL_COLOR_CLEAR_VALUE, old_clear_color);
+
   u32 draw_x;
   u32 draw_y;
   u32 draw_width;
@@ -294,7 +314,14 @@ void CaptureOpenGLFrame(OpenGLContext* context, u32 source_width, u32 source_hei
   glBindFramebuffer(GL_READ_FRAMEBUFFER, s_capture_fbo);
   glReadPixels(0, 0, static_cast<GLsizei>(target_width), static_cast<GLsizei>(target_height), GL_RGBA,
                GL_UNSIGNED_BYTE, s_source_readback.data());
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(old_draw_fbo));
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(old_read_fbo));
+  glClearColor(old_clear_color[0], old_clear_color[1], old_clear_color[2], old_clear_color[3]);
+  if (scissor_enabled)
+    glEnable(GL_SCISSOR_TEST);
+  else
+    glDisable(GL_SCISSOR_TEST);
+
   ConvertScaledRgbaToNv12(s_source_readback.data(), target_width, target_height, s_nv12_work.data(),
                           target_width, target_height);
 
