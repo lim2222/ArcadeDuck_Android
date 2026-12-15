@@ -18,6 +18,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import android.util.Log;
+
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -41,6 +43,7 @@ public final class RemotePlayViewerActivity extends Activity {
     private Thread mReadThread;
     private volatile boolean mConnected;
     private final java.util.Set<String> mHostKeys = new java.util.HashSet<>();
+    private final java.util.Set<String> mResolving = new java.util.HashSet<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -107,39 +110,65 @@ public final class RemotePlayViewerActivity extends Activity {
 
         mDiscoveryListener = new NsdManager.DiscoveryListener() {
             @Override
-            public void onDiscoveryStarted(String serviceType) {}
+            public void onDiscoveryStarted(String serviceType) {
+                Log.d(TAG, "Discovery started for " + serviceType);
+            }
 
             @Override
             public void onServiceFound(NsdServiceInfo serviceInfo) {
-                if (!RemotePlayProtocol.SERVICE_TYPE.equals(serviceInfo.getServiceType()))
-                    return;
+                Log.d(TAG, "Service found: " + serviceInfo.getServiceName() + " / " + serviceInfo.getServiceType());
+                synchronized (mResolving) {
+                    if (!mResolving.add(serviceInfo.getServiceName()))
+                        return;
+                }
                 try {
                     mNsdManager.resolveService(serviceInfo, new NsdManager.ResolveListener() {
                         @Override
-                        public void onResolveFailed(NsdServiceInfo info, int errorCode) {}
+                        public void onResolveFailed(NsdServiceInfo info, int errorCode) {
+                            Log.w(TAG, "Resolve failed for " + info.getServiceName() + ": " + errorCode);
+                            synchronized (mResolving) {
+                                mResolving.remove(info.getServiceName());
+                            }
+                        }
 
                         @Override
                         public void onServiceResolved(NsdServiceInfo info) {
+                            Log.d(TAG, "Resolved " + info.getServiceName() + " at " + info.getHost() + ":" +
+                                           info.getPort());
+                            synchronized (mResolving) {
+                                mResolving.remove(info.getServiceName());
+                            }
                             runOnUiThread(() -> addHost(info));
                         }
                     });
-                } catch (IllegalArgumentException ignored) {
+                } catch (IllegalArgumentException e) {
+                    Log.w(TAG, "resolveService rejected", e);
+                    synchronized (mResolving) {
+                        mResolving.remove(serviceInfo.getServiceName());
+                    }
                 }
             }
 
             @Override
-            public void onServiceLost(NsdServiceInfo serviceInfo) {}
+            public void onServiceLost(NsdServiceInfo serviceInfo) {
+                Log.d(TAG, "Service lost: " + serviceInfo.getServiceName());
+            }
 
             @Override
-            public void onDiscoveryStopped(String serviceType) {}
+            public void onDiscoveryStopped(String serviceType) {
+                Log.d(TAG, "Discovery stopped for " + serviceType);
+            }
 
             @Override
             public void onStartDiscoveryFailed(String serviceType, int errorCode) {
+                Log.w(TAG, "Discovery failed for " + serviceType + ": " + errorCode);
                 runOnUiThread(() -> mStatus.setText("Discovery failed: " + errorCode));
             }
 
             @Override
-            public void onStopDiscoveryFailed(String serviceType, int errorCode) {}
+            public void onStopDiscoveryFailed(String serviceType, int errorCode) {
+                Log.w(TAG, "Stop discovery failed for " + serviceType + ": " + errorCode);
+            }
         };
 
         try {
