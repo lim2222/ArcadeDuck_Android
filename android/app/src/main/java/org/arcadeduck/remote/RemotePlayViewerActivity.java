@@ -130,6 +130,11 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         root.addView(mListScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
         setContentView(root);
+        if (Build.VERSION.SDK_INT >= 36 &&
+            checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{"android.permission.ACCESS_LOCAL_NETWORK"}, 1);
+        }
         restartDiscovery();
     }
 
