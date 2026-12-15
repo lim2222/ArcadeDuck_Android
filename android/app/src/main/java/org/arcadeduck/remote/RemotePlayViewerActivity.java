@@ -77,6 +77,7 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
     private boolean mAssemblyKeyframe;
     private boolean mAssemblyCodecConfig;
     private boolean mWaitForKeyframe = true;
+    private volatile boolean mResetAssembly;
     private byte[][] mAssemblyData;
     private boolean[] mAssemblyReceived;
 
@@ -366,12 +367,10 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
                             mStreamHeight = height;
                             mVideoView.setAspect(width, height);
                             if (changed) {
-                                // Resolution changed (host rotated): rebuild the decoder and
-                                // ignore old/in-flight packets until the new keyframe.
-                                stopVideo();
-                                mAssemblyFrame = -1;
-                                mAssemblyReceived = null;
-                                mWaitForKeyframe = true;
+                                // Resolution changed (host rotated). Keep the decoder alive;
+                                // it gets new SPS/PPS inline. The receive thread resets its
+                                // reassembly state and waits for the next IDR.
+                                mResetAssembly = true;
                             }
                             startVideoIfReady();
                         });
@@ -452,6 +451,14 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
 
         while (mVideoRunning) {
+            if (mResetAssembly) {
+                mResetAssembly = false;
+                mAssemblyFrame = -1;
+                mAssemblyReceived = null;
+                mWaitForKeyframe = true;
+                requestKeyframe();
+            }
+
             try {
                 mUdpSocket.receive(packet);
             } catch (Exception e) {
