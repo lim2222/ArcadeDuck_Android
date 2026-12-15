@@ -316,11 +316,16 @@ public final class RemotePlayHost {
         if (writer == null)
             return;
 
+        final JSONObject message;
         try {
-            send(writer, new JSONObject().put("t", "stream").put("width", width).put("height", height));
+            message = new JSONObject().put("t", "stream").put("width", width).put("height", height);
         } catch (JSONException e) {
             Log.w(TAG, "stream info failed", e);
+            return;
         }
+
+        // The caller is the UI thread; socket writes are not allowed there.
+        new Thread(() -> send(writer, message), "RemotePlayStreamInfo").start();
     }
 
     private void registerService() {
