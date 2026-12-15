@@ -22,9 +22,7 @@ namespace {
 std::atomic<bool> s_capture_enabled{false};
 
 #ifdef __ANDROID__
-GLuint s_fbo = 0;
-GLuint s_capture_texture = 0;
-std::vector<u8> s_readback;
+std::vector<u8> s_source_readback;
 std::vector<u8> s_nv12_work;
 std::vector<u8> s_nv12_latest;
 
@@ -41,74 +39,77 @@ u64 NowMicroseconds()
                             .count());
 }
 
-bool EnsureCaptureTarget()
+void ConvertScaledRgbaToNv12(const u8* source, u32 source_width, u32 source_height, u8* destination)
 {
-  if (s_fbo != 0)
-    return true;
-
-  glGenFramebuffers(1, &s_fbo);
-  glGenTextures(1, &s_capture_texture);
-  glBindTexture(GL_TEXTURE_2D, s_capture_texture);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, CAPTURE_WIDTH, CAPTURE_HEIGHT, 0, GL_RGBA, GL_UNSIGNED_BYTE,
-               nullptr);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-  glBindTexture(GL_TEXTURE_2D, 0);
-
-  glBindFramebuffer(GL_FRAMEBUFFER, s_fbo);
-  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_capture_texture, 0);
-  const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  if (status != GL_FRAMEBUFFER_COMPLETE)
+  const float source_aspect = static_cast<float>(source_width) / static_cast<float>(source_height);
+  const float target_aspect = static_cast<float>(CAPTURE_WIDTH) / static_cast<float>(CAPTURE_HEIGHT);
+  u32 draw_width;
+  u32 draw_height;
+  if (source_aspect >= target_aspect)
   {
-    ERROR_LOG("Remote Play capture framebuffer is incomplete: 0x{:X}", static_cast<u32>(status));
-    glDeleteFramebuffers(1, &s_fbo);
-    glDeleteTextures(1, &s_capture_texture);
-    s_fbo = 0;
-    s_capture_texture = 0;
-    return false;
+    draw_width = CAPTURE_WIDTH;
+    draw_height = static_cast<u32>(static_cast<float>(CAPTURE_WIDTH) / source_aspect);
   }
-
-  s_readback.resize(CAPTURE_WIDTH * CAPTURE_HEIGHT * 4);
-  s_nv12_work.resize(CAPTURE_WIDTH * CAPTURE_HEIGHT * 3 / 2);
-  s_nv12_latest.resize(CAPTURE_WIDTH * CAPTURE_HEIGHT * 3 / 2);
-  return true;
-}
-
-// BT.601 limited range, with each chroma sample from its 2x2 block average.
-void ConvertRgbaToNv12(const u8* rgba, u8* nv12)
-{
-  u8* const y_plane = nv12;
-  u8* const uv_plane = nv12 + CAPTURE_WIDTH * CAPTURE_HEIGHT;
-
-  for (u32 row = 0; row < CAPTURE_HEIGHT; row++)
+  else
   {
-    const u8* src = rgba + static_cast<size_t>(row) * CAPTURE_WIDTH * 4;
-    u8* dst = y_plane + static_cast<size_t>(row) * CAPTURE_WIDTH;
+    draw_height = CAPTURE_HEIGHT;
+    draw_width = static_cast<u32>(static_cast<float>(CAPTURE_HEIGHT) * source_aspect);
+  }
+  const u32 draw_x = (CAPTURE_WIDTH - draw_width) / 2;
+  const u32 draw_y = (CAPTURE_HEIGHT - draw_height) / 2;
+
+  u8* const y_plane = destination;
+  u8* const uv_plane = destination + CAPTURE_WIDTH * CAPTURE_HEIGHT;
+  std::memset(uv_plane, 128, CAPTURE_WIDTH * CAPTURE_HEIGHT / 2);
+
+  for (u32 y = 0; y < CAPTURE_HEIGHT; y++)
+  {
+    u8* const row = y_plane + static_cast<size_t>(y) * CAPTURE_WIDTH;
+    if (y < draw_y || y >= (draw_y + draw_height))
+    {
+      std::memset(row, 16, CAPTURE_WIDTH);
+      continue;
+    }
+
+    const u32 source_y = source_height - 1 - ((y - draw_y) * source_height / draw_height);
+    const u8* const source_row = source + static_cast<size_t>(source_y) * source_width * 4;
     for (u32 x = 0; x < CAPTURE_WIDTH; x++)
     {
-      const s32 r = src[x * 4];
-      const s32 g = src[x * 4 + 1];
-      const s32 b = src[x * 4 + 2];
-      dst[x] = static_cast<u8>(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16);
+      if (x < draw_x || x >= (draw_x + draw_width))
+      {
+        row[x] = 16;
+        continue;
+      }
+
+      const u32 source_x = (x - draw_x) * source_width / draw_width;
+      const u8* const pixel = source_row + static_cast<size_t>(source_x) * 4;
+      row[x] = static_cast<u8>(((66 * pixel[0] + 129 * pixel[1] + 25 * pixel[2] + 128) >> 8) + 16);
     }
   }
 
-  for (u32 row = 0; row < CAPTURE_HEIGHT / 2; row++)
+  for (u32 y = 0; y < CAPTURE_HEIGHT / 2; y++)
   {
-    const u8* top = rgba + static_cast<size_t>(row * 2) * CAPTURE_WIDTH * 4;
-    const u8* bottom = top + CAPTURE_WIDTH * 4;
-    u8* dst = uv_plane + static_cast<size_t>(row) * CAPTURE_WIDTH;
+    u8* const row = uv_plane + static_cast<size_t>(y) * CAPTURE_WIDTH;
+    const u32 destination_y = y * 2;
     for (u32 x = 0; x < CAPTURE_WIDTH / 2; x++)
     {
-      const u32 i = x * 8;
-      const s32 r = (top[i] + top[i + 4] + bottom[i] + bottom[i + 4] + 2) >> 2;
-      const s32 g = (top[i + 1] + top[i + 5] + bottom[i + 1] + bottom[i + 5] + 2) >> 2;
-      const s32 b = (top[i + 2] + top[i + 6] + bottom[i + 2] + bottom[i + 6] + 2) >> 2;
-      dst[x * 2] = static_cast<u8>(((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128);
-      dst[x * 2 + 1] = static_cast<u8>(((112 * r - 94 * g - 18 * b + 128) >> 8) + 128);
+      const u32 destination_x = x * 2;
+      if (destination_x < draw_x || destination_x >= (draw_x + draw_width) || destination_y < draw_y ||
+          destination_y >= (draw_y + draw_height))
+      {
+        row[x * 2] = 128;
+        row[x * 2 + 1] = 128;
+        continue;
+      }
+
+      const u32 source_x = (destination_x - draw_x) * source_width / draw_width;
+      const u32 source_y = source_height - 1 - ((destination_y - draw_y) * source_height / draw_height);
+      const u8* const pixel = source + static_cast<size_t>(source_y) * source_width * 4 + source_x * 4;
+      const s32 r = pixel[0];
+      const s32 g = pixel[1];
+      const s32 b = pixel[2];
+      row[x * 2] = static_cast<u8>(((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128);
+      row[x * 2 + 1] = static_cast<u8>(((112 * r - 94 * g - 18 * b + 128) >> 8) + 128);
     }
   }
 }
@@ -181,40 +182,20 @@ void CaptureOpenGLFrame(OpenGLContext* context, u32 source_width, u32 source_hei
 #ifdef __ANDROID__
   if (!s_capture_enabled.load(std::memory_order_relaxed) || !context || source_width == 0 || source_height == 0)
     return;
-  if (!EnsureCaptureTarget())
-    return;
 
-  const float source_aspect = static_cast<float>(source_width) / static_cast<float>(source_height);
-  const float target_aspect = static_cast<float>(CAPTURE_WIDTH) / static_cast<float>(CAPTURE_HEIGHT);
-  u32 draw_width;
-  u32 draw_height;
-  if (source_aspect >= target_aspect)
+  const size_t readback_size = static_cast<size_t>(source_width) * source_height * 4;
+  if (s_source_readback.size() < readback_size)
+    s_source_readback.resize(readback_size);
+  if (s_nv12_work.empty())
   {
-    draw_width = CAPTURE_WIDTH;
-    draw_height = static_cast<u32>(static_cast<float>(CAPTURE_WIDTH) / source_aspect);
+    s_nv12_work.resize(CAPTURE_WIDTH * CAPTURE_HEIGHT * 3 / 2);
+    s_nv12_latest.resize(CAPTURE_WIDTH * CAPTURE_HEIGHT * 3 / 2);
   }
-  else
-  {
-    draw_height = CAPTURE_HEIGHT;
-    draw_width = static_cast<u32>(static_cast<float>(CAPTURE_HEIGHT) * source_aspect);
-  }
-  const u32 draw_x = (CAPTURE_WIDTH - draw_width) / 2;
-  const u32 draw_y = (CAPTURE_HEIGHT - draw_height) / 2;
 
-  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s_fbo);
-  glDisable(GL_SCISSOR_TEST);
-  glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-  glClear(GL_COLOR_BUFFER_BIT);
-  glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-  glBlitFramebuffer(0, 0, static_cast<GLint>(source_width), static_cast<GLint>(source_height),
-                    static_cast<GLint>(draw_x), static_cast<GLint>(draw_y),
-                    static_cast<GLint>(draw_x + draw_width), static_cast<GLint>(draw_y + draw_height),
-                    GL_COLOR_BUFFER_BIT, GL_LINEAR);
-  glBindFramebuffer(GL_READ_FRAMEBUFFER, s_fbo);
-  glReadPixels(0, 0, CAPTURE_WIDTH, CAPTURE_HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, s_readback.data());
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-  ConvertRgbaToNv12(s_readback.data(), s_nv12_work.data());
+  // Read-only: no framebuffer, viewport or scissor changes.
+  glReadPixels(0, 0, static_cast<GLsizei>(source_width), static_cast<GLsizei>(source_height), GL_RGBA,
+               GL_UNSIGNED_BYTE, s_source_readback.data());
+  ConvertScaledRgbaToNv12(s_source_readback.data(), source_width, source_height, s_nv12_work.data());
 
   {
     std::lock_guard lock(s_frame_mutex);
