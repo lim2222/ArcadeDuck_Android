@@ -116,6 +116,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView mTouchSizeView;
     private TextView mRemotePlayButton;
     private TextView mRemotePlayInfoView;
+    private TextView mRemotePlaySizeButton;
     private RemotePlayVideoEncoder mVideoEncoder;
     private final Vibrator[] mGamepadVibrators = new Vibrator[2];
     private final int[] mLastRumbleAmplitude = {-1, -1};
@@ -496,16 +497,33 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         final int[] display = NativeBridge.getDisplaySize();
         final int source_width = Math.max(display[0], 2);
         final int source_height = Math.max(display[1], 2);
+        final int max_dimension = Math.max(320, Prefs.getRemotePlayMaxDimension(this));
         int width;
         int height;
         if (source_width >= source_height) {
-            width = 1280;
-            height = Math.max(2, Math.round(1280.0f * source_height / source_width));
+            width = max_dimension;
+            height = Math.max(2, Math.round((float) max_dimension * source_height / source_width));
         } else {
-            height = 1280;
-            width = Math.max(2, Math.round(1280.0f * source_width / source_height));
+            height = max_dimension;
+            width = Math.max(2, Math.round((float) max_dimension * source_width / source_height));
         }
         return new int[]{width & ~1, height & ~1};
+    }
+
+    private void cycleRemotePlaySize() {
+        final int current = Prefs.getRemotePlayMaxDimension(this);
+        final int next = (current == 1280) ? 960 : (current == 960) ? 720 : 1280;
+        Prefs.setRemotePlayMaxDimension(this, next);
+        updateRemotePlaySizeButton();
+        if (mVideoEncoder != null) {
+            stopRemoteVideo();
+            startRemoteVideo();
+        }
+    }
+
+    private void updateRemotePlaySizeButton() {
+        if (mRemotePlaySizeButton != null)
+            mRemotePlaySizeButton.setText(getString(R.string.menu_stream_size, Prefs.getRemotePlayMaxDimension(this)));
     }
 
     private void restartRemoteVideoIfNeeded() {
@@ -1562,6 +1580,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mRemotePlayInfoView.setPadding(0, dp(4), 0, dp(4));
         mRemotePlayInfoView.setVisibility(View.GONE);
         content.addView(mRemotePlayInfoView);
+        mRemotePlaySizeButton = addMenuAction(content, R.string.menu_stream_size_1280, false,
+                                              v -> cycleRemotePlaySize());
+        updateRemotePlaySizeButton();
         updateRemotePlayButton();
 
         final TextView controllerTitle = Ui.text(this, getString(R.string.menu_controller), 13.0f, Ui.TEXT_SECONDARY,

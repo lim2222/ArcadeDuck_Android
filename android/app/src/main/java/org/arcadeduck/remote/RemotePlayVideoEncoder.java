@@ -63,7 +63,8 @@ public final class RemotePlayVideoEncoder {
             mRunning = true;
             mThread = new Thread(() -> run(listener), "RemotePlayEncode");
             mThread.start();
-            Log.i(TAG, "Encoder started: " + width + "x" + height + " @" + frameRate + " " + bitrate + "bps");
+            Log.i(TAG, "Encoder " + mCodec.getName() + " started: " + width + "x" + height + " @" + frameRate + " " +
+                           bitrate + "bps");
             return true;
         } catch (IOException | RuntimeException e) {
             Log.e(TAG, "Failed to start encoder", e);

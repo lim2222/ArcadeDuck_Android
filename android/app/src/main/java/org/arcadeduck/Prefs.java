@@ -255,6 +255,14 @@ public final class Prefs {
         get(context).edit().putInt("remote_play_bitrate", value).apply();
     }
 
+    public static int getRemotePlayMaxDimension(Context context) {
+        return get(context).getInt("remote_play_max_dimension", 1280);
+    }
+
+    public static void setRemotePlayMaxDimension(Context context, int value) {
+        get(context).edit().putInt("remote_play_max_dimension", value).apply();
+    }
+
     public static boolean getRemotePlayStats(Context context) {
         return get(context).getBoolean("remote_play_stats", false);
     }
