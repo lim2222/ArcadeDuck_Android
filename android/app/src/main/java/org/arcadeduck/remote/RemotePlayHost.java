@@ -16,11 +16,14 @@ import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.Collections;
@@ -50,6 +53,14 @@ public final class RemotePlayHost {
     private String mPairingCode = "";
     private int mPort = RemotePlayProtocol.DEFAULT_PORT;
     private boolean mRunning;
+
+    private final Object mVideoLock = new Object();
+    private DatagramSocket mVideoSocket;
+    private InetAddress mViewerAddress;
+    private int mViewerUdpPort;
+    private int mVideoFrameNumber;
+    private int mVideoSequence;
+    private final byte[] mVideoPacket = new byte[RemotePlayProtocol.MAX_UDP_PAYLOAD + 64];
 
     private RemotePlayHost() {}
 
@@ -226,6 +237,18 @@ public final class RemotePlayHost {
                     }
 
                     accepted = true;
+                    synchronized (mVideoLock) {
+                        mViewerAddress = socket.getInetAddress();
+                        mViewerUdpPort = message.optInt("udp", 0);
+                        mVideoFrameNumber = 0;
+                        mVideoSequence = 0;
+                        try {
+                            if (mVideoSocket == null)
+                                mVideoSocket = new DatagramSocket();
+                        } catch (Exception e) {
+                            Log.w(TAG, "Could not create video socket", e);
+                        }
+                    }
                     send(writer, new JSONObject().put("t", RemotePlayProtocol.MSG_ACCEPT)
                                      .put("v", RemotePlayProtocol.VERSION));
                     notifyViewerConnected(true);
@@ -254,6 +277,14 @@ public final class RemotePlayHost {
             synchronized (mLock) {
                 mViewerSocket = null;
                 mViewerWriter = null;
+            }
+            synchronized (mVideoLock) {
+                mViewerAddress = null;
+                mViewerUdpPort = 0;
+                if (mVideoSocket != null) {
+                    mVideoSocket.close();
+                    mVideoSocket = null;
+                }
             }
             closeQuietly(socket);
             notifyViewerConnected(false);
@@ -321,6 +352,42 @@ public final class RemotePlayHost {
         }
         if (listener != null)
             listener.onRemotePlayStatus(message);
+    }
+
+    /** Fragments and sends one encoded access unit to the connected viewer. */
+    public void sendVideo(ByteBuffer data, int offset, int size, boolean keyFrame, long ptsUs) {
+        synchronized (mVideoLock) {
+            if (mVideoSocket == null || mViewerAddress == null || mViewerUdpPort == 0 || size <= 0)
+                return;
+
+            final int fragmentCount =
+                (size + RemotePlayProtocol.MAX_UDP_PAYLOAD - 1) / RemotePlayProtocol.MAX_UDP_PAYLOAD;
+            final int frameNumber = ++mVideoFrameNumber;
+            final int timestampMs = (int) (ptsUs / 1000);
+            for (int i = 0; i < fragmentCount; i++) {
+                final int payloadOffset = i * RemotePlayProtocol.MAX_UDP_PAYLOAD;
+                final int payloadSize = Math.min(RemotePlayProtocol.MAX_UDP_PAYLOAD, size - payloadOffset);
+                final RemotePlayProtocol.VideoHeader header = new RemotePlayProtocol.VideoHeader();
+                header.flags = keyFrame ? RemotePlayProtocol.VIDEO_FLAG_KEYFRAME : 0;
+                header.sequence = ++mVideoSequence;
+                header.frameNumber = frameNumber;
+                header.fragmentIndex = i;
+                header.fragmentCount = fragmentCount;
+                header.timestampMs = timestampMs;
+
+                final ByteBuffer packet = RemotePlayProtocol.encodeVideoHeader(header, payloadSize);
+                final ByteBuffer source = data.duplicate();
+                source.position(offset + payloadOffset).limit(offset + payloadOffset + payloadSize);
+                packet.put(source);
+                try {
+                    mVideoSocket.send(new DatagramPacket(packet.array(), packet.position(), mViewerAddress,
+                                                         mViewerUdpPort));
+                } catch (Exception e) {
+                    Log.w(TAG, "Video send failed", e);
+                    return;
+                }
+            }
+        }
     }
 
     private void notifyViewerConnected(boolean connected) {

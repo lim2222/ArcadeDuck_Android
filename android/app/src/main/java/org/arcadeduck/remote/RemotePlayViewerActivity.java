@@ -6,10 +6,18 @@ package org.arcadeduck.remote;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.graphics.Color;
+import android.media.MediaCodec;
+import android.media.MediaFormat;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
+import android.os.Build;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.Gravity;
+import android.view.Surface;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
@@ -18,32 +26,52 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import android.util.Log;
-
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.Socket;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import java.util.Set;
 
-/** Discovers and connects to a Remote Play host. v1 only shows the control-channel status. */
-public final class RemotePlayViewerActivity extends Activity {
+/** Discovers a Remote Play host, receives its H.264 stream and shows player 2's picture. */
+public final class RemotePlayViewerActivity extends Activity implements SurfaceHolder.Callback {
     private static final String TAG = "RemotePlayViewer";
+    private static final String MIME_TYPE = MediaFormat.MIMETYPE_VIDEO_AVC;
 
     private final Object mLock = new Object();
+    private final Object mControlLock = new Object();
     private NsdManager mNsdManager;
     private NsdManager.DiscoveryListener mDiscoveryListener;
     private LinearLayout mHostList;
     private TextView mStatus;
+    private ScrollView mListScroll;
+    private SurfaceView mVideoView;
+    private Surface mVideoSurface;
     private Socket mSocket;
-    private Thread mReadThread;
+    private BufferedWriter mControlWriter;
+    private DatagramSocket mUdpSocket;
+    private Thread mVideoThread;
+    private volatile boolean mVideoRunning;
     private volatile boolean mConnected;
-    private final java.util.Set<String> mHostKeys = new java.util.HashSet<>();
-    private final java.util.Set<String> mResolving = new java.util.HashSet<>();
+    private MediaCodec mDecoder;
+    private final Set<String> mHostKeys = new HashSet<>();
+    private final Set<String> mResolving = new HashSet<>();
+
+    // Reassembly of one access unit.
+    private int mAssemblyFrame = -1;
+    private int mAssemblyCount;
+    private int mAssemblyTimestampMs;
+    private int mReceivedFragments;
+    private byte[][] mAssemblyData;
+    private boolean[] mAssemblyReceived;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -54,9 +82,8 @@ public final class RemotePlayViewerActivity extends Activity {
         root.setPadding(dp(20), dp(24), dp(20), dp(20));
         root.setBackgroundColor(0xFF101217);
 
-        final TextView title = text("Remote Play Viewer", 24.0f, 0xFFFFFFFF);
-        root.addView(title);
-        mStatus = text("Searching for hosts…", 14.0f, 0xFFB8C4D8);
+        root.addView(text("Remote Play Viewer", 24.0f, 0xFFFFFFFF));
+        mStatus = text("Scanning for hosts…", 14.0f, 0xFFB8C4D8);
         mStatus.setPadding(0, dp(8), 0, dp(12));
         root.addView(mStatus);
 
@@ -76,12 +103,17 @@ public final class RemotePlayViewerActivity extends Activity {
         actions.addView(disconnect);
         root.addView(actions);
 
-        final ScrollView scroll = new ScrollView(this);
+        mVideoView = new SurfaceView(this);
+        mVideoView.getHolder().addCallback(this);
+        mVideoView.setVisibility(View.GONE);
+        root.addView(mVideoView, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
+
+        mListScroll = new ScrollView(this);
         mHostList = new LinearLayout(this);
         mHostList.setOrientation(LinearLayout.VERTICAL);
         mHostList.setPadding(0, dp(12), 0, dp(12));
-        scroll.addView(mHostList);
-        root.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
+        mListScroll.addView(mHostList);
+        root.addView(mListScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
         setContentView(root);
         restartDiscovery();
@@ -92,6 +124,21 @@ public final class RemotePlayViewerActivity extends Activity {
         stopDiscovery();
         closeSocket();
         super.onDestroy();
+    }
+
+    @Override
+    public void surfaceCreated(SurfaceHolder holder) {
+        mVideoSurface = holder.getSurface();
+        startVideoIfReady();
+    }
+
+    @Override
+    public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}
+
+    @Override
+    public void surfaceDestroyed(SurfaceHolder holder) {
+        mVideoSurface = null;
+        stopVideo();
     }
 
     private void restartDiscovery() {
@@ -258,6 +305,9 @@ public final class RemotePlayViewerActivity extends Activity {
 
         final Thread thread = new Thread(() -> {
             try {
+                mUdpSocket = new DatagramSocket();
+                mUdpSocket.setSoTimeout(500);
+
                 final Socket socket = new Socket(host, port);
                 socket.setTcpNoDelay(true);
                 synchronized (mLock) {
@@ -266,10 +316,15 @@ public final class RemotePlayViewerActivity extends Activity {
 
                 final BufferedWriter writer =
                     new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
+                synchronized (mControlLock) {
+                    mControlWriter = writer;
+                }
+
                 final JSONObject hello = new JSONObject();
                 hello.put("t", RemotePlayProtocol.MSG_HELLO);
                 hello.put("v", RemotePlayProtocol.VERSION);
                 hello.put("code", code);
+                hello.put("udp", mUdpSocket.getLocalPort());
                 writer.write(hello.toString());
                 writer.write('\n');
                 writer.flush();
@@ -282,23 +337,181 @@ public final class RemotePlayViewerActivity extends Activity {
                     final String type = message.optString("t", "");
                     if (RemotePlayProtocol.MSG_ACCEPT.equals(type)) {
                         mConnected = true;
-                        runOnUiThread(() -> mStatus.setText("Connected as player 2"));
+                        runOnUiThread(() -> {
+                            mStatus.setText("Connected as player 2");
+                            mVideoView.setVisibility(View.VISIBLE);
+                            mListScroll.setVisibility(View.GONE);
+                            startVideoIfReady();
+                        });
                     } else if (RemotePlayProtocol.MSG_BYE.equals(type)) {
                         final String reason = message.optString("reason", "");
                         mConnected = false;
-                        runOnUiThread(() -> mStatus.setText(describeBye(reason)));
+                        stopVideo();
+                        runOnUiThread(() -> {
+                            mStatus.setText(describeBye(reason));
+                            mVideoView.setVisibility(View.GONE);
+                            mListScroll.setVisibility(View.VISIBLE);
+                        });
                         break;
                     }
                 }
             } catch (Exception e) {
                 mConnected = false;
+                stopVideo();
                 runOnUiThread(() -> mStatus.setText("Connection failed: " + e.getMessage()));
             } finally {
                 closeSocket();
             }
         }, "RemotePlayViewerConnect");
-        mReadThread = thread;
         thread.start();
+    }
+
+    private void startVideoIfReady() {
+        if (!mConnected || mVideoSurface == null || mDecoder != null)
+            return;
+
+        try {
+            mDecoder = MediaCodec.createDecoderByType(MIME_TYPE);
+            final MediaFormat format = MediaFormat.createVideoFormat(MIME_TYPE, RemotePlayCaptureSize.WIDTH,
+                                                                     RemotePlayCaptureSize.HEIGHT);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+                format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
+            mDecoder.configure(format, mVideoSurface, null, 0);
+            mDecoder.start();
+        } catch (Exception e) {
+            Log.e(TAG, "Could not start decoder", e);
+            mDecoder = null;
+            return;
+        }
+
+        mVideoRunning = true;
+        mVideoThread = new Thread(this::receiveVideo, "RemotePlayDecode");
+        mVideoThread.start();
+    }
+
+    private void stopVideo() {
+        mVideoRunning = false;
+        if (mUdpSocket != null) {
+            // The receive thread owns it, but closing unblocks receive().
+            try {
+                mUdpSocket.close();
+            } catch (Exception ignored) {
+            }
+        }
+        if (mVideoThread != null) {
+            try {
+                mVideoThread.join(1000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            mVideoThread = null;
+        }
+        if (mDecoder != null) {
+            try {
+                mDecoder.stop();
+            } catch (RuntimeException e) {
+                Log.w(TAG, "Decoder stop failed", e);
+            }
+            mDecoder.release();
+            mDecoder = null;
+        }
+    }
+
+    private void receiveVideo() {
+        final byte[] packetBuffer = new byte[2048];
+        final DatagramPacket packet = new DatagramPacket(packetBuffer, packetBuffer.length);
+        final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+
+        while (mVideoRunning) {
+            try {
+                mUdpSocket.receive(packet);
+            } catch (Exception e) {
+                if (!mVideoRunning)
+                    break;
+                continue;
+            }
+
+            final ByteBuffer frame = ByteBuffer.wrap(packet.getData(), packet.getOffset(), packet.getLength());
+            final RemotePlayProtocol.VideoHeader header = RemotePlayProtocol.decodeVideoHeader(frame);
+            if (header == null)
+                continue;
+            if (header.frameNumber != mAssemblyFrame)
+                beginAssembly(header);
+
+            final int payloadOffset = RemotePlayProtocol.VIDEO_HEADER_SIZE;
+            final int payloadSize = packet.getLength() - payloadOffset;
+            if (payloadSize <= 0 || header.fragmentIndex >= mAssemblyCount ||
+                mAssemblyReceived[header.fragmentIndex]) {
+                continue;
+            }
+
+            final byte[] data = new byte[payloadSize];
+            System.arraycopy(packet.getData(), packet.getOffset() + payloadOffset, data, 0, payloadSize);
+            mAssemblyData[header.fragmentIndex] = data;
+            mAssemblyReceived[header.fragmentIndex] = true;
+            mReceivedFragments++;
+
+            if (mReceivedFragments == mAssemblyCount) {
+                final int total = totalSize();
+                final byte[] accessUnit = new byte[total];
+                int offset = 0;
+                for (byte[] fragment : mAssemblyData) {
+                    System.arraycopy(fragment, 0, accessUnit, offset, fragment.length);
+                    offset += fragment.length;
+                }
+                mAssemblyFrame = -1;
+
+                final int index = mDecoder.dequeueInputBuffer(5000);
+                if (index >= 0) {
+                    final ByteBuffer input = mDecoder.getInputBuffer(index);
+                    if (input != null) {
+                        input.clear();
+                        input.put(accessUnit);
+                        mDecoder.queueInputBuffer(index, 0, accessUnit.length, mAssemblyTimestampMs * 1000L, 0);
+                    }
+                }
+
+                while (true) {
+                    final int output = mDecoder.dequeueOutputBuffer(info, 0);
+                    if (output < 0)
+                        break;
+                    mDecoder.releaseOutputBuffer(output, true);
+                }
+            }
+        }
+    }
+
+    private void beginAssembly(RemotePlayProtocol.VideoHeader header) {
+        if (mAssemblyFrame >= 0 && mReceivedFragments < mAssemblyCount)
+            requestKeyframe();
+
+        mAssemblyFrame = header.frameNumber;
+        mAssemblyCount = header.fragmentCount;
+        mAssemblyTimestampMs = header.timestampMs;
+        mReceivedFragments = 0;
+        mAssemblyData = new byte[mAssemblyCount][];
+        mAssemblyReceived = new boolean[mAssemblyCount];
+    }
+
+    private int totalSize() {
+        int total = 0;
+        for (byte[] fragment : mAssemblyData)
+            total += fragment.length;
+        return total;
+    }
+
+    private void requestKeyframe() {
+        synchronized (mControlLock) {
+            if (mControlWriter == null)
+                return;
+            try {
+                mControlWriter.write(new JSONObject().put("t", RemotePlayProtocol.MSG_KEYFRAME).toString());
+                mControlWriter.write('\n');
+                mControlWriter.flush();
+            } catch (Exception e) {
+                Log.w(TAG, "Keyframe request failed", e);
+            }
+        }
     }
 
     private static String describeBye(String reason) {
@@ -316,16 +529,28 @@ public final class RemotePlayViewerActivity extends Activity {
 
     private void closeSocket() {
         mConnected = false;
+        stopVideo();
+
         final Socket socket;
         synchronized (mLock) {
             socket = mSocket;
             mSocket = null;
+        }
+        synchronized (mControlLock) {
+            mControlWriter = null;
         }
         if (socket != null) {
             try {
                 socket.close();
             } catch (Exception ignored) {
             }
+        }
+        if (mUdpSocket != null) {
+            try {
+                mUdpSocket.close();
+            } catch (Exception ignored) {
+            }
+            mUdpSocket = null;
         }
     }
 
@@ -350,5 +575,11 @@ public final class RemotePlayViewerActivity extends Activity {
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    /** Kept in sync with RemotePlay.CAPTURE_WIDTH/HEIGHT in the native layer. */
+    private static final class RemotePlayCaptureSize {
+        static final int WIDTH = 1280;
+        static final int HEIGHT = 720;
     }
 }

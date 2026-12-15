@@ -465,10 +465,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             return;
 
         mVideoEncoder = new RemotePlayVideoEncoder();
-        if (!mVideoEncoder.start(1280, 720, Prefs.getRemotePlayBitrate(this), 60,
-                                (data, offset, size, pts, keyFrame) -> Log.i(
-                                    "RemotePlayVideo",
-                                    "access unit " + size + " bytes, key=" + keyFrame + ", pts=" + pts))) {
+        if (!mVideoEncoder.start(
+                1280, 720, Prefs.getRemotePlayBitrate(this), 60,
+                (data, offset, size, pts, keyFrame) -> RemotePlayHost.getInstance().sendVideo(
+                    data, offset, size, keyFrame, pts))) {
             mVideoEncoder = null;
             Toast.makeText(this, "Could not start the video encoder", Toast.LENGTH_LONG).show();
         }
