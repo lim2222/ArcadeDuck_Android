@@ -141,6 +141,9 @@ public final class NativeBridge {
      */
     public static native void clearSurface(int generation);
 
+    /** Sets the Surface that receives a copy of each presented frame for Remote Play, or null. */
+    public static native void setRemotePlaySurface(Surface surface);
+
     /** Selects whether the touch overlay acts as player 1 or player 2. */
     public static native void setTouchPlayer(int player);
 

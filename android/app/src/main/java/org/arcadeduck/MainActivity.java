@@ -56,6 +56,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import org.arcadeduck.remote.RemotePlayHost;
+import org.arcadeduck.remote.RemotePlayVideoEncoder;
 import org.arcadeduck.remote.RemotePlayViewerActivity;
 
 import java.util.ArrayList;
@@ -111,6 +112,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView mTouchSizeView;
     private TextView mRemotePlayButton;
     private TextView mRemotePlayInfoView;
+    private RemotePlayVideoEncoder mVideoEncoder;
     private final Vibrator[] mGamepadVibrators = new Vibrator[2];
     private final int[] mLastRumbleAmplitude = {-1, -1};
     private final long[] mLastRumbleTime = {0, 0};
@@ -435,12 +437,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
             @Override
             public void onViewerConnected(boolean connected) {
-                runOnUiThread(() -> Toast
-                                        .makeText(MainActivity.this,
-                                                  connected ? R.string.remote_play_viewer_connected :
-                                                              R.string.remote_play_viewer_disconnected,
-                                                  Toast.LENGTH_SHORT)
-                                        .show());
+                runOnUiThread(() -> {
+                    Toast.makeText(MainActivity.this,
+                                   connected ? R.string.remote_play_viewer_connected :
+                                               R.string.remote_play_viewer_disconnected,
+                                   Toast.LENGTH_SHORT)
+                        .show();
+                    if (connected)
+                        startRemoteVideo();
+                    else
+                        stopRemoteVideo();
+                });
             }
         });
         updateRemotePlayButton();
@@ -448,8 +455,30 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void stopRemotePlay() {
         Prefs.setRemotePlayEnabled(this, false);
+        stopRemoteVideo();
         RemotePlayHost.getInstance().stop();
         updateRemotePlayButton();
+    }
+
+    private void startRemoteVideo() {
+        if (mVideoEncoder != null)
+            return;
+
+        mVideoEncoder = new RemotePlayVideoEncoder();
+        if (!mVideoEncoder.start(1280, 720, Prefs.getRemotePlayBitrate(this), 60,
+                                (data, offset, size, pts, keyFrame) -> Log.i(
+                                    "RemotePlayVideo",
+                                    "access unit " + size + " bytes, key=" + keyFrame + ", pts=" + pts))) {
+            mVideoEncoder = null;
+            Toast.makeText(this, "Could not start the video encoder", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void stopRemoteVideo() {
+        if (mVideoEncoder == null)
+            return;
+        mVideoEncoder.stop();
+        mVideoEncoder = null;
     }
 
     private void updateRemotePlayButton() {

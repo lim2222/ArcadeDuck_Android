@@ -49,6 +49,13 @@ public:
   virtual bool SetSwapInterval(s32 interval) = 0;
   virtual std::unique_ptr<OpenGLContext> CreateSharedContext(const WindowInfo& wi, Error* error) = 0;
 
+  // Optional secondary window surface, used for Remote Play capture.
+  virtual void* CreateWindowSurface(void* window, Error* error) { return nullptr; }
+  virtual bool MakeCurrentSurface(void* surface) { return false; }
+  virtual bool SwapSurface(void* surface) { return false; }
+  virtual void DestroyWindowSurface(void* surface) {}
+  virtual void* GetCurrentSurface() const { return nullptr; }
+
   static std::unique_ptr<OpenGLContext> Create(const WindowInfo& wi, Error* error);
 
 protected:

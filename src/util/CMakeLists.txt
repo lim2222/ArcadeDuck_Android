@@ -165,6 +165,8 @@ if(ENABLE_VULKAN)
     vulkan_device.h
     vulkan_entry_points.h
     vulkan_entry_points.inl
+    remote_play_capture.cpp
+    remote_play_capture.h
     vulkan_loader.cpp
     vulkan_loader.h
     vulkan_pipeline.cpp

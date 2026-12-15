@@ -291,6 +291,41 @@ bool OpenGLContextEGL::SwapBuffers()
   return eglSwapBuffers(m_display, m_surface);
 }
 
+void* OpenGLContextEGL::CreateWindowSurface(void* window, Error* error)
+{
+  const EGLint attribs[] = {EGL_NONE};
+  EGLSurface surface = eglCreateWindowSurface(m_display, m_config, static_cast<EGLNativeWindowType>(window), attribs);
+  if (surface == EGL_NO_SURFACE)
+  {
+    const EGLint err = eglGetError();
+    Error::SetStringFmt(error, "eglCreateWindowSurface() failed: 0x{:X}", static_cast<u32>(err));
+    return nullptr;
+  }
+  return reinterpret_cast<void*>(surface);
+}
+
+bool OpenGLContextEGL::MakeCurrentSurface(void* surface)
+{
+  const EGLSurface egl_surface = reinterpret_cast<EGLSurface>(surface);
+  return eglMakeCurrent(m_display, egl_surface, egl_surface, m_context);
+}
+
+bool OpenGLContextEGL::SwapSurface(void* surface)
+{
+  return eglSwapBuffers(m_display, reinterpret_cast<EGLSurface>(surface));
+}
+
+void OpenGLContextEGL::DestroyWindowSurface(void* surface)
+{
+  if (surface)
+    eglDestroySurface(m_display, reinterpret_cast<EGLSurface>(surface));
+}
+
+void* OpenGLContextEGL::GetCurrentSurface() const
+{
+  return reinterpret_cast<void*>(eglGetCurrentSurface(EGL_DRAW));
+}
+
 bool OpenGLContextEGL::IsCurrent() const
 {
   return m_context && eglGetCurrentContext() == m_context;

@@ -8,6 +8,8 @@
 #include "android_host.h"
 #include "android_game_library.h"
 #include "android_input_source.h"
+
+#include "util/remote_play_capture.h"
 #include <android/native_window_jni.h>
 #include <jni.h>
 
@@ -179,6 +181,14 @@ static jint JNI_setSurface(JNIEnv* env, jclass clazz, jobject surface, jint widt
 static void JNI_clearSurface(JNIEnv* env, jclass clazz, jint generation)
 {
   AndroidHost::ClearNativeWindow(static_cast<u32>(generation));
+}
+
+static void JNI_setRemotePlaySurface(JNIEnv* env, jclass clazz, jobject surface)
+{
+  ANativeWindow* const window = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
+  RemotePlay::SetCaptureWindow(window);
+  if (window)
+    ANativeWindow_release(window);
 }
 
 static void JNI_setTouchPlayer(JNIEnv* env, jclass clazz, jint player)
@@ -422,6 +432,8 @@ static const JNINativeMethod s_native_methods[] = {
   {const_cast<char*>("setSurface"), const_cast<char*>("(Landroid/view/Surface;II)I"),
    reinterpret_cast<void*>(JNI_setSurface)},
   {const_cast<char*>("clearSurface"), const_cast<char*>("(I)V"), reinterpret_cast<void*>(JNI_clearSurface)},
+  {const_cast<char*>("setRemotePlaySurface"), const_cast<char*>("(Landroid/view/Surface;)V"),
+   reinterpret_cast<void*>(JNI_setRemotePlaySurface)},
   {const_cast<char*>("setTouchPlayer"), const_cast<char*>("(I)V"), reinterpret_cast<void*>(JNI_setTouchPlayer)},
   {const_cast<char*>("setButton"), const_cast<char*>("(IZ)V"), reinterpret_cast<void*>(JNI_setButton)},
   {const_cast<char*>("setAxis"), const_cast<char*>("(IF)V"), reinterpret_cast<void*>(JNI_setAxis)},

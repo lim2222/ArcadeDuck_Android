@@ -27,6 +27,12 @@ public:
   bool SetSwapInterval(s32 interval) override;
   virtual std::unique_ptr<OpenGLContext> CreateSharedContext(const WindowInfo& wi, Error* error) override;
 
+  void* CreateWindowSurface(void* window, Error* error) override;
+  bool MakeCurrentSurface(void* surface) override;
+  bool SwapSurface(void* surface) override;
+  void DestroyWindowSurface(void* surface) override;
+  void* GetCurrentSurface() const override;
+
 protected:
   virtual EGLDisplay GetPlatformDisplay(Error* error);
   virtual EGLSurface CreatePlatformSurface(EGLConfig config, void* win, Error* error);

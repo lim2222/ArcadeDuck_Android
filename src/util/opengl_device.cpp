@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: (GPL-3.0 OR PolyForm-Strict-1.0.0)
 
 #include "opengl_device.h"
+#include "remote_play_capture.h"
 #include "opengl_pipeline.h"
 #include "opengl_stream_buffer.h"
 #include "opengl_texture.h"
@@ -783,6 +784,11 @@ void OpenGLDevice::EndPresent(bool explicit_present)
 
   if (m_gpu_timing_enabled)
     PopTimestampQuery();
+
+#ifdef __ANDROID__
+  if (RemotePlay::HasCaptureWindow())
+    RemotePlay::CaptureOpenGLFrame(m_gl_context.get(), m_window_info.surface_width, m_window_info.surface_height);
+#endif
 
   m_gl_context->SwapBuffers();
 
