@@ -110,6 +110,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView mOsdButton;
     private TextView mTouchSizeView;
     private TextView mRemotePlayButton;
+    private TextView mRemotePlayInfoView;
     private final Vibrator[] mGamepadVibrators = new Vibrator[2];
     private final int[] mLastRumbleAmplitude = {-1, -1};
     private final long[] mLastRumbleTime = {0, 0};
@@ -452,9 +453,21 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void updateRemotePlayButton() {
-        if (mRemotePlayButton != null)
-            mRemotePlayButton.setText(RemotePlayHost.getInstance().isRunning() ? R.string.menu_remote_play_on :
-                                                                              R.string.menu_remote_play_off);
+        if (mRemotePlayButton == null)
+            return;
+
+        final RemotePlayHost host = RemotePlayHost.getInstance();
+        final boolean running = host.isRunning();
+        mRemotePlayButton.setText(running ? R.string.menu_remote_play_on : R.string.menu_remote_play_off);
+        if (mRemotePlayInfoView != null) {
+            if (running) {
+                mRemotePlayInfoView.setText(getString(R.string.remote_play_info, host.getLocalAddress(),
+                                                    host.getPort(), host.getPairingCode()));
+                mRemotePlayInfoView.setVisibility(View.VISIBLE);
+            } else {
+                mRemotePlayInfoView.setVisibility(View.GONE);
+            }
+        }
     }
 
     private void togglePlayAsP2() {
@@ -1469,6 +1482,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         content.addView(touchSizeRow);
         updateTouchSizeView();
         mRemotePlayButton = addMenuAction(content, R.string.menu_remote_play_off, false, v -> toggleRemotePlay());
+        mRemotePlayInfoView = Ui.text(this, "", 12.0f, Ui.TEXT_SECONDARY, false);
+        mRemotePlayInfoView.setPadding(0, dp(4), 0, dp(4));
+        mRemotePlayInfoView.setVisibility(View.GONE);
+        content.addView(mRemotePlayInfoView);
         updateRemotePlayButton();
 
         final TextView controllerTitle = Ui.text(this, getString(R.string.menu_controller), 13.0f, Ui.TEXT_SECONDARY,

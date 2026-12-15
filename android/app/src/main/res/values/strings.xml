@@ -70,6 +70,7 @@
     <string name="remote_play_viewer_connected">Remote Play viewer connected</string>
     <string name="remote_play_viewer_disconnected">Remote Play viewer disconnected</string>
     <string name="remote_play_permission">Local network permission is required for Remote Play</string>
+    <string name="remote_play_info">IP %1$s : %2$d\nPairing code %3$s</string>
     <string name="lightgun_long_press">Long press = Button 2</string>
     <string name="lightgun_long_press_hold">Long press hold = Button 2</string>
     <string name="lightgun_bottom_reload">Bottom = Reload</string>

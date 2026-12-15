@@ -39,6 +39,8 @@ public final class RemotePlayViewerActivity extends Activity {
     private TextView mStatus;
     private Socket mSocket;
     private Thread mReadThread;
+    private volatile boolean mConnected;
+    private final java.util.Set<String> mHostKeys = new java.util.HashSet<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -57,12 +59,18 @@ public final class RemotePlayViewerActivity extends Activity {
 
         final LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
-        final Button refresh = button("Refresh");
-        refresh.setOnClickListener(v -> restartDiscovery());
-        actions.addView(refresh);
+        final Button scan = button("Scan");
+        scan.setOnClickListener(v -> restartDiscovery());
+        actions.addView(scan);
         final Button manual = button("Manual connect");
         manual.setOnClickListener(v -> showManualConnectDialog());
         actions.addView(manual);
+        final Button disconnect = button("Disconnect");
+        disconnect.setOnClickListener(v -> {
+            closeSocket();
+            mStatus.setText("Disconnected");
+        });
+        actions.addView(disconnect);
         root.addView(actions);
 
         final ScrollView scroll = new ScrollView(this);
@@ -85,8 +93,11 @@ public final class RemotePlayViewerActivity extends Activity {
 
     private void restartDiscovery() {
         stopDiscovery();
-        mHostList.removeAllViews();
-        mStatus.setText("Searching for hosts…");
+        if (!mConnected) {
+            mHostList.removeAllViews();
+            mHostKeys.clear();
+            mStatus.setText("Scanning for hosts…");
+        }
 
         mNsdManager = (NsdManager) getSystemService(Context.NSD_SERVICE);
         if (mNsdManager == null) {
@@ -156,12 +167,16 @@ public final class RemotePlayViewerActivity extends Activity {
 
         final String host = address.getHostAddress();
         final int port = info.getPort();
+        if (!mHostKeys.add(host + ":" + port))
+            return;
+
         final String label = info.getServiceName() + "\n" + host + ":" + port;
         final TextView entry = text(label, 15.0f, 0xFFFFFFFF);
         entry.setPadding(dp(12), dp(12), dp(12), dp(12));
         entry.setOnClickListener(v -> showPairingDialog(host, port));
         mHostList.addView(entry);
-        mStatus.setText("Tap a host to connect");
+        if (!mConnected)
+            mStatus.setText("Tap a host, then enter its pairing code");
     }
 
     private void showManualConnectDialog() {
@@ -237,14 +252,17 @@ public final class RemotePlayViewerActivity extends Activity {
                     final JSONObject message = new JSONObject(line);
                     final String type = message.optString("t", "");
                     if (RemotePlayProtocol.MSG_ACCEPT.equals(type)) {
+                        mConnected = true;
                         runOnUiThread(() -> mStatus.setText("Connected as player 2"));
                     } else if (RemotePlayProtocol.MSG_BYE.equals(type)) {
                         final String reason = message.optString("reason", "");
+                        mConnected = false;
                         runOnUiThread(() -> mStatus.setText(describeBye(reason)));
                         break;
                     }
                 }
             } catch (Exception e) {
+                mConnected = false;
                 runOnUiThread(() -> mStatus.setText("Connection failed: " + e.getMessage()));
             } finally {
                 closeSocket();
@@ -268,6 +286,7 @@ public final class RemotePlayViewerActivity extends Activity {
     }
 
     private void closeSocket() {
+        mConnected = false;
         final Socket socket;
         synchronized (mLock) {
             socket = mSocket;
