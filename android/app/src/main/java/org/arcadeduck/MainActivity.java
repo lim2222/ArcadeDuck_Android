@@ -55,6 +55,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import org.arcadeduck.remote.LocalNetworkPermission;
 import org.arcadeduck.remote.RemotePlayHost;
 import org.arcadeduck.remote.RemotePlayVideoEncoder;
 import org.arcadeduck.remote.RemotePlayViewerActivity;
@@ -411,22 +412,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             mTouchSizeView.setText(getString(R.string.menu_touch_size, Prefs.getTouchScale(this)));
     }
 
-    private boolean hasLocalNetworkPermission() {
-        return Build.VERSION.SDK_INT < 36 ||
-               checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == PackageManager.PERMISSION_GRANTED;
-    }
-
     private void toggleRemotePlay() {
         if (RemotePlayHost.getInstance().isRunning()) {
             stopRemotePlay();
             return;
         }
 
-        if (!hasLocalNetworkPermission()) {
-            requestPermissions(new String[]{"android.permission.ACCESS_LOCAL_NETWORK"},
-                               REQUEST_LOCAL_NETWORK_PERMISSION);
+        if (LocalNetworkPermission.request(this, REQUEST_LOCAL_NETWORK_PERMISSION))
             return;
-        }
         startRemotePlay();
     }
 
