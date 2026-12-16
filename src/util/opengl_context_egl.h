@@ -25,6 +25,7 @@ public:
   bool DoneCurrent() override;
   bool SupportsNegativeSwapInterval() const override;
   bool SetSwapInterval(s32 interval) override;
+  bool SetPresentationTime(u64 timestamp_ns) override;
   virtual std::unique_ptr<OpenGLContext> CreateSharedContext(const WindowInfo& wi, Error* error) override;
 
   void* CreateWindowSurface(void* window, Error* error) override;
@@ -60,4 +61,5 @@ protected:
 
   bool m_use_ext_platform_base = false;
   bool m_supports_negative_swap_interval = false;
+  bool m_use_recordable_config = false;
 };

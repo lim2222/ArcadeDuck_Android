@@ -3,22 +3,24 @@
 
 package org.arcadeduck.remote;
 
-import android.graphics.ImageFormat;
 import android.media.Image;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaFormat;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.Surface;
 
 import org.arcadeduck.NativeBridge;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.util.HashMap;
 import java.util.Map;
 
-/** H.264 encoder fed by the NV12 frames captured from the GL renderer. */
+/**
+ * H.264 encoder fed either by the GPU capture thread (Surface input) or by NV12 frames read
+ * back from the GL renderer (ByteBuffer input).
+ */
 public final class RemotePlayVideoEncoder {
     private static final String TAG = "RemotePlayEncoder";
     private static final String MIME_TYPE = MediaFormat.MIMETYPE_VIDEO_AVC;
@@ -29,6 +31,8 @@ public final class RemotePlayVideoEncoder {
     }
 
     private MediaCodec mCodec;
+    private Surface mInputSurface;
+    private boolean mSurfaceInput;
     private Thread mInputThread;
     private Thread mOutputThread;
     private volatile boolean mRunning;
@@ -43,16 +47,80 @@ public final class RemotePlayVideoEncoder {
     private long mStatsMaxEncodeNs;
     private long mStatsCaptureUs;
     private int mStatsFrames;
+    private int mStatsLatencyFrames;
 
     public boolean start(int width, int height, int bitrate, int frameRate, Listener listener) {
         stop();
 
+        mWidth = width;
+        mHeight = height;
+
+        // Prefer rendering straight into the encoder from the capture thread: no readback and
+        // no NV12 conversion. Fall back to the CPU path if the EGL handoff is unavailable.
+        if (startSurfaceInput(width, height, bitrate, frameRate, listener))
+            return true;
+
+        return startBufferInput(width, height, bitrate, frameRate, listener);
+    }
+
+    private boolean startSurfaceInput(int width, int height, int bitrate, int frameRate, Listener listener) {
+        MediaCodec codec = null;
+        Surface surface = null;
         try {
-            // Try the most useful tuning first, then drop keys one at a time.
-            // Level 1 (no B-frames) and level 2 (Baseline) both remove reordering.
             int tuning = 0;
             while (true) {
-                final MediaFormat format = buildFormat(width, height, bitrate, frameRate, tuning);
+                final MediaFormat format = buildFormat(width, height, bitrate, frameRate, tuning, true);
+                codec = MediaCodec.createEncoderByType(MIME_TYPE);
+                try {
+                    codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                    break;
+                } catch (MediaCodec.CodecException e) {
+                    codec.release();
+                    codec = null;
+                    if (tuning >= 3)
+                        throw e;
+                    Log.w(TAG, "Encoder rejected tuning level " + tuning + ", retrying with fewer keys", e);
+                    tuning++;
+                }
+            }
+            Log.i(TAG, "Using encoder tuning level " + tuning + " for Surface input");
+
+            surface = codec.createInputSurface();
+            if (!NativeBridge.setRemotePlayCaptureSurface(surface, width, height)) {
+                Log.i(TAG, "EGL capture surface unavailable; falling back to CPU readback");
+                surface.release();
+                codec.release();
+                return false;
+            }
+
+            codec.start();
+            mCodec = codec;
+            mInputSurface = surface;
+            mSurfaceInput = true;
+            mStatsStartNs = System.nanoTime();
+            mRunning = true;
+            mOutputThread = new Thread(() -> runOutput(listener), "RemotePlayEncodeOut");
+            mOutputThread.start();
+            Log.i(TAG, "Encoder " + codec.getName() + " started with Surface input: " + width + "x" + height + " @" +
+                           frameRate + " " + bitrate + "bps");
+            return true;
+        } catch (IOException | RuntimeException e) {
+            Log.w(TAG, "Surface input encoder failed; falling back to CPU readback", e);
+            if (surface != null) {
+                NativeBridge.setRemotePlayCaptureSurface(null, 0, 0);
+                surface.release();
+            }
+            if (codec != null)
+                codec.release();
+            return false;
+        }
+    }
+
+    private boolean startBufferInput(int width, int height, int bitrate, int frameRate, Listener listener) {
+        try {
+            int tuning = 0;
+            while (true) {
+                final MediaFormat format = buildFormat(width, height, bitrate, frameRate, tuning, false);
                 mCodec = MediaCodec.createEncoderByType(MIME_TYPE);
                 try {
                     mCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
@@ -69,8 +137,6 @@ public final class RemotePlayVideoEncoder {
             Log.i(TAG, "Using encoder tuning level " + tuning);
             mCodec.start();
 
-            mWidth = width;
-            mHeight = height;
             mFrameBuffer = ByteBuffer.allocateDirect(width * height * 3 / 2);
             mStatsStartNs = System.nanoTime();
 
@@ -90,10 +156,12 @@ public final class RemotePlayVideoEncoder {
         }
     }
 
-    private static MediaFormat buildFormat(int width, int height, int bitrate, int frameRate, int tuning) {
+    private static MediaFormat buildFormat(int width, int height, int bitrate, int frameRate, int tuning,
+                                           boolean surfaceInput) {
         final MediaFormat format = MediaFormat.createVideoFormat(MIME_TYPE, width, height);
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
-                          MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
+                          surfaceInput ? MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface :
+                                         MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
         format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
         format.setInteger(MediaFormat.KEY_FRAME_RATE, frameRate);
         format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
@@ -132,6 +200,13 @@ public final class RemotePlayVideoEncoder {
 
     public void stop() {
         mRunning = false;
+
+        // Detach the encoder Surface first: the capture thread must release its EGL surface
+        // while the codec is still consuming buffers, or eglSwapBuffers() can block.
+        if (mSurfaceInput) {
+            NativeBridge.setRemotePlayCaptureSurface(null, 0, 0);
+            mSurfaceInput = false;
+        }
         NativeBridge.setRemotePlayCaptureEnabled(false, mWidth, mHeight);
 
         for (Thread thread : new Thread[]{mInputThread, mOutputThread}) {
@@ -162,10 +237,14 @@ public final class RemotePlayVideoEncoder {
             mCodec.release();
             mCodec = null;
         }
+        if (mInputSurface != null) {
+            mInputSurface.release();
+            mInputSurface = null;
+        }
         mFrameBuffer = null;
     }
 
-    /** Input thread: pull captured frames and feed the encoder. */
+    /** Input thread: pull captured frames and feed the encoder (ByteBuffer path only). */
     private void runInput() {
         final MediaCodec codec = mCodec;
         if (codec == null)
@@ -266,17 +345,21 @@ public final class RemotePlayVideoEncoder {
         }
         codec.releaseOutputBuffer(index, false);
 
+        if (codecConfig || info.size == 0)
+            return;
+
         final long[] pending = mPendingFrames.remove(info.presentationTimeUs);
-        if (pending != null && !codecConfig) {
+        mStatsFrames++;
+        mStatsBytes += info.size;
+        if (pending != null) {
+            mStatsLatencyFrames++;
             final long encodeNs = System.nanoTime() - pending[0];
-            mStatsFrames++;
-            mStatsBytes += info.size;
             mStatsEncodeNs += encodeNs;
             mStatsMaxEncodeNs = Math.max(mStatsMaxEncodeNs, encodeNs);
             mStatsCaptureUs += pending[1];
-            if (mStatsFrames >= 60)
-                logStats();
         }
+        if (mStatsFrames >= 60)
+            logStats();
     }
 
     private static void logSpsProfile(ByteBuffer buffer, int offset, int size) {
@@ -298,15 +381,22 @@ public final class RemotePlayVideoEncoder {
         final double seconds = elapsedNs / 1_000_000_000.0;
         final double fps = mStatsFrames / seconds;
         final double kbps = (mStatsBytes * 8.0 / 1000.0) / seconds;
-        Log.i(TAG, String.format(java.util.Locale.ROOT,
-                                 "stats: fps=%.1f kbps=%.0f enc=%.1f/%.1f ms cap=%.1f ms", fps, kbps,
-                                 mStatsEncodeNs / 1_000_000.0 / mStatsFrames,
-                                 mStatsMaxEncodeNs / 1_000_000.0, mStatsCaptureUs / 1000.0 / mStatsFrames));
+        if (mStatsLatencyFrames > 0) {
+            Log.i(TAG, String.format(java.util.Locale.ROOT,
+                                     "stats: fps=%.1f kbps=%.0f enc=%.1f/%.1f ms cap=%.1f ms", fps, kbps,
+                                     mStatsEncodeNs / 1_000_000.0 / mStatsLatencyFrames,
+                                     mStatsMaxEncodeNs / 1_000_000.0,
+                                     mStatsCaptureUs / 1000.0 / mStatsLatencyFrames));
+        } else {
+            // Surface input: capture time is logged by the native capture thread instead.
+            Log.i(TAG, String.format(java.util.Locale.ROOT, "stats: fps=%.1f kbps=%.0f (Surface input)", fps, kbps));
+        }
         mStatsStartNs = System.nanoTime();
         mStatsFrames = 0;
         mStatsBytes = 0;
         mStatsEncodeNs = 0;
         mStatsMaxEncodeNs = 0;
         mStatsCaptureUs = 0;
+        mStatsLatencyFrames = 0;
     }
 }

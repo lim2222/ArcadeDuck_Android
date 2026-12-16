@@ -357,10 +357,24 @@ bool OpenGLContextEGL::SetSwapInterval(s32 interval)
   return eglSwapInterval(m_display, interval);
 }
 
+bool OpenGLContextEGL::SetPresentationTime(u64 timestamp_ns)
+{
+#ifdef EGL_ANDROID_presentation_time
+  if (GLAD_EGL_ANDROID_presentation_time && glad_eglPresentationTimeANDROID && m_surface != EGL_NO_SURFACE)
+  {
+    return glad_eglPresentationTimeANDROID(m_display, m_surface,
+                                          static_cast<EGLnsecsANDROID>(timestamp_ns)) == EGL_TRUE;
+  }
+#endif
+  (void)timestamp_ns;
+  return false;
+}
+
 std::unique_ptr<OpenGLContext> OpenGLContextEGL::CreateSharedContext(const WindowInfo& wi, Error* error)
 {
   std::unique_ptr<OpenGLContextEGL> context = std::make_unique<OpenGLContextEGL>(wi);
   context->m_display = m_display;
+  context->m_use_recordable_config = (wi.window_handle != nullptr);
 
   if (!context->CreateContextAndSurface(m_version, m_context, false))
   {
@@ -517,7 +531,7 @@ bool OpenGLContextEGL::CreateContext(const Version& version, EGLContext share_co
           version.profile == OpenGLContext::Profile::ES ?
             "ES" :
             (version.profile == OpenGLContext::Profile::Core ? "Core" : "None"));
-  int surface_attribs[16] = {
+  int surface_attribs[20] = {
     EGL_RENDERABLE_TYPE,
     (version.profile == Profile::ES) ?
       ((version.major_version >= 3) ? EGL_OPENGL_ES3_BIT :
@@ -575,6 +589,15 @@ bool OpenGLContextEGL::CreateContext(const Version& version, EGLContext share_co
 
   surface_attribs[nsurface_attribs++] = EGL_NONE;
   surface_attribs[nsurface_attribs++] = 0;
+
+  // MediaCodec input surfaces may require a recordable config on Android.
+  if (m_use_recordable_config && GLAD_EGL_ANDROID_recordable)
+  {
+    surface_attribs[nsurface_attribs - 2] = EGL_RECORDABLE_ANDROID;
+    surface_attribs[nsurface_attribs - 1] = 1;
+    surface_attribs[nsurface_attribs++] = EGL_NONE;
+    surface_attribs[nsurface_attribs++] = 0;
+  }
 
   EGLint num_configs;
   if (!eglChooseConfig(m_display, surface_attribs, nullptr, 0, &num_configs) || num_configs == 0)

@@ -149,6 +149,14 @@ public final class NativeBridge {
     /** Enables or disables copying presented frames into the Remote Play capture queue. */
     public static native void setRemotePlayCaptureEnabled(boolean enabled, int width, int height);
 
+    /**
+     * Attaches the encoder input Surface for GPU capture, or detaches it when {@code surface} is
+     * null. Detaching waits for the native capture thread to release its EGL surface, so the
+     * Surface must stay valid until this returns. Returns false when the EGL handoff is not
+     * available and the CPU readback path should be used instead.
+     */
+    public static native boolean setRemotePlayCaptureSurface(Surface surface, int width, int height);
+
     /** Copies the newest captured NV12 frame. info receives width, height and timestamp (us). */
     public static native int pollRemoteVideo(ByteBuffer buffer, long[] info, int timeoutMs);
 

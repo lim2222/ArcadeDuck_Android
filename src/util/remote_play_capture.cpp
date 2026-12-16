@@ -5,6 +5,7 @@
 #include "opengl_context.h"
 #include "opengl_loader.h"
 
+#include "common/error.h"
 #include "common/log.h"
 
 #include <algorithm>
@@ -12,8 +13,14 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
+#include <memory>
 #include <mutex>
+#include <thread>
 #include <vector>
+
+#ifdef __ANDROID__
+#include <android/native_window.h>
+#endif
 
 Log_SetChannel(RemotePlayCapture);
 
@@ -25,6 +32,18 @@ std::atomic<u32> s_capture_width{1280};
 std::atomic<u32> s_capture_height{720};
 
 #ifdef __ANDROID__
+
+u64 NowMicroseconds()
+{
+  return static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch())
+                            .count());
+}
+
+// -------------------------------------------------------------------------------------------------
+// CPU readback path
+// -------------------------------------------------------------------------------------------------
+
 std::vector<u8> s_source_readback;
 std::vector<u8> s_nv12_work;
 std::vector<u8> s_nv12_latest;
@@ -41,13 +60,6 @@ u32 s_frame_sequence = 0;
 u32 s_polled_sequence = 0;
 u64 s_frame_timestamp_us = 0;
 u32 s_frame_capture_us = 0;
-
-u64 NowMicroseconds()
-{
-  return static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
-                            std::chrono::steady_clock::now().time_since_epoch())
-                            .count());
-}
 
 bool EnsureCaptureTarget()
 {
@@ -184,7 +196,449 @@ void ConvertScaledRgbaToNv12(const u8* source, u32 source_width, u32 source_heig
     }
   }
 }
-#endif
+
+bool CaptureReadbackFrame(u32 source_width, u32 source_height)
+{
+  std::unique_lock lock(s_frame_mutex);
+  const u64 capture_start_us = NowMicroseconds();
+  const u32 target_width = s_capture_width.load();
+  const u32 target_height = s_capture_height.load();
+
+  if (!EnsureCaptureTarget())
+    return false;
+
+  const size_t readback_size = static_cast<size_t>(target_width) * target_height * 4;
+  if (s_source_readback.size() < readback_size)
+    s_source_readback.resize(readback_size);
+  {
+    const size_t nv12_size = static_cast<size_t>(target_width) * target_height * 3 / 2;
+    if (s_nv12_work.size() != nv12_size)
+    {
+      s_nv12_work.resize(nv12_size);
+      s_nv12_latest.resize(nv12_size);
+    }
+  }
+
+  // Scale on the GPU into a small FBO, then read back at the stream size.
+  GLint old_draw_fbo = 0;
+  GLint old_read_fbo = 0;
+  GLfloat old_clear_color[4] = {};
+  const bool scissor_enabled = glIsEnabled(GL_SCISSOR_TEST) != GL_FALSE;
+  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &old_draw_fbo);
+  glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &old_read_fbo);
+  glGetFloatv(GL_COLOR_CLEAR_VALUE, old_clear_color);
+
+  u32 draw_x;
+  u32 draw_y;
+  u32 draw_width;
+  u32 draw_height;
+  ComputeDrawRect(source_width, source_height, target_width, target_height, &draw_x, &draw_y, &draw_width,
+                  &draw_height);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s_capture_fbo);
+  glDisable(GL_SCISSOR_TEST);
+  glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+  glClear(GL_COLOR_BUFFER_BIT);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+  glBlitFramebuffer(0, 0, static_cast<GLint>(source_width), static_cast<GLint>(source_height),
+                   static_cast<GLint>(draw_x), static_cast<GLint>(draw_y),
+                   static_cast<GLint>(draw_x + draw_width), static_cast<GLint>(draw_y + draw_height),
+                   GL_COLOR_BUFFER_BIT, GL_LINEAR);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, s_capture_fbo);
+  glReadPixels(0, 0, static_cast<GLsizei>(target_width), static_cast<GLsizei>(target_height), GL_RGBA,
+               GL_UNSIGNED_BYTE, s_source_readback.data());
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(old_draw_fbo));
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(old_read_fbo));
+  glClearColor(old_clear_color[0], old_clear_color[1], old_clear_color[2], old_clear_color[3]);
+  if (scissor_enabled)
+    glEnable(GL_SCISSOR_TEST);
+  else
+    glDisable(GL_SCISSOR_TEST);
+
+  ConvertScaledRgbaToNv12(s_source_readback.data(), target_width, target_height, s_nv12_work.data(),
+                         target_width, target_height);
+
+  s_nv12_work.swap(s_nv12_latest);
+  s_frame_width = target_width;
+  s_frame_height = target_height;
+  s_frame_timestamp_us = NowMicroseconds();
+  s_frame_capture_us = static_cast<u32>(s_frame_timestamp_us - capture_start_us);
+  s_frame_sequence++;
+
+  lock.unlock();
+  s_frame_cv.notify_one();
+  return true;
+}
+
+// -------------------------------------------------------------------------------------------------
+// EGL / encoder surface path
+//
+// The render thread only blits the presented frame into a shared texture and inserts a fence.
+// A dedicated thread owns a shared GL context whose surface is the MediaCodec input Surface, so
+// the render thread's surface is never switched (which is what corrupted the host display in the
+// earlier attempts).
+// -------------------------------------------------------------------------------------------------
+
+struct SurfaceCaptureState
+{
+  std::mutex mutex;
+  std::condition_variable cv;
+
+  ANativeWindow* window = nullptr;
+  u32 width = 0;
+  u32 height = 0;
+  OpenGLContext* render_context = nullptr;
+
+  std::unique_ptr<OpenGLContext> shared_context;
+  std::thread thread;
+
+  bool ready = false;
+  bool failed = false;
+  bool stop_requested = false;
+  bool active = false;
+  bool producer_active = false;
+  bool finished = false;
+
+  // Written by the render thread, consumed by the capture thread.
+  bool frame_pending = false;
+  GLsync fence = nullptr;
+  u64 frame_timestamp_us = 0;
+  u32 producer_blit_us = 0;
+
+  // Signalled when the capture thread is done reading the texture, so the render thread can
+  // safely overwrite it.
+  GLsync read_fence = nullptr;
+
+  // The texture is shared between both contexts; the FBOs are per-context.
+  GLuint texture = 0;
+  GLuint read_fbo = 0;
+
+  // Rolling statistics, owned by the capture thread.
+  u32 window_frames = 0;
+  u32 window_dropped = 0;
+  u64 window_blit_us = 0;
+  u64 window_wait_us = 0;
+  u64 window_swap_us = 0;
+};
+
+std::mutex s_surface_mutex;
+std::shared_ptr<SurfaceCaptureState> s_surface_capture;
+std::atomic<OpenGLContext*> s_render_context{nullptr};
+std::mutex s_render_context_mutex;
+GLuint s_surface_write_fbo = 0;
+
+std::shared_ptr<SurfaceCaptureState> GetSurfaceCapture()
+{
+  std::lock_guard lock(s_surface_mutex);
+  return s_surface_capture;
+}
+
+void StopSurfaceCapture();
+
+void LogSurfaceStats(SurfaceCaptureState* state)
+{
+  const u32 frames = state->window_frames;
+  if (frames == 0)
+    return;
+
+  const double frame_count = static_cast<double>(frames);
+  INFO_LOG("Remote Play EGL stats: cap={:.1f} ms (blit={:.1f} wait={:.1f} swap={:.1f}) dropped={}",
+           static_cast<double>(state->window_blit_us + state->window_wait_us + state->window_swap_us) / 1000.0 /
+             frame_count,
+           static_cast<double>(state->window_blit_us) / 1000.0 / frame_count,
+           static_cast<double>(state->window_wait_us) / 1000.0 / frame_count,
+           static_cast<double>(state->window_swap_us) / 1000.0 / frame_count, state->window_dropped);
+
+  state->window_frames = 0;
+  state->window_dropped = 0;
+  state->window_blit_us = 0;
+  state->window_wait_us = 0;
+  state->window_swap_us = 0;
+}
+
+void CaptureThreadMain(std::shared_ptr<SurfaceCaptureState> state)
+{
+  WindowInfo wi;
+  wi.type = WindowInfo::Type::Android;
+  wi.window_handle = state->window;
+  wi.surface_width = 0;
+  wi.surface_height = 0;
+  wi.surface_format = GPUTexture::Format::Unknown;
+
+  Error error;
+  std::unique_ptr<OpenGLContext> context = state->render_context->CreateSharedContext(wi, &error);
+  bool ok = false;
+  if (!context)
+  {
+    ERROR_LOG("Remote Play: failed to create the shared capture context: {}", error.GetDescription());
+  }
+  else if (!context->MakeCurrent())
+  {
+    ERROR_LOG("Remote Play: failed to make the shared capture context current");
+    context.reset();
+  }
+  else
+  {
+    glGenTextures(1, &state->texture);
+    glBindTexture(GL_TEXTURE_2D, state->texture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, static_cast<GLsizei>(state->width),
+                 static_cast<GLsizei>(state->height), 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    glGenFramebuffers(1, &state->read_fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, state->read_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, state->texture, 0);
+    const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    if (status != GL_FRAMEBUFFER_COMPLETE)
+      ERROR_LOG("Remote Play: capture framebuffer incomplete: 0x{:X}", static_cast<u32>(status));
+    else
+      ok = true;
+  }
+
+  state->shared_context = std::move(context);
+
+  {
+    std::lock_guard lock(state->mutex);
+    state->ready = ok;
+    state->failed = !ok;
+    state->active = ok;
+  }
+  state->cv.notify_all();
+
+  while (ok)
+  {
+    GLsync fence;
+    u64 timestamp_us;
+    u32 blit_us;
+    {
+      std::unique_lock lock(state->mutex);
+      state->cv.wait(lock, [&state] {
+        return state->stop_requested || (state->frame_pending && state->fence != nullptr);
+      });
+      if (state->stop_requested)
+        break;
+
+      fence = state->fence;
+      state->fence = nullptr;
+      timestamp_us = state->frame_timestamp_us;
+      blit_us = state->producer_blit_us;
+    }
+
+    const u64 wait_start_us = NowMicroseconds();
+    const GLenum wait_result = glClientWaitSync(fence, GL_SYNC_FLUSH_COMMANDS_BIT, 1000000000ull);
+    glDeleteSync(fence);
+    const u64 wait_us = NowMicroseconds() - wait_start_us;
+
+    u64 swap_us = 0;
+    GLsync read_fence = nullptr;
+    if (wait_result == GL_ALREADY_SIGNALED || wait_result == GL_CONDITION_SATISFIED)
+    {
+      state->shared_context->SetPresentationTime(timestamp_us * 1000);
+      glBindFramebuffer(GL_READ_FRAMEBUFFER, state->read_fbo);
+      glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+      glBlitFramebuffer(0, 0, static_cast<GLint>(state->width), static_cast<GLint>(state->height), 0, 0,
+                       static_cast<GLint>(state->width), static_cast<GLint>(state->height),
+                       GL_COLOR_BUFFER_BIT, GL_NEAREST);
+      glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+
+      // Tell the render thread when it may reuse the texture.
+      read_fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+      glFlush();
+
+      const u64 swap_start_us = NowMicroseconds();
+      const bool swapped = state->shared_context->SwapBuffers();
+      swap_us = NowMicroseconds() - swap_start_us;
+      if (!swapped)
+      {
+        ERROR_LOG("Remote Play: eglSwapBuffers() failed; stopping the capture thread");
+        ok = false;
+      }
+    }
+    else
+    {
+      WARNING_LOG("Remote Play: timed out waiting for the capture fence");
+    }
+
+    std::lock_guard lock(state->mutex);
+    state->read_fence = read_fence;
+    state->frame_pending = false;
+    state->window_frames++;
+    state->window_blit_us += blit_us;
+    state->window_wait_us += wait_us;
+    state->window_swap_us += swap_us;
+    if (state->window_frames >= 60)
+      LogSurfaceStats(state.get());
+  }
+
+  // Let an in-flight render-thread blit finish before deleting its texture.
+  {
+    std::unique_lock lock(state->mutex);
+    state->active = false;
+    state->cv.wait_for(lock, std::chrono::seconds(1), [&state] { return !state->producer_active; });
+    if (state->fence)
+    {
+      glDeleteSync(state->fence);
+      state->fence = nullptr;
+    }
+    if (state->read_fence)
+    {
+      glDeleteSync(state->read_fence);
+      state->read_fence = nullptr;
+    }
+    state->frame_pending = false;
+  }
+
+  if (state->shared_context)
+  {
+    if (state->read_fbo != 0)
+      glDeleteFramebuffers(1, &state->read_fbo);
+    if (state->texture != 0)
+      glDeleteTextures(1, &state->texture);
+    state->read_fbo = 0;
+    state->texture = 0;
+    state->shared_context->DoneCurrent();
+    state->shared_context.reset();
+  }
+
+  if (state->window)
+  {
+    ANativeWindow_release(state->window);
+    state->window = nullptr;
+  }
+
+  {
+    std::lock_guard lock(state->mutex);
+    state->finished = true;
+  }
+  state->cv.notify_all();
+}
+
+void StopSurfaceCapture()
+{
+  std::shared_ptr<SurfaceCaptureState> state;
+  {
+    std::lock_guard lock(s_surface_mutex);
+    state = std::move(s_surface_capture);
+    s_surface_capture.reset();
+  }
+  if (!state)
+    return;
+
+  {
+    std::unique_lock lock(state->mutex);
+    state->stop_requested = true;
+    state->active = false;
+    state->cv.notify_all();
+    if (!state->cv.wait_for(lock, std::chrono::seconds(2), [&state] { return state->finished; }))
+    {
+      // eglSwapBuffers() can block when the encoder stops consuming buffers. Keep the state (and
+      // the ANativeWindow reference) alive in the detached thread instead of tearing it down.
+      WARNING_LOG("Remote Play: capture thread did not stop in time; leaving it detached");
+      if (state->thread.joinable())
+        state->thread.detach();
+      return;
+    }
+  }
+
+  if (state->thread.joinable())
+    state->thread.join();
+}
+
+bool ProduceSurfaceFrame(u32 source_width, u32 source_height)
+{
+  const std::shared_ptr<SurfaceCaptureState> state = GetSurfaceCapture();
+  if (!state)
+    return false;
+
+  GLsync read_fence = nullptr;
+  {
+    std::lock_guard lock(state->mutex);
+    if (!state->active || state->stop_requested)
+      return false;
+    if (state->frame_pending)
+    {
+      state->window_dropped++;
+      return false;
+    }
+    read_fence = state->read_fence;
+    state->read_fence = nullptr;
+    state->producer_active = true;
+  }
+
+  // Wait until the capture thread's draw from the previous frame has finished reading the
+  // texture. This is a GPU-side wait, so the render thread does not stall on the capture.
+  if (read_fence)
+  {
+    glWaitSync(read_fence, 0, GL_TIMEOUT_IGNORED);
+    glDeleteSync(read_fence);
+  }
+
+  const u64 blit_start_us = NowMicroseconds();
+  GLint old_draw_fbo = 0;
+  GLint old_read_fbo = 0;
+  GLfloat old_clear_color[4] = {};
+  const bool scissor_enabled = glIsEnabled(GL_SCISSOR_TEST) != GL_FALSE;
+  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &old_draw_fbo);
+  glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &old_read_fbo);
+  glGetFloatv(GL_COLOR_CLEAR_VALUE, old_clear_color);
+
+  if (s_surface_write_fbo == 0)
+    glGenFramebuffers(1, &s_surface_write_fbo);
+
+  u32 draw_x;
+  u32 draw_y;
+  u32 draw_width;
+  u32 draw_height;
+  ComputeDrawRect(source_width, source_height, state->width, state->height, &draw_x, &draw_y, &draw_width,
+                  &draw_height);
+
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s_surface_write_fbo);
+  glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, state->texture, 0);
+  glDisable(GL_SCISSOR_TEST);
+  glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+  glClear(GL_COLOR_BUFFER_BIT);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+  glBlitFramebuffer(0, 0, static_cast<GLint>(source_width), static_cast<GLint>(source_height),
+                   static_cast<GLint>(draw_x), static_cast<GLint>(draw_y),
+                   static_cast<GLint>(draw_x + draw_width), static_cast<GLint>(draw_y + draw_height),
+                   GL_COLOR_BUFFER_BIT, GL_LINEAR);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(old_draw_fbo));
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(old_read_fbo));
+  glClearColor(old_clear_color[0], old_clear_color[1], old_clear_color[2], old_clear_color[3]);
+  if (scissor_enabled)
+    glEnable(GL_SCISSOR_TEST);
+  else
+    glDisable(GL_SCISSOR_TEST);
+
+  const GLsync fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+  glFlush();
+
+  {
+    std::lock_guard lock(state->mutex);
+    state->producer_active = false;
+    if (fence == nullptr)
+    {
+      WARNING_LOG("Remote Play: glFenceSync() failed; dropping the captured frame");
+    }
+    else
+    {
+      state->fence = fence;
+      state->frame_pending = true;
+      state->frame_timestamp_us = NowMicroseconds();
+      state->producer_blit_us = static_cast<u32>(state->frame_timestamp_us - blit_start_us);
+    }
+  }
+  state->cv.notify_all();
+  return true;
+}
+
+#endif // __ANDROID__
+
 } // namespace
 
 void SetCaptureEnabled(bool enabled, u32 width, u32 height)
@@ -266,83 +720,117 @@ u32 PollVideoFrame(u8* buffer, u32 buffer_size, u32* width, u32* height, u64* ti
 #endif
 }
 
-void CaptureOpenGLFrame(OpenGLContext* context, u32 source_width, u32 source_height)
+bool SetCaptureSurface(void* native_window, u32 width, u32 height)
 {
 #ifdef __ANDROID__
-  if (!s_capture_enabled.load(std::memory_order_relaxed) || !context || source_width == 0 || source_height == 0)
-    return;
-
-  std::unique_lock lock(s_frame_mutex);
-  const u64 capture_start_us = NowMicroseconds();
-  const u32 target_width = s_capture_width.load();
-  const u32 target_height = s_capture_height.load();
-
-  if (!EnsureCaptureTarget())
-    return;
-
-  const size_t readback_size = static_cast<size_t>(target_width) * target_height * 4;
-  if (s_source_readback.size() < readback_size)
-    s_source_readback.resize(readback_size);
+  if (!native_window)
   {
-    const size_t nv12_size = static_cast<size_t>(target_width) * target_height * 3 / 2;
-    if (s_nv12_work.size() != nv12_size)
-    {
-      s_nv12_work.resize(nv12_size);
-      s_nv12_latest.resize(nv12_size);
-    }
+    StopSurfaceCapture();
+    return true;
   }
 
-  // Scale on the GPU into a small FBO, then read back at the stream size.
-  GLint old_draw_fbo = 0;
-  GLint old_read_fbo = 0;
-  GLfloat old_clear_color[4] = {};
-  const bool scissor_enabled = glIsEnabled(GL_SCISSOR_TEST) != GL_FALSE;
-  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &old_draw_fbo);
-  glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &old_read_fbo);
-  glGetFloatv(GL_COLOR_CLEAR_VALUE, old_clear_color);
+  const u32 target_width = std::max(2u, width) & ~1u;
+  const u32 target_height = std::max(2u, height) & ~1u;
 
-  u32 draw_x;
-  u32 draw_y;
-  u32 draw_width;
-  u32 draw_height;
-  ComputeDrawRect(source_width, source_height, target_width, target_height, &draw_x, &draw_y, &draw_width,
-                  &draw_height);
-  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s_capture_fbo);
-  glDisable(GL_SCISSOR_TEST);
-  glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-  glClear(GL_COLOR_BUFFER_BIT);
-  glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-  glBlitFramebuffer(0, 0, static_cast<GLint>(source_width), static_cast<GLint>(source_height),
-                    static_cast<GLint>(draw_x), static_cast<GLint>(draw_y),
-                    static_cast<GLint>(draw_x + draw_width), static_cast<GLint>(draw_y + draw_height),
-                    GL_COLOR_BUFFER_BIT, GL_LINEAR);
-  glBindFramebuffer(GL_READ_FRAMEBUFFER, s_capture_fbo);
-  glReadPixels(0, 0, static_cast<GLsizei>(target_width), static_cast<GLsizei>(target_height), GL_RGBA,
-               GL_UNSIGNED_BYTE, s_source_readback.data());
-  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(old_draw_fbo));
-  glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(old_read_fbo));
-  glClearColor(old_clear_color[0], old_clear_color[1], old_clear_color[2], old_clear_color[3]);
-  if (scissor_enabled)
-    glEnable(GL_SCISSOR_TEST);
-  else
-    glDisable(GL_SCISSOR_TEST);
+  StopSurfaceCapture();
 
-  ConvertScaledRgbaToNv12(s_source_readback.data(), target_width, target_height, s_nv12_work.data(),
-                          target_width, target_height);
+  std::lock_guard context_lock(s_render_context_mutex);
+  OpenGLContext* const render_context = s_render_context.load(std::memory_order_acquire);
+  if (!render_context)
+  {
+    WARNING_LOG("Remote Play: no render context yet, cannot capture into the encoder surface");
+    return false;
+  }
 
-  s_nv12_work.swap(s_nv12_latest);
-  s_frame_width = target_width;
-  s_frame_height = target_height;
-  s_frame_timestamp_us = NowMicroseconds();
-  s_frame_capture_us = static_cast<u32>(s_frame_timestamp_us - capture_start_us);
-  s_frame_sequence++;
+  ANativeWindow* const window = static_cast<ANativeWindow*>(native_window);
+  ANativeWindow_acquire(window);
 
-  lock.unlock();
-  s_frame_cv.notify_one();
+  const std::shared_ptr<SurfaceCaptureState> state = std::make_shared<SurfaceCaptureState>();
+  state->window = window;
+  state->width = target_width;
+  state->height = target_height;
+  state->render_context = render_context;
+
+  {
+    std::lock_guard lock(s_surface_mutex);
+    s_surface_capture = state;
+  }
+
+  state->thread = std::thread(CaptureThreadMain, state);
+
+  std::unique_lock lock(state->mutex);
+  if (!state->cv.wait_for(lock, std::chrono::seconds(5), [&state] { return state->ready || state->failed; }) ||
+      !state->ready)
+  {
+    lock.unlock();
+    WARNING_LOG("Remote Play: EGL capture surface unavailable, keeping the readback path");
+    StopSurfaceCapture();
+    return false;
+  }
+
+  INFO_LOG("Remote Play: EGL capture surface ready at {}x{}", target_width, target_height);
+  return true;
+#else
+  (void)native_window;
+  (void)width;
+  (void)height;
+  return false;
+#endif
+}
+
+bool IsCaptureSurfaceActive()
+{
+#ifdef __ANDROID__
+  const std::shared_ptr<SurfaceCaptureState> state = GetSurfaceCapture();
+  if (!state)
+    return false;
+
+  std::lock_guard lock(state->mutex);
+  return state->active;
+#else
+  return false;
+#endif
+}
+
+bool CaptureOpenGLFrame(OpenGLContext* context, u32 source_width, u32 source_height)
+{
+#ifdef __ANDROID__
+  if (context)
+    s_render_context.store(context, std::memory_order_release);
+
+  if (source_width == 0 || source_height == 0)
+    return false;
+
+  if (ProduceSurfaceFrame(source_width, source_height))
+    return true;
+
+  if (!s_capture_enabled.load(std::memory_order_relaxed))
+    return false;
+
+  return CaptureReadbackFrame(source_width, source_height);
 #else
   (void)context;
   (void)source_width;
   (void)source_height;
+  return false;
+#endif
+}
+
+void OnRenderContextDestroyed(OpenGLContext* context)
+{
+#ifdef __ANDROID__
+  if (!context)
+    return;
+
+  std::lock_guard lock(s_render_context_mutex);
+  if (s_render_context.load(std::memory_order_acquire) != context)
+    return;
+
+  StopSurfaceCapture();
+  s_surface_write_fbo = 0;
+  s_render_context.store(nullptr, std::memory_order_release);
+#else
+  (void)context;
 #endif
 }
 

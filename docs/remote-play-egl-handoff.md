@@ -104,3 +104,50 @@ calls it at the moment.
 - Build: `cd android; .\gradlew.bat assembleDebug`.
 - Install: `adb install -r android/app/build/outputs/apk/debug/app-debug.apk`.
 - The two test phones switch USB ports often; run `adb devices -l` before each command.
+
+## Progress: shared-context capture thread (device-tested)
+
+Instead of resurrecting the second-window-surface path, item 3 above was implemented:
+
+- `remote_play_capture.cpp` no longer touches the render thread's surface. The render thread
+  only GPU-blits the presented frame into a shared RGBA texture and inserts a `glFenceSync`.
+- A dedicated capture thread creates a shared GL context whose EGL window surface is the
+  MediaCodec input `Surface` (`ANativeWindow`), waits on the frame fence, blits the texture
+  to the encoder surface, sets `eglPresentationTimeANDROID()` and swaps. The texture is
+  protected in both directions: a write fence for the capture thread and a read fence for
+  the render thread.
+- `OpenGLContext::SetPresentationTime()` exposes `eglPresentationTimeANDROID()`.
+- Shared contexts created for a window request `EGL_RECORDABLE_ANDROID` when the extension
+  is present.
+- `RemotePlayVideoEncoder` tries Surface input first (`COLOR_FormatSurface` +
+  `createInputSurface()`), and falls back to the existing ByteBuffer/NV12 readback path if
+  `NativeBridge.setRemotePlayCaptureSurface()` fails. The readback path is unchanged.
+- `OpenGLDevice::EndPresent()` calls capture unconditionally on Android, so the capture
+  module learns the render context even before a viewer connects; the GL state cache is
+  invalidated only when capture actually changed state.
+
+Measured on the OnePlus 5 host with the M2007J3SG viewer over Wi-Fi, 720 stream size:
+
+```text
+Remote Play EGL stats: cap = 3.1-4.1 ms (blit 0.3-0.4, wait 1.9-2.8, swap 0.7-0.9), dropped = 0
+RemotePlayEncoder:     ~60 fps, ~4.9 Mbps (Surface input)
+RemotePlayViewer:      ~50 fps decode, 0% loss, RTT 3-13 ms
+```
+
+The readback path used to report `cap = 6-12 ms` on the same host. Rotating the host in both
+directions reattached the encoder surface (404x720 <-> 720x404) and the viewer kept decoding
+without reconnecting. Disconnecting stopped the capture thread cleanly, and reconnecting
+started it again. The host picture stayed correct throughout (checked from host screenshots
+during streaming).
+
+Remaining work:
+
+- Exercise the readback fallback on device (force `SetCaptureSurface()` to fail) to confirm
+  the reorganized Java fallback path.
+- If `eglCreateWindowSurface()` rejects the encoder Surface on another device, choose a
+  config from the encoder window's native format (`EGL_ANDROID_recordable` is already
+  requested when available); otherwise the readback fallback is used.
+- Vulkan capture is still not implemented.
+- Detaching joins the capture thread. If `eglSwapBuffers()` blocks for more than two
+  seconds the thread is detached (and keeps the `ANativeWindow` reference) so the Java
+  Surface is never released underneath EGL.

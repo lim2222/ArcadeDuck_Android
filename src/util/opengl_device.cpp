@@ -532,6 +532,11 @@ void OpenGLDevice::DestroyDevice()
   ClosePipelineCache();
   DestroyBuffers();
 
+#ifdef __ANDROID__
+  // The Remote Play capture thread shares this context; stop it before the context goes away.
+  RemotePlay::OnRenderContextDestroyed(m_gl_context.get());
+#endif
+
   m_gl_context->DoneCurrent();
   m_gl_context.reset();
 }
@@ -811,11 +816,11 @@ void OpenGLDevice::EndPresent(bool explicit_present)
     PopTimestampQuery();
 
 #ifdef __ANDROID__
-  if (RemotePlay::IsCaptureEnabled())
+  // Called unconditionally so the capture thread learns the render context even before the
+  // first viewer connects. Returns true only if it changed GL state behind the device's cache.
+  if (RemotePlay::CaptureOpenGLFrame(m_gl_context.get(), m_window_info.surface_width,
+                                     m_window_info.surface_height))
   {
-    RemotePlay::CaptureOpenGLFrame(m_gl_context.get(), m_window_info.surface_width,
-                                   m_window_info.surface_height);
-    // The capture code changes raw GL state behind the device's cache.
     InvalidateCachedState();
   }
 #endif

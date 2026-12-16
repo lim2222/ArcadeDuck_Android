@@ -28,6 +28,7 @@ std::unique_ptr<OpenGLContext> OpenGLContextEGLAndroid::CreateSharedContext(cons
 {
   std::unique_ptr<OpenGLContextEGLAndroid> context = std::make_unique<OpenGLContextEGLAndroid>(wi);
   context->m_display = m_display;
+  context->m_use_recordable_config = (wi.window_handle != nullptr);
 
   if (!context->CreateContextAndSurface(m_version, m_context, false))
   {
