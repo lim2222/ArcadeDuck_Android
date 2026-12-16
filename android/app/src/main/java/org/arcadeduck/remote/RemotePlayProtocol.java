@@ -50,6 +50,34 @@ public final class RemotePlayProtocol {
     public static final int VIDEO_FLAG_KEYFRAME = 1;
     public static final int VIDEO_FLAG_CODEC_CONFIG = 2;
 
+    // UDP broadcast discovery: mDNS does not traverse every network (e.g. a phone hotspot),
+    // so the viewer can broadcast a magic probe and the host answers with its port.
+    public static final byte[] DISCOVERY_MAGIC = {'A', 'D', 'U', 'C', 'K', 'R', 'P', '1'};
+    public static final int DISCOVERY_REPLY_SIZE = DISCOVERY_MAGIC.length + 2;
+
+    public static ByteBuffer encodeDiscoveryProbe() {
+        return ByteBuffer.wrap(DISCOVERY_MAGIC);
+    }
+
+    public static ByteBuffer encodeDiscoveryReply(int port) {
+        final ByteBuffer buffer = ByteBuffer.allocate(DISCOVERY_REPLY_SIZE).order(ByteOrder.BIG_ENDIAN);
+        buffer.put(DISCOVERY_MAGIC);
+        buffer.putShort((short) port);
+        buffer.flip();
+        return buffer;
+    }
+
+    /** Returns the host port from a reply, or -1 if the packet is not a discovery reply. */
+    public static int decodeDiscoveryReply(byte[] data, int length) {
+        if (length < DISCOVERY_REPLY_SIZE)
+            return -1;
+        for (int i = 0; i < DISCOVERY_MAGIC.length; i++) {
+            if (data[i] != DISCOVERY_MAGIC[i])
+                return -1;
+        }
+        return ((data[DISCOVERY_MAGIC.length] & 0xFF) << 8) | (data[DISCOVERY_MAGIC.length + 1] & 0xFF);
+    }
+
     /** One fragment of an H.264 access unit. */
     public static final class VideoHeader {
         public int flags;

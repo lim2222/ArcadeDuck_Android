@@ -46,6 +46,8 @@ import java.io.OutputStreamWriter;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.InterfaceAddress;
+import java.net.NetworkInterface;
 import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -55,6 +57,7 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.Collections;
 
 /** Discovers a Remote Play host, receives its H.264 stream and shows player 2's picture. */
 public final class RemotePlayViewerActivity extends Activity implements SurfaceHolder.Callback {
@@ -237,9 +240,13 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
             mStatus.setText("Scanning for hosts…");
         }
 
+        // mDNS first, then a broadcast probe for networks where multicast does not traverse
+        // (for example a phone hotspot).
+        probeForHosts();
+
         mNsdManager = (NsdManager) getSystemService(Context.NSD_SERVICE);
         if (mNsdManager == null) {
-            mStatus.setText("DNS-SD is not available");
+            Log.w(TAG, "DNS-SD is not available, relying on the broadcast probe");
             return;
         }
 
@@ -329,18 +336,76 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         if (address == null)
             return;
 
-        final String host = address.getHostAddress();
-        final int port = info.getPort();
+        addHost(info.getServiceName(), address.getHostAddress(), info.getPort());
+    }
+
+    private void addHost(String name, String host, int port) {
         if (!mHostKeys.add(host + ":" + port))
             return;
 
-        final String label = info.getServiceName() + "\n" + host + ":" + port;
+        final String label = name + "\n" + host + ":" + port;
         final TextView entry = text(label, 15.0f, 0xFFFFFFFF);
         entry.setPadding(dp(12), dp(12), dp(12), dp(12));
         entry.setOnClickListener(v -> showPairingDialog(host, port));
         mHostList.addView(entry);
         if (!mConnected)
             mStatus.setText("Tap a host, then enter its pairing code");
+    }
+
+    /** Broadcasts a discovery probe; the host answers with its control port. */
+    private void probeForHosts() {
+        new Thread(() -> {
+            DatagramSocket socket = null;
+            try {
+                socket = new DatagramSocket();
+                socket.setBroadcast(true);
+                socket.setSoTimeout(250);
+
+                final ByteBuffer probe = RemotePlayProtocol.encodeDiscoveryProbe();
+                final Set<InetAddress> broadcasts = new HashSet<>();
+                broadcasts.add(InetAddress.getByName("255.255.255.255"));
+                for (NetworkInterface network : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                    if (!network.isUp() || network.isLoopback())
+                        continue;
+                    for (InterfaceAddress address : network.getInterfaceAddresses()) {
+                        final InetAddress broadcast = address.getBroadcast();
+                        if (broadcast != null)
+                            broadcasts.add(broadcast);
+                    }
+                }
+                for (InetAddress broadcast : broadcasts) {
+                    socket.send(new DatagramPacket(probe.array(), probe.remaining(), broadcast,
+                                                   RemotePlayProtocol.DEFAULT_PORT));
+                }
+
+                final byte[] buffer = new byte[64];
+                final DatagramPacket response = new DatagramPacket(buffer, buffer.length);
+                final long deadline = SystemClock.elapsedRealtime() + 1500;
+                final Set<String> seen = new HashSet<>();
+                while (SystemClock.elapsedRealtime() < deadline) {
+                    try {
+                        socket.receive(response);
+                    } catch (java.net.SocketTimeoutException e) {
+                        continue;
+                    }
+
+                    final int port = RemotePlayProtocol.decodeDiscoveryReply(buffer, response.getLength());
+                    if (port <= 0)
+                        continue;
+
+                    final String host = response.getAddress().getHostAddress();
+                    if (!seen.add(host + ":" + port))
+                        continue;
+                    Log.i(TAG, "Broadcast host: " + host + ":" + port);
+                    runOnUiThread(() -> addHost("Broadcast", host, port));
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Broadcast discovery failed", e);
+            } finally {
+                if (socket != null)
+                    socket.close();
+            }
+        }, "RemotePlayProbe").start();
     }
 
     private void showManualConnectDialog() {

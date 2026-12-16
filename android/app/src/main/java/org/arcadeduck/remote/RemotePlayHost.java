@@ -23,6 +23,7 @@ import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -76,6 +77,9 @@ public final class RemotePlayHost {
 
     private final Object mVideoLock = new Object();
     private DatagramSocket mVideoSocket;
+    private DatagramSocket mDiscoverySocket;
+    private Thread mDiscoveryThread;
+    private volatile boolean mDiscoveryRunning;
     private InetAddress mViewerAddress;
     private int mViewerUdpPort;
     private int mVideoFrameNumber;
@@ -140,6 +144,7 @@ public final class RemotePlayHost {
         mAcceptThread = new Thread(this::acceptLoop, "RemotePlayAccept");
         mAcceptThread.start();
         registerService();
+        startDiscoveryResponder();
         notifyStatus("Remote Play listening on " + getLocalAddress() + ":" + mPort + ", code " + mPairingCode);
     }
 
@@ -161,8 +166,89 @@ public final class RemotePlayHost {
         closeQuietly(viewer);
         closeQuietly(server);
         unregisterService();
+        stopDiscoveryResponder();
         notifyViewerConnected(false);
         notifyStatus("Remote Play stopped");
+    }
+
+    /** Answers UDP broadcast probes, used when mDNS does not traverse the network. */
+    private void startDiscoveryResponder() {
+        if (mDiscoveryRunning)
+            return;
+
+        mDiscoveryRunning = true;
+        mDiscoveryThread = new Thread(this::discoveryLoop, "RemotePlayDiscovery");
+        mDiscoveryThread.start();
+    }
+
+    private void discoveryLoop() {
+        DatagramSocket socket = null;
+        try {
+            socket = new DatagramSocket(null);
+            socket.setReuseAddress(true);
+            socket.setBroadcast(true);
+            socket.bind(new InetSocketAddress(mPort));
+            synchronized (mLock) {
+                mDiscoverySocket = socket;
+            }
+
+            final byte[] buffer = new byte[64];
+            final DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
+            while (mDiscoveryRunning) {
+                try {
+                    socket.receive(packet);
+                } catch (IOException e) {
+                    break;
+                }
+
+                if (packet.getLength() < RemotePlayProtocol.DISCOVERY_MAGIC.length)
+                    continue;
+                boolean magic = true;
+                for (int i = 0; i < RemotePlayProtocol.DISCOVERY_MAGIC.length; i++) {
+                    if (buffer[i] != RemotePlayProtocol.DISCOVERY_MAGIC[i]) {
+                        magic = false;
+                        break;
+                    }
+                }
+                if (!magic)
+                    continue;
+
+                final ByteBuffer reply = RemotePlayProtocol.encodeDiscoveryReply(mPort);
+                try {
+                    socket.send(new DatagramPacket(reply.array(), reply.remaining(), packet.getAddress(),
+                                                   packet.getPort()));
+                } catch (IOException e) {
+                    Log.w(TAG, "Discovery reply failed", e);
+                }
+            }
+        } catch (IOException e) {
+            Log.w(TAG, "Discovery responder failed", e);
+        } finally {
+            if (socket != null)
+                socket.close();
+            synchronized (mLock) {
+                mDiscoverySocket = null;
+            }
+        }
+    }
+
+    private void stopDiscoveryResponder() {
+        mDiscoveryRunning = false;
+        final DatagramSocket socket;
+        synchronized (mLock) {
+            socket = mDiscoverySocket;
+            mDiscoverySocket = null;
+        }
+        closeQuietly(socket);
+
+        if (mDiscoveryThread != null) {
+            try {
+                mDiscoveryThread.join(500);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            mDiscoveryThread = null;
+        }
     }
 
     private void acceptLoop() {

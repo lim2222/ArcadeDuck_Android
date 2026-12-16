@@ -272,3 +272,14 @@ Remaining work:
 - Axis forwarding sends all six axes on every motion event; sending only changes would
   cut the control traffic.
 - The viewer has no touch layout editor; it uses its own saved layout and the host's preset.
+
+## Progress: viewer discovery fallback
+
+- DNS-SD discovery is complemented by a UDP broadcast probe on the control port: the
+  viewer broadcasts `ADUCKRP1` to 255.255.255.255 and to every interface broadcast
+  address, and the host answers with its port. This finds hosts on networks where mDNS
+  multicast does not traverse, such as a phone hotspot.
+- Results from both paths share the same host list, deduplicated by address and port.
+
+Verified on a hotspot network (host `10.41.98.212`, viewer `10.41.98.244`): DNS-SD found
+nothing, and the broadcast probe logged `Broadcast host: 10.41.98.212:38434`.
