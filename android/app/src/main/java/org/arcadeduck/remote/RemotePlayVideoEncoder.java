@@ -51,16 +51,19 @@ public final class RemotePlayVideoEncoder {
             MediaFormat format = buildFormat(width, height, bitrate, frameRate, true);
 
             mCodec = MediaCodec.createEncoderByType(MIME_TYPE);
+            boolean tuned = true;
             try {
                 mCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
             } catch (MediaCodec.CodecException e) {
                 // Some encoders reject optional tuning keys (Error 0x80001001).
                 Log.w(TAG, "Encoder rejected the tuned format, retrying with defaults", e);
                 mCodec.release();
+                tuned = false;
                 format = buildFormat(width, height, bitrate, frameRate, false);
                 mCodec = MediaCodec.createEncoderByType(MIME_TYPE);
                 mCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
             }
+            Log.i(TAG, "Using " + (tuned ? "tuned" : "default") + " encoder format");
             mCodec.start();
 
             mWidth = width;
@@ -97,6 +100,8 @@ public final class RemotePlayVideoEncoder {
         if (tuned) {
             format.setInteger(MediaFormat.KEY_OPERATING_RATE, frameRate);
             format.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);
+            // Not a public key, but the Qualcomm encoder understands it.
+            format.setInteger("max-b-frames", 0);
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q)
                 format.setInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES, 1);
         }
@@ -246,6 +251,8 @@ public final class RemotePlayVideoEncoder {
 
         final boolean codecConfig = (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0;
         final ByteBuffer buffer = codec.getOutputBuffer(index);
+        if (buffer != null && codecConfig)
+            logSpsProfile(buffer, info.offset, info.size);
         if (buffer != null && info.size > 0 && listener != null) {
             final boolean keyFrame = (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
             listener.onAccessUnit(buffer, info.offset, info.size, info.presentationTimeUs, keyFrame, codecConfig);
@@ -262,6 +269,20 @@ public final class RemotePlayVideoEncoder {
             mStatsCaptureUs += pending[1];
             if (mStatsFrames >= 60)
                 logStats();
+        }
+    }
+
+    private static void logSpsProfile(ByteBuffer buffer, int offset, int size) {
+        // Find the SPS NAL (type 7) and print its first three bytes.
+        for (int i = offset; i + 3 < (offset + size); i++) {
+            if ((buffer.get(i) & 0x1F) != 7)
+                continue;
+            final int profile = buffer.get(i + 1) & 0xFF;
+            final int constraints = buffer.get(i + 2) & 0xFF;
+            final int level = buffer.get(i + 3) & 0xFF;
+            Log.i(TAG, String.format(java.util.Locale.ROOT,
+                                     "SPS profile=%d constraints=0x%02X level=%d", profile, constraints, level));
+            return;
         }
     }
 
