@@ -13,12 +13,14 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
 
 #ifdef __ANDROID__
+#include <android/hardware_buffer.h>
 #include <android/native_window.h>
 #endif
 
@@ -334,6 +336,7 @@ struct SurfaceCaptureState
   bool active = false;
   bool producer_active = false;
   bool finished = false;
+  bool vulkan_mode = false;
 
   // Written by the render thread, consumed by the capture thread.
   bool frame_pending = false;
@@ -370,6 +373,9 @@ std::shared_ptr<SurfaceCaptureState> GetSurfaceCapture()
 }
 
 void StopSurfaceCapture();
+void SignalVulkanCaptureStop();
+void ResetVulkanSessionState(bool active);
+void RunVulkanCaptureLoop(OpenGLContext* context);
 
 void LogSurfaceStats(SurfaceCaptureState* state)
 {
@@ -402,16 +408,23 @@ void CaptureThreadMain(std::shared_ptr<SurfaceCaptureState> state)
   wi.surface_format = GPUTexture::Format::Unknown;
 
   Error error;
-  std::unique_ptr<OpenGLContext> context = state->render_context->CreateSharedContext(wi, &error);
+  std::unique_ptr<OpenGLContext> context =
+    state->render_context ? state->render_context->CreateSharedContext(wi, &error) :
+                            OpenGLContext::Create(wi, &error);
   bool ok = false;
   if (!context)
   {
-    ERROR_LOG("Remote Play: failed to create the shared capture context: {}", error.GetDescription());
+    ERROR_LOG("Remote Play: failed to create the capture context: {}", error.GetDescription());
   }
   else if (!context->MakeCurrent())
   {
-    ERROR_LOG("Remote Play: failed to make the shared capture context current");
+    ERROR_LOG("Remote Play: failed to make the capture context current");
     context.reset();
+  }
+  else if (state->vulkan_mode)
+  {
+    // The Vulkan handoff draws external textures; the program is created in the capture loop.
+    ok = true;
   }
   else
   {
@@ -447,69 +460,76 @@ void CaptureThreadMain(std::shared_ptr<SurfaceCaptureState> state)
   }
   state->cv.notify_all();
 
-  while (ok)
+  if (ok && state->vulkan_mode)
   {
-    GLsync fence;
-    u64 timestamp_us;
-    u32 blit_us;
+    RunVulkanCaptureLoop(state->shared_context.get());
+  }
+  else
+  {
+    while (ok)
     {
-      std::unique_lock lock(state->mutex);
-      state->cv.wait(lock, [&state] {
-        return state->stop_requested || (state->frame_pending && state->fence != nullptr);
-      });
-      if (state->stop_requested)
-        break;
-
-      fence = state->fence;
-      state->fence = nullptr;
-      timestamp_us = state->frame_timestamp_us;
-      blit_us = state->producer_blit_us;
-    }
-
-    const u64 wait_start_us = NowMicroseconds();
-    const GLenum wait_result = glClientWaitSync(fence, GL_SYNC_FLUSH_COMMANDS_BIT, 1000000000ull);
-    glDeleteSync(fence);
-    const u64 wait_us = NowMicroseconds() - wait_start_us;
-
-    u64 swap_us = 0;
-    GLsync read_fence = nullptr;
-    if (wait_result == GL_ALREADY_SIGNALED || wait_result == GL_CONDITION_SATISFIED)
-    {
-      state->shared_context->SetPresentationTime(timestamp_us * 1000);
-      glBindFramebuffer(GL_READ_FRAMEBUFFER, state->read_fbo);
-      glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-      glBlitFramebuffer(0, 0, static_cast<GLint>(state->width), static_cast<GLint>(state->height), 0, 0,
-                       static_cast<GLint>(state->width), static_cast<GLint>(state->height),
-                       GL_COLOR_BUFFER_BIT, GL_NEAREST);
-      glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-
-      // Tell the render thread when it may reuse the texture.
-      read_fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-      glFlush();
-
-      const u64 swap_start_us = NowMicroseconds();
-      const bool swapped = state->shared_context->SwapBuffers();
-      swap_us = NowMicroseconds() - swap_start_us;
-      if (!swapped)
+      GLsync fence;
+      u64 timestamp_us;
+      u32 blit_us;
       {
-        ERROR_LOG("Remote Play: eglSwapBuffers() failed; stopping the capture thread");
-        ok = false;
-      }
-    }
-    else
-    {
-      WARNING_LOG("Remote Play: timed out waiting for the capture fence");
-    }
+        std::unique_lock lock(state->mutex);
+        state->cv.wait(lock, [&state] {
+          return state->stop_requested || (state->frame_pending && state->fence != nullptr);
+        });
+        if (state->stop_requested)
+          break;
 
-    std::lock_guard lock(state->mutex);
-    state->read_fence = read_fence;
-    state->frame_pending = false;
-    state->window_frames++;
-    state->window_blit_us += blit_us;
-    state->window_wait_us += wait_us;
-    state->window_swap_us += swap_us;
-    if (state->window_frames >= 60)
-      LogSurfaceStats(state.get());
+        fence = state->fence;
+        state->fence = nullptr;
+        timestamp_us = state->frame_timestamp_us;
+        blit_us = state->producer_blit_us;
+      }
+
+      const u64 wait_start_us = NowMicroseconds();
+      const GLenum wait_result = glClientWaitSync(fence, GL_SYNC_FLUSH_COMMANDS_BIT, 1000000000ull);
+      glDeleteSync(fence);
+      const u64 wait_us = NowMicroseconds() - wait_start_us;
+
+      u64 swap_us = 0;
+      GLsync read_fence = nullptr;
+      if (wait_result == GL_ALREADY_SIGNALED || wait_result == GL_CONDITION_SATISFIED)
+      {
+        state->shared_context->SetPresentationTime(timestamp_us * 1000);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, state->read_fbo);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        glBlitFramebuffer(0, 0, static_cast<GLint>(state->width), static_cast<GLint>(state->height), 0, 0,
+                         static_cast<GLint>(state->width), static_cast<GLint>(state->height),
+                         GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+
+        // Tell the render thread when it may reuse the texture.
+        read_fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        glFlush();
+
+        const u64 swap_start_us = NowMicroseconds();
+        const bool swapped = state->shared_context->SwapBuffers();
+        swap_us = NowMicroseconds() - swap_start_us;
+        if (!swapped)
+        {
+          ERROR_LOG("Remote Play: eglSwapBuffers() failed; stopping the capture thread");
+          ok = false;
+        }
+      }
+      else
+      {
+        WARNING_LOG("Remote Play: timed out waiting for the capture fence");
+      }
+
+      std::lock_guard lock(state->mutex);
+      state->read_fence = read_fence;
+      state->frame_pending = false;
+      state->window_frames++;
+      state->window_blit_us += blit_us;
+      state->window_wait_us += wait_us;
+      state->window_swap_us += swap_us;
+      if (state->window_frames >= 60)
+        LogSurfaceStats(state.get());
+    }
   }
 
   // Let an in-flight render-thread blit finish before deleting its texture.
@@ -566,6 +586,9 @@ void StopSurfaceCapture()
   if (!state)
     return;
 
+  // Wake the Vulkan handoff loop as well, in case it is waiting for frames.
+  SignalVulkanCaptureStop();
+
   {
     std::unique_lock lock(state->mutex);
     state->stop_requested = true;
@@ -584,6 +607,10 @@ void StopSurfaceCapture()
 
   if (state->thread.joinable())
     state->thread.join();
+
+  // The thread is gone, so nothing can be reading the Vulkan slots anymore.
+  if (state->vulkan_mode)
+    ResetVulkanSessionState(false);
 }
 
 bool ProduceSurfaceFrame(u32 source_width, u32 source_height)
@@ -672,6 +699,313 @@ bool ProduceSurfaceFrame(u32 source_width, u32 source_height)
   }
   state->cv.notify_all();
   return true;
+}
+
+// -------------------------------------------------------------------------------------------------
+// Vulkan GPU handoff
+//
+// The Vulkan renderer writes presented frames into AHardwareBuffers. The GL capture thread
+// imports them as EGLImage external textures and draws them into the encoder surface, so the
+// frame never touches the CPU. The buffer pool lives for the process lifetime, so VkImages
+// cached by the renderer can never outlive their buffers.
+// -------------------------------------------------------------------------------------------------
+
+constexpr u32 VULKAN_CAPTURE_SLOT_COUNT = 3;
+
+struct VulkanCaptureSlot
+{
+  AHardwareBuffer* buffer = nullptr;
+  // Only touched by the capture thread.
+  void* egl_image = nullptr;
+  GLuint texture = 0;
+};
+
+std::mutex s_vulkan_mutex;
+std::condition_variable s_vulkan_cv;
+std::atomic<bool> s_vulkan_renderer_active{false};
+std::atomic<bool> s_vulkan_hardware_buffer_supported{false};
+std::atomic<u32> s_vulkan_generation{0};
+VulkanCaptureSlot s_vulkan_slots[VULKAN_CAPTURE_SLOT_COUNT];
+bool s_vulkan_pool_created = false;
+bool s_vulkan_session_active = false;
+bool s_vulkan_stop = false;
+std::vector<u32> s_vulkan_free_slots;
+std::vector<u32> s_vulkan_in_flight_slots;
+std::deque<std::pair<u32, u64>> s_vulkan_ready_frames;
+
+bool EnsureVulkanCapturePool()
+{
+  std::lock_guard lock(s_vulkan_mutex);
+  if (s_vulkan_pool_created)
+    return true;
+
+  for (u32 i = 0; i < VULKAN_CAPTURE_SLOT_COUNT; i++)
+  {
+    AHardwareBuffer_Desc desc = {};
+    desc.width = MAX_CAPTURE_DIMENSION;
+    desc.height = MAX_CAPTURE_DIMENSION;
+    desc.layers = 1;
+    desc.format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
+    desc.usage = AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_GPU_FRAMEBUFFER;
+    const int res = AHardwareBuffer_allocate(&desc, &s_vulkan_slots[i].buffer);
+    if (res != 0)
+    {
+      ERROR_LOG("Remote Play: AHardwareBuffer_allocate() failed: {}", res);
+      for (u32 j = 0; j < i; j++)
+      {
+        AHardwareBuffer_release(s_vulkan_slots[j].buffer);
+        s_vulkan_slots[j].buffer = nullptr;
+      }
+      return false;
+    }
+  }
+
+  INFO_LOG("Remote Play: created {} AHardwareBuffers at {}x{}", VULKAN_CAPTURE_SLOT_COUNT,
+           MAX_CAPTURE_DIMENSION, MAX_CAPTURE_DIMENSION);
+  s_vulkan_pool_created = true;
+  return true;
+}
+
+void ResetVulkanSessionState(bool active)
+{
+  std::lock_guard lock(s_vulkan_mutex);
+  s_vulkan_generation.fetch_add(1, std::memory_order_acq_rel);
+  s_vulkan_session_active = active;
+  s_vulkan_stop = false;
+  s_vulkan_ready_frames.clear();
+  s_vulkan_in_flight_slots.clear();
+  s_vulkan_free_slots.clear();
+  for (u32 i = 0; i < VULKAN_CAPTURE_SLOT_COUNT; i++)
+    s_vulkan_free_slots.push_back(i);
+}
+
+void SignalVulkanCaptureStop()
+{
+  std::lock_guard lock(s_vulkan_mutex);
+  s_vulkan_stop = true;
+  s_vulkan_cv.notify_all();
+}
+
+GLuint CompileShaderSource(GLenum type, const char* source)
+{
+  const GLuint shader = glCreateShader(type);
+  glShaderSource(shader, 1, &source, nullptr);
+  glCompileShader(shader);
+
+  GLint ok = GL_FALSE;
+  glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+  if (!ok)
+  {
+    char log[512] = {};
+    glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
+    ERROR_LOG("Remote Play: shader compile failed: {}", log);
+    glDeleteShader(shader);
+    return 0;
+  }
+  return shader;
+}
+
+bool CreateVulkanCaptureProgram(GLuint* program, GLuint* vbo, GLint* tex_location, GLint* uv_scale_location,
+                                GLint* flip_location)
+{
+  static constexpr char VERTEX_SHADER[] = R"(
+attribute vec2 a_pos;
+varying vec2 v_uv;
+void main()
+{
+  v_uv = a_pos * 0.5 + 0.5;
+  gl_Position = vec4(a_pos, 0.0, 1.0);
+})";
+
+  static constexpr char FRAGMENT_SHADER[] = R"(
+#extension GL_OES_EGL_image_external : require
+precision mediump float;
+varying vec2 v_uv;
+uniform samplerExternalOES u_tex;
+uniform vec2 u_uv_scale;
+uniform float u_flip;
+void main()
+{
+  vec2 uv = v_uv * u_uv_scale;
+  if (u_flip > 0.5)
+    uv.y = 1.0 - uv.y;
+  gl_FragColor = texture2D(u_tex, uv);
+})";
+
+  const GLuint vs = CompileShaderSource(GL_VERTEX_SHADER, VERTEX_SHADER);
+  const GLuint fs = CompileShaderSource(GL_FRAGMENT_SHADER, FRAGMENT_SHADER);
+  if (vs == 0 || fs == 0)
+  {
+    if (vs != 0)
+      glDeleteShader(vs);
+    if (fs != 0)
+      glDeleteShader(fs);
+    return false;
+  }
+
+  *program = glCreateProgram();
+  glAttachShader(*program, vs);
+  glAttachShader(*program, fs);
+  glBindAttribLocation(*program, 0, "a_pos");
+  glLinkProgram(*program);
+  glDeleteShader(vs);
+  glDeleteShader(fs);
+
+  GLint ok = GL_FALSE;
+  glGetProgramiv(*program, GL_LINK_STATUS, &ok);
+  if (!ok)
+  {
+    char log[512] = {};
+    glGetProgramInfoLog(*program, sizeof(log), nullptr, log);
+    ERROR_LOG("Remote Play: program link failed: {}", log);
+    glDeleteProgram(*program);
+    *program = 0;
+    return false;
+  }
+
+  *tex_location = glGetUniformLocation(*program, "u_tex");
+  *uv_scale_location = glGetUniformLocation(*program, "u_uv_scale");
+  *flip_location = glGetUniformLocation(*program, "u_flip");
+
+  static constexpr float QUAD[] = {-1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f};
+  glGenBuffers(1, vbo);
+  glBindBuffer(GL_ARRAY_BUFFER, *vbo);
+  glBufferData(GL_ARRAY_BUFFER, sizeof(QUAD), QUAD, GL_STATIC_DRAW);
+  glBindBuffer(GL_ARRAY_BUFFER, 0);
+  return true;
+}
+
+void RunVulkanCaptureLoop(OpenGLContext* context)
+{
+  GLuint program = 0;
+  GLuint vbo = 0;
+  GLint tex_location = -1;
+  GLint uv_scale_location = -1;
+  GLint flip_location = -1;
+  const bool program_ok =
+    CreateVulkanCaptureProgram(&program, &vbo, &tex_location, &uv_scale_location, &flip_location);
+
+  if (program_ok)
+  {
+    for (;;)
+    {
+      u32 slot;
+      u64 timestamp_us;
+      {
+        std::unique_lock lock(s_vulkan_mutex);
+        s_vulkan_cv.wait(lock, [] { return (s_vulkan_stop || !s_vulkan_ready_frames.empty()); });
+        if (s_vulkan_ready_frames.empty())
+          break;
+
+        // Newest frame wins; give the older ones back immediately.
+        while (s_vulkan_ready_frames.size() > 1)
+        {
+          s_vulkan_free_slots.push_back(s_vulkan_ready_frames.front().first);
+          s_vulkan_ready_frames.pop_front();
+        }
+        slot = s_vulkan_ready_frames.front().first;
+        timestamp_us = s_vulkan_ready_frames.front().second;
+        s_vulkan_ready_frames.pop_front();
+      }
+
+      VulkanCaptureSlot& capture_slot = s_vulkan_slots[slot];
+      if (capture_slot.texture == 0)
+      {
+        Error error;
+        capture_slot.egl_image =
+          context->CreateExternalImageTexture(capture_slot.buffer, &capture_slot.texture, &error);
+        if (!capture_slot.egl_image)
+        {
+          ERROR_LOG("Remote Play: failed to import the Vulkan frame: {}", error.GetDescription());
+          std::lock_guard lock(s_vulkan_mutex);
+          s_vulkan_free_slots.push_back(slot);
+          continue;
+        }
+      }
+
+      const u32 target_width = s_capture_width.load();
+      const u32 target_height = s_capture_height.load();
+
+      glBindFramebuffer(GL_FRAMEBUFFER, 0);
+      glViewport(0, 0, static_cast<GLsizei>(target_width), static_cast<GLsizei>(target_height));
+      glDisable(GL_SCISSOR_TEST);
+      glDisable(GL_DEPTH_TEST);
+      glDisable(GL_BLEND);
+      glDisable(GL_CULL_FACE);
+      glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+      glClear(GL_COLOR_BUFFER_BIT);
+
+      glUseProgram(program);
+      glActiveTexture(GL_TEXTURE0);
+      glBindTexture(GL_TEXTURE_EXTERNAL_OES, capture_slot.texture);
+      glUniform1i(tex_location, 0);
+      glUniform2f(uv_scale_location, static_cast<float>(target_width) / static_cast<float>(MAX_CAPTURE_DIMENSION),
+                  static_cast<float>(target_height) / static_cast<float>(MAX_CAPTURE_DIMENSION));
+      glUniform1f(flip_location, 0.0f);
+      glBindBuffer(GL_ARRAY_BUFFER, vbo);
+      glEnableVertexAttribArray(0);
+      glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+      glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+
+      static bool s_logged_gl_error = false;
+      if (!s_logged_gl_error)
+      {
+        const GLenum gl_error = glGetError();
+        if (gl_error != GL_NO_ERROR)
+        {
+          ERROR_LOG("Remote Play: GL error 0x{:X} while capturing the Vulkan frame",
+                    static_cast<u32>(gl_error));
+          s_logged_gl_error = true;
+        }
+      }
+      glDisableVertexAttribArray(0);
+      glBindBuffer(GL_ARRAY_BUFFER, 0);
+      glBindTexture(GL_TEXTURE_EXTERNAL_OES, 0);
+      glUseProgram(0);
+
+      context->SetPresentationTime(timestamp_us * 1000);
+      context->SwapBuffers();
+
+      // Do not let Vulkan reuse the buffer before the GPU has finished sampling it.
+      const GLsync fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+      glFlush();
+      bool releasable = true;
+      if (fence)
+      {
+        const GLenum result = glClientWaitSync(fence, GL_SYNC_FLUSH_COMMANDS_BIT, 1000000000ull);
+        releasable = (result == GL_ALREADY_SIGNALED || result == GL_CONDITION_SATISFIED);
+        glDeleteSync(fence);
+      }
+      if (!releasable)
+        WARNING_LOG("Remote Play: GL read fence timed out, leaking a Vulkan capture slot");
+
+      std::lock_guard lock(s_vulkan_mutex);
+      if (releasable)
+        s_vulkan_free_slots.push_back(slot);
+      if (s_vulkan_stop)
+        break;
+    }
+  }
+
+  // The context dies with this thread, so its external textures and images must go too.
+  for (VulkanCaptureSlot& capture_slot : s_vulkan_slots)
+  {
+    if (capture_slot.texture != 0)
+    {
+      glDeleteTextures(1, &capture_slot.texture);
+      capture_slot.texture = 0;
+    }
+    if (capture_slot.egl_image)
+    {
+      context->DestroyExternalImage(capture_slot.egl_image);
+      capture_slot.egl_image = nullptr;
+    }
+  }
+
+  if (vbo != 0)
+    glDeleteBuffers(1, &vbo);
+  if (program != 0)
+    glDeleteProgram(program);
 }
 
 #endif // __ANDROID__
@@ -844,13 +1178,25 @@ bool SetCaptureSurface(void* native_window, u32 width, u32 height)
   const u32 target_width = std::max(2u, width) & ~1u;
   const u32 target_height = std::max(2u, height) & ~1u;
 
+  // Both the readback and the hardware buffer paths capture at this size.
+  s_capture_width.store(target_width);
+  s_capture_height.store(target_height);
+
   StopSurfaceCapture();
 
   std::lock_guard context_lock(s_render_context_mutex);
   OpenGLContext* const render_context = s_render_context.load(std::memory_order_acquire);
-  if (!render_context)
+  const bool vulkan_mode =
+    (!render_context && s_vulkan_renderer_active.load(std::memory_order_acquire) &&
+     s_vulkan_hardware_buffer_supported.load(std::memory_order_acquire));
+  if (!render_context && !vulkan_mode)
   {
     WARNING_LOG("Remote Play: no render context yet, cannot capture into the encoder surface");
+    return false;
+  }
+  if (vulkan_mode && !EnsureVulkanCapturePool())
+  {
+    WARNING_LOG("Remote Play: could not allocate the Vulkan capture buffers");
     return false;
   }
 
@@ -862,6 +1208,10 @@ bool SetCaptureSurface(void* native_window, u32 width, u32 height)
   state->width = target_width;
   state->height = target_height;
   state->render_context = render_context;
+  state->vulkan_mode = vulkan_mode;
+
+  if (vulkan_mode)
+    ResetVulkanSessionState(true);
 
   {
     std::lock_guard lock(s_surface_mutex);
@@ -880,7 +1230,8 @@ bool SetCaptureSurface(void* native_window, u32 width, u32 height)
     return false;
   }
 
-  INFO_LOG("Remote Play: EGL capture surface ready at {}x{}", target_width, target_height);
+  INFO_LOG("Remote Play: {} capture surface ready at {}x{}", vulkan_mode ? "Vulkan" : "EGL", target_width,
+           target_height);
   return true;
 #else
   (void)native_window;
@@ -902,6 +1253,94 @@ bool IsCaptureSurfaceActive()
 #else
   return false;
 #endif
+}
+
+void SetVulkanRendererActive(bool active, bool supports_hardware_buffer)
+{
+  s_vulkan_hardware_buffer_supported.store(supports_hardware_buffer, std::memory_order_release);
+  s_vulkan_renderer_active.store(active, std::memory_order_release);
+}
+
+void OnVulkanDeviceDestroyed()
+{
+  // The capture thread may be reading hardware buffers; stop it before the caller frees them.
+  StopSurfaceCapture();
+  s_vulkan_hardware_buffer_supported.store(false, std::memory_order_release);
+  s_vulkan_renderer_active.store(false, std::memory_order_release);
+}
+
+bool IsVulkanCaptureActive()
+{
+#ifdef __ANDROID__
+  const std::shared_ptr<SurfaceCaptureState> state = GetSurfaceCapture();
+  if (!state)
+    return false;
+
+  std::lock_guard lock(state->mutex);
+  return state->active && state->vulkan_mode;
+#else
+  return false;
+#endif
+}
+
+bool AcquireVulkanCaptureBuffer(void** hardware_buffer, s32* slot)
+{
+#ifdef __ANDROID__
+  std::lock_guard lock(s_vulkan_mutex);
+  if (!s_vulkan_session_active || s_vulkan_free_slots.empty())
+    return false;
+
+  const u32 index = s_vulkan_free_slots.back();
+  s_vulkan_free_slots.pop_back();
+  s_vulkan_in_flight_slots.push_back(index);
+  *hardware_buffer = s_vulkan_slots[index].buffer;
+  *slot = static_cast<s32>(index);
+  return true;
+#else
+  (void)hardware_buffer;
+  (void)slot;
+  return false;
+#endif
+}
+
+void SubmitVulkanCaptureBuffer(s32 slot, u64 timestamp_us)
+{
+#ifdef __ANDROID__
+  std::lock_guard lock(s_vulkan_mutex);
+  const auto it =
+    std::find(s_vulkan_in_flight_slots.begin(), s_vulkan_in_flight_slots.end(), static_cast<u32>(slot));
+  if (it != s_vulkan_in_flight_slots.end())
+    s_vulkan_in_flight_slots.erase(it);
+
+  if (s_vulkan_session_active)
+    s_vulkan_ready_frames.emplace_back(static_cast<u32>(slot), timestamp_us);
+  else
+    s_vulkan_free_slots.push_back(static_cast<u32>(slot));
+
+  s_vulkan_cv.notify_all();
+#else
+  (void)slot;
+  (void)timestamp_us;
+#endif
+}
+
+void ReleaseVulkanCaptureBuffer(s32 slot)
+{
+#ifdef __ANDROID__
+  std::lock_guard lock(s_vulkan_mutex);
+  const auto it =
+    std::find(s_vulkan_in_flight_slots.begin(), s_vulkan_in_flight_slots.end(), static_cast<u32>(slot));
+  if (it != s_vulkan_in_flight_slots.end())
+    s_vulkan_in_flight_slots.erase(it);
+  s_vulkan_free_slots.push_back(static_cast<u32>(slot));
+#else
+  (void)slot;
+#endif
+}
+
+u32 GetVulkanCaptureGeneration()
+{
+  return s_vulkan_generation.load(std::memory_order_acquire);
 }
 
 bool CaptureOpenGLFrame(OpenGLContext* context, u32 source_width, u32 source_height)

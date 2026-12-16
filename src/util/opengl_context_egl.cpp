@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: (GPL-3.0 OR PolyForm-Strict-1.0.0)
 
 #include "opengl_context_egl.h"
+#include "opengl_loader.h"
 
 #include "common/assert.h"
 #include "common/dynamic_library.h"
@@ -12,6 +13,10 @@
 #include <cstring>
 #include <optional>
 #include <vector>
+
+#ifdef __ANDROID__
+#include <android/hardware_buffer.h>
+#endif
 
 Log_SetChannel(OpenGLContext);
 
@@ -368,6 +373,79 @@ bool OpenGLContextEGL::SetPresentationTime(u64 timestamp_ns)
 #endif
   (void)timestamp_ns;
   return false;
+}
+
+void* OpenGLContextEGL::CreateExternalImageTexture(void* hardware_buffer, u32* texture, Error* error)
+{
+#ifdef __ANDROID__
+  if (!GLAD_EGL_ANDROID_get_native_client_buffer || !eglGetNativeClientBufferANDROID)
+  {
+    Error::SetStringView(error, "EGL_ANDROID_get_native_client_buffer is not supported");
+    return nullptr;
+  }
+  if (!GLAD_EGL_KHR_image_base || !eglCreateImageKHR || !eglDestroyImageKHR)
+  {
+    Error::SetStringView(error, "EGL_KHR_image_base is not supported");
+    return nullptr;
+  }
+  if (!GLAD_GL_OES_EGL_image || !glEGLImageTargetTexture2DOES)
+  {
+    Error::SetStringView(error, "GL_OES_EGL_image is not supported");
+    return nullptr;
+  }
+
+  EGLClientBuffer client_buffer =
+    eglGetNativeClientBufferANDROID(static_cast<const AHardwareBuffer*>(hardware_buffer));
+  if (!client_buffer)
+  {
+    const EGLint err = eglGetError();
+    Error::SetStringFmt(error, "eglGetNativeClientBufferANDROID() failed: 0x{:X}", static_cast<u32>(err));
+    return nullptr;
+  }
+
+  const EGLint attribs[] = {EGL_IMAGE_PRESERVED_KHR, EGL_TRUE, EGL_NONE};
+  const EGLImageKHR image = eglCreateImageKHR(m_display, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID, client_buffer,
+                                              attribs);
+  if (image == EGL_NO_IMAGE_KHR)
+  {
+    const EGLint err = eglGetError();
+    Error::SetStringFmt(error, "eglCreateImageKHR() failed: 0x{:X}", static_cast<u32>(err));
+    return nullptr;
+  }
+
+  GLuint tex = 0;
+  glGenTextures(1, &tex);
+  glBindTexture(GL_TEXTURE_EXTERNAL_OES, tex);
+  glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glEGLImageTargetTexture2DOES(GL_TEXTURE_EXTERNAL_OES, image);
+  glBindTexture(GL_TEXTURE_EXTERNAL_OES, 0);
+
+  const GLenum glerr = glGetError();
+  if (glerr != GL_NO_ERROR)
+  {
+    Error::SetStringFmt(error, "glEGLImageTargetTexture2DOES() failed: 0x{:X}", static_cast<u32>(glerr));
+    glDeleteTextures(1, &tex);
+    eglDestroyImageKHR(m_display, image);
+    return nullptr;
+  }
+
+  *texture = tex;
+  return reinterpret_cast<void*>(image);
+#else
+  (void)hardware_buffer;
+  (void)texture;
+  Error::SetStringView(error, "External images are not supported on this platform");
+  return nullptr;
+#endif
+}
+
+void OpenGLContextEGL::DestroyExternalImage(void* image)
+{
+  if (image && eglDestroyImageKHR)
+    eglDestroyImageKHR(m_display, reinterpret_cast<EGLImageKHR>(image));
 }
 
 std::unique_ptr<OpenGLContext> OpenGLContextEGL::CreateSharedContext(const WindowInfo& wi, Error* error)

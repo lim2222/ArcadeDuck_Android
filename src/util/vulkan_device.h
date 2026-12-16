@@ -29,6 +29,7 @@ class VulkanTexture;
 class VulkanTextureBuffer;
 class VulkanDownloadTexture;
 
+struct AHardwareBuffer;
 struct VK_PIPELINE_CACHE_HEADER;
 
 class VulkanDevice final : public GPUDevice
@@ -61,6 +62,7 @@ public:
     bool vk_khr_maintenance5 : 1;
     bool vk_khr_push_descriptor : 1;
     bool vk_khr_shader_non_semantic_info : 1;
+    bool vk_android_external_memory_android_hardware_buffer : 1;
   };
 
   static GPUTexture::Format GetFormatForVkFormat(VkFormat format);
@@ -314,6 +316,16 @@ private:
     bool pending = false;
   };
 
+  struct RemotePlayAHBImage
+  {
+    AHardwareBuffer* buffer = nullptr;
+    VkImage image = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE;
+    VkFramebuffer framebuffer = VK_NULL_HANDLE;
+    bool first_use = true;
+  };
+
   struct RemotePlayCaptureResources
   {
     VkImage image = VK_NULL_HANDLE;
@@ -323,8 +335,25 @@ private:
     u32 width = 0;
     u32 height = 0;
     std::array<RemotePlayStagingBuffer, NUM_COMMAND_BUFFERS> staging;
+    std::vector<RemotePlayAHBImage> ahb_images;
+    std::array<s32, NUM_COMMAND_BUFFERS> pending_slots = {-1, -1, -1};
+    std::array<u64, NUM_COMMAND_BUFFERS> pending_timestamps = {};
+    u32 pending_generation = 0;
+    // Pipeline which draws the capture image into a hardware buffer.
+    VkRenderPass ahb_render_pass = VK_NULL_HANDLE;
+    VkPipelineLayout ahb_pipeline_layout = VK_NULL_HANDLE;
+    VkPipeline ahb_pipeline = VK_NULL_HANDLE;
+    VkDescriptorSetLayout ahb_descriptor_set_layout = VK_NULL_HANDLE;
+    VkDescriptorPool ahb_descriptor_pool = VK_NULL_HANDLE;
+    VkDescriptorSet ahb_descriptor_set = VK_NULL_HANDLE;
+    VkSampler ahb_sampler = VK_NULL_HANDLE;
+    VkImageView capture_view = VK_NULL_HANDLE;
+    VkImage capture_view_image = VK_NULL_HANDLE;
+    u32 capture_view_width = 0;
+    u32 capture_view_height = 0;
     bool initialized = false;
     bool unavailable = false;
+    bool ahb_unavailable = false;
   };
 
   using CleanupObjectFunction = void (*)(VulkanDevice& dev, void* obj);
@@ -390,6 +419,12 @@ private:
   /// and copying it to a host-visible staging buffer. The staging buffer of the current frame is
   /// consumed here (it was filled NUM_COMMAND_BUFFERS frames ago, after its fence was waited on).
   void CaptureRemotePlayFrame(VkCommandBuffer cmdbuf);
+  bool RecordSwapChainCapture(VkCommandBuffer cmdbuf);
+  bool EnsureRemotePlayVulkanPipeline();
+  void DestroyRemotePlayVulkanPipeline();
+  void CaptureVulkanRemotePlayFrame(VkCommandBuffer cmdbuf);
+  RemotePlayAHBImage* GetOrCreateRemotePlayAHBImage(AHardwareBuffer* buffer, bool* first_use);
+  void ReleaseRemotePlayAHBImages();
   void DeliverRemotePlayFrame(u32 frame_index);
   bool EnsureRemotePlayCapture(u32 width, u32 height);
   void DestroyRemotePlayCapture();

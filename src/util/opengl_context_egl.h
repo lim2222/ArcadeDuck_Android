@@ -26,6 +26,8 @@ public:
   bool SupportsNegativeSwapInterval() const override;
   bool SetSwapInterval(s32 interval) override;
   bool SetPresentationTime(u64 timestamp_ns) override;
+  void* CreateExternalImageTexture(void* hardware_buffer, u32* texture, Error* error) override;
+  void DestroyExternalImage(void* image) override;
   virtual std::unique_ptr<OpenGLContext> CreateSharedContext(const WindowInfo& wi, Error* error) override;
 
   void* CreateWindowSurface(void* window, Error* error) override;
