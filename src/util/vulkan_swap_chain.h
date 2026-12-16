@@ -49,6 +49,7 @@ public:
   ALWAYS_INLINE const u32* GetCurrentImageIndexPtr() const { return &m_current_image; }
   ALWAYS_INLINE u32 GetImageCount() const { return static_cast<u32>(m_images.size()); }
   ALWAYS_INLINE VkFormat GetImageFormat() const { return m_format; }
+  ALWAYS_INLINE bool SupportsTransferSrc() const { return m_supports_transfer_src; }
   ALWAYS_INLINE VkImage GetCurrentImage() const { return m_images[m_current_image].image; }
   ALWAYS_INLINE VkImageView GetCurrentImageView() const { return m_images[m_current_image].view; }
   ALWAYS_INLINE VkFramebuffer GetCurrentFramebuffer() const { return m_images[m_current_image].framebuffer; }
@@ -126,6 +127,7 @@ private:
 
   VkFormat m_format = VK_FORMAT_UNDEFINED;
   VkPresentModeKHR m_present_mode = VK_PRESENT_MODE_IMMEDIATE_KHR;
+  bool m_supports_transfer_src = false;
 
   std::optional<VkResult> m_image_acquire_result;
   std::optional<bool> m_exclusive_fullscreen_control;

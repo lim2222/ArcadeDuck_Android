@@ -151,3 +151,49 @@ Remaining work:
 - Detaching joins the capture thread. If `eglSwapBuffers()` blocks for more than two
   seconds the thread is detached (and keeps the `ANativeWindow` reference) so the Java
   Surface is never released underneath EGL.
+
+## Progress: Vulkan capture (readback)
+
+The Vulkan renderer now feeds Remote Play through the existing NV12 queue:
+
+- `VulkanSwapChain` requests `VK_IMAGE_USAGE_TRANSFER_SRC_BIT` when the surface supports
+  it (`SupportsTransferSrc()`), which is needed to read the presented image.
+- `VulkanDevice::EndPresent()` records a capture pass into the same command buffer:
+  the swap chain image is transitioned to transfer source, blitted (aspect-preserving)
+  into an offscreen RGBA8/BGRA8 image at the stream size, and copied into a host-visible
+  staging buffer.
+- There are `NUM_COMMAND_BUFFERS` staging buffers, one per frame slot. The buffer for the
+  current slot is converted to NV12 (and pushed to the queue) at the start of
+  `EndPresent()`, three frames after it was filled. `BeginCommandBuffer()` has already
+  waited for that slot's fence, so the CPU never waits on the GPU.
+- `RemotePlay::PushCapturedFrame()` does the NV12 conversion for the Vulkan path;
+  `RemotePlay::ComputeCaptureDrawRect()` shares the letterbox math with the GL path.
+- Under Vulkan `SetCaptureSurface()` fails (there is no GL render context), so
+  `RemotePlayVideoEncoder` automatically falls back to ByteBuffer input and enables the
+  readback capture. The EGL capture thread is not used.
+
+Measured on the OnePlus 5 host with the M2007J3SG viewer over Wi-Fi, 720 stream size:
+
+```text
+VulkanDevice:    Remote Play: Vulkan capture target created at 404x720
+RemotePlayEncoder: 30-58 fps depending on scene, ~5 Mbps, enc ~10 ms
+RemotePlayViewer:  matching fps, 0% loss, RTT 3-8 ms
+```
+
+Rotating the host in both directions recreated the Vulkan capture target
+(404x720 <-> 720x404) and restarted the encoder; the viewer kept decoding. The host
+picture stayed correct.
+
+Remaining work:
+
+- The ByteBuffer encoder input path caps throughput below the 60 fps the GL Surface
+  input path reached. The next step is the GPU handoff for Vulkan: render into an
+  `AHardwareBuffer`-backed `VkImage`, import it as an `EGLImage` in the GL capture thread,
+  and draw it into the encoder Surface. Synchronization would be a Vulkan fence (or an
+  exported sync FD via `EGL_ANDROID_native_fence_sync`) plus a GL read fence.
+- `cap` is reported as 0 ms in Java for the Vulkan path (the readback time is not
+  measured); add timing if the numbers are needed.
+- The Vulkan path needs a swap chain with transfer source support and an RGBA8/BGRA8
+  surface format; otherwise capture is disabled with a warning.
+- Vulkan capture is CPU-conversion work on the render thread; moving it to a worker
+  thread would reduce frame jitter.

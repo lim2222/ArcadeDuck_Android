@@ -20,6 +20,27 @@ bool IsCaptureEnabled();
 u32 PollVideoFrame(u8* buffer, u32 buffer_size, u32* width, u32* height, u64* timestamp_us,
                    u32* capture_us, u32 timeout_ms);
 
+/// Current capture target size, as set by SetCaptureEnabled().
+u32 GetCaptureWidth();
+u32 GetCaptureHeight();
+
+/// Computes the aspect-preserving letterbox rectangle for a source frame in the capture target.
+/// Returns false when no capture size is available.
+bool ComputeCaptureDrawRect(u32 source_width, u32 source_height, u32* draw_x, u32* draw_y, u32* draw_width,
+                            u32* draw_height);
+
+enum class CapturedPixelFormat
+{
+  RGBA8,
+  BGRA8,
+};
+
+/// Pushes a top-down frame, already scaled to the capture target size, into the NV12 queue.
+/// Used by renderers which read frames back themselves (Vulkan). Returns false if capture is
+/// disabled or the frame does not match the current target size.
+bool PushCapturedFrame(const u8* pixels, u32 stride, CapturedPixelFormat format, u32 width, u32 height,
+                       u64 timestamp_us);
+
 /// Attaches an encoder input Surface (ANativeWindow) for GPU capture. The capture thread renders
 /// the frames straight into it through a shared GL context, so no readback is needed. Pass nullptr
 /// to detach; detaching waits (briefly) for the capture thread to release the EGL surface.

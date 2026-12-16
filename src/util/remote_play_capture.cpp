@@ -197,6 +197,43 @@ void ConvertScaledRgbaToNv12(const u8* source, u32 source_width, u32 source_heig
   }
 }
 
+void ConvertTopDownRgbaToNv12(const u8* source, u32 stride, CapturedPixelFormat format, u32 width, u32 height,
+                              u8* destination)
+{
+  const bool bgra = (format == CapturedPixelFormat::BGRA8);
+  u8* const y_plane = destination;
+  u8* const uv_plane = destination + static_cast<size_t>(width) * height;
+
+  for (u32 y = 0; y < height; y++)
+  {
+    const u8* const source_row = source + static_cast<size_t>(y) * stride;
+    u8* const row = y_plane + static_cast<size_t>(y) * width;
+    for (u32 x = 0; x < width; x++)
+    {
+      const u8* const pixel = source_row + static_cast<size_t>(x) * 4;
+      const u32 r = bgra ? pixel[2] : pixel[0];
+      const u32 g = pixel[1];
+      const u32 b = bgra ? pixel[0] : pixel[2];
+      row[x] = static_cast<u8>(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16);
+    }
+  }
+
+  for (u32 y = 0; y < height / 2; y++)
+  {
+    const u8* const source_row = source + static_cast<size_t>(y * 2) * stride;
+    u8* const row = uv_plane + static_cast<size_t>(y) * width;
+    for (u32 x = 0; x < width / 2; x++)
+    {
+      const u8* const pixel = source_row + static_cast<size_t>(x * 2) * 4;
+      const s32 r = bgra ? pixel[2] : pixel[0];
+      const s32 g = pixel[1];
+      const s32 b = bgra ? pixel[0] : pixel[2];
+      row[x * 2] = static_cast<u8>(((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128);
+      row[x * 2 + 1] = static_cast<u8>(((112 * r - 94 * g - 18 * b + 128) >> 8) + 128);
+    }
+  }
+}
+
 bool CaptureReadbackFrame(u32 source_width, u32 source_height)
 {
   std::unique_lock lock(s_frame_mutex);
@@ -717,6 +754,81 @@ u32 PollVideoFrame(u8* buffer, u32 buffer_size, u32* width, u32* height, u64* ti
   (void)capture_us;
   (void)timeout_ms;
   return 0;
+#endif
+}
+
+u32 GetCaptureWidth()
+{
+  return s_capture_width.load(std::memory_order_relaxed);
+}
+
+u32 GetCaptureHeight()
+{
+  return s_capture_height.load(std::memory_order_relaxed);
+}
+
+bool ComputeCaptureDrawRect(u32 source_width, u32 source_height, u32* draw_x, u32* draw_y, u32* draw_width,
+                            u32* draw_height)
+{
+#ifdef __ANDROID__
+  const u32 target_width = s_capture_width.load(std::memory_order_relaxed);
+  const u32 target_height = s_capture_height.load(std::memory_order_relaxed);
+  if (source_width == 0 || source_height == 0 || target_width == 0 || target_height == 0)
+    return false;
+
+  ComputeDrawRect(source_width, source_height, target_width, target_height, draw_x, draw_y, draw_width,
+                  draw_height);
+  return true;
+#else
+  (void)source_width;
+  (void)source_height;
+  (void)draw_x;
+  (void)draw_y;
+  (void)draw_width;
+  (void)draw_height;
+  return false;
+#endif
+}
+
+bool PushCapturedFrame(const u8* pixels, u32 stride, CapturedPixelFormat format, u32 width, u32 height,
+                       u64 timestamp_us)
+{
+#ifdef __ANDROID__
+  if (!pixels || !s_capture_enabled.load(std::memory_order_relaxed))
+    return false;
+
+  const u32 target_width = s_capture_width.load(std::memory_order_relaxed);
+  const u32 target_height = s_capture_height.load(std::memory_order_relaxed);
+  if (width != target_width || height != target_height)
+    return false;
+
+  std::unique_lock lock(s_frame_mutex);
+  const size_t nv12_size = static_cast<size_t>(target_width) * target_height * 3 / 2;
+  if (s_nv12_latest.size() != nv12_size)
+    s_nv12_latest.resize(nv12_size);
+  if (s_nv12_work.size() != nv12_size)
+    s_nv12_work.resize(nv12_size);
+
+  ConvertTopDownRgbaToNv12(pixels, stride, format, target_width, target_height, s_nv12_work.data());
+
+  s_nv12_work.swap(s_nv12_latest);
+  s_frame_width = target_width;
+  s_frame_height = target_height;
+  s_frame_timestamp_us = timestamp_us;
+  s_frame_capture_us = 0;
+  s_frame_sequence++;
+
+  lock.unlock();
+  s_frame_cv.notify_one();
+  return true;
+#else
+  (void)pixels;
+  (void)stride;
+  (void)format;
+  (void)width;
+  (void)height;
+  (void)timestamp_us;
+  return false;
 #endif
 }
 

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: (GPL-3.0 OR CC-BY-NC-ND-4.0)
 
 #include "vulkan_device.h"
+#include "remote_play_capture.h"
 #include "vulkan_builders.h"
 #include "vulkan_pipeline.h"
 #include "vulkan_stream_buffer.h"
@@ -23,6 +24,7 @@
 #include "fmt/format.h"
 #include "xxhash.h"
 
+#include <chrono>
 #include <cstdlib>
 #include <limits>
 #include <mutex>
@@ -2170,6 +2172,8 @@ void VulkanDevice::DestroyDevice()
   StopPresentThread();
   m_swap_chain.reset();
 
+  DestroyRemotePlayCapture();
+
   if (m_null_texture)
   {
     m_null_texture->Destroy(false);
@@ -2537,12 +2541,253 @@ bool VulkanDevice::BeginPresent(bool frame_skip, u32 clear_color)
   return true;
 }
 
+static u64 GetRemotePlayTimestampUs()
+{
+  return static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch())
+                            .count());
+}
+
+bool VulkanDevice::EnsureRemotePlayCapture(u32 width, u32 height)
+{
+  RemotePlayCaptureResources& rp = m_remote_play_capture;
+  if (rp.unavailable || !m_swap_chain || width == 0 || height == 0)
+    return false;
+
+  if (!m_swap_chain->SupportsTransferSrc())
+  {
+    WARNING_LOG("Remote Play: swap chain does not support transfer source usage; Vulkan capture disabled");
+    rp.unavailable = true;
+    return false;
+  }
+
+  const VkFormat format = m_swap_chain->GetImageFormat();
+  const bool format_supported = (format == VK_FORMAT_R8G8B8A8_UNORM || format == VK_FORMAT_R8G8B8A8_SRGB ||
+                                 format == VK_FORMAT_B8G8R8A8_UNORM || format == VK_FORMAT_B8G8R8A8_SRGB);
+  if (!format_supported)
+  {
+    WARNING_LOG("Remote Play: swap chain format {} is not supported for Vulkan capture", static_cast<u32>(format));
+    rp.unavailable = true;
+    return false;
+  }
+
+  if (rp.initialized && rp.format == format && rp.width == width && rp.height == height)
+    return true;
+
+  if (rp.initialized)
+  {
+    // The previous capture resources may still be in flight.
+    WaitForGPUIdle();
+    DestroyRemotePlayCapture();
+  }
+
+  VkImageCreateInfo ici = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+  ici.imageType = VK_IMAGE_TYPE_2D;
+  ici.format = format;
+  ici.extent = {width, height, 1};
+  ici.mipLevels = 1;
+  ici.arrayLayers = 1;
+  ici.samples = VK_SAMPLE_COUNT_1_BIT;
+  ici.tiling = VK_IMAGE_TILING_OPTIMAL;
+  ici.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+  ici.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+  ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+  VmaAllocationCreateInfo aci = {};
+  aci.usage = VMA_MEMORY_USAGE_AUTO;
+
+  VkResult res = vmaCreateImage(m_allocator, &ici, &aci, &rp.image, &rp.allocation, nullptr);
+  if (res != VK_SUCCESS)
+  {
+    LOG_VULKAN_ERROR(res, "Remote Play: vmaCreateImage() failed: ");
+    rp.unavailable = true;
+    return false;
+  }
+
+  const VkDeviceSize staging_size = static_cast<VkDeviceSize>(width) * height * 4;
+  for (u32 i = 0; i < NUM_COMMAND_BUFFERS; i++)
+  {
+    VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bci.size = staging_size;
+    bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+
+    VmaAllocationCreateInfo baci = {};
+    baci.usage = VMA_MEMORY_USAGE_AUTO;
+    baci.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+
+    VmaAllocationInfo ai = {};
+    res = vmaCreateBuffer(m_allocator, &bci, &baci, &rp.staging[i].buffer, &rp.staging[i].allocation, &ai);
+    if (res != VK_SUCCESS)
+    {
+      LOG_VULKAN_ERROR(res, "Remote Play: vmaCreateBuffer() failed: ");
+      DestroyRemotePlayCapture();
+      rp.unavailable = true;
+      return false;
+    }
+
+    rp.staging[i].mapped = static_cast<u8*>(ai.pMappedData);
+  }
+
+  rp.width = width;
+  rp.height = height;
+  rp.format = format;
+  rp.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+  rp.initialized = true;
+  INFO_LOG("Remote Play: Vulkan capture target created at {}x{}", width, height);
+  return true;
+}
+
+void VulkanDevice::DestroyRemotePlayCapture()
+{
+  RemotePlayCaptureResources& rp = m_remote_play_capture;
+  for (RemotePlayStagingBuffer& staging : rp.staging)
+  {
+    if (staging.buffer != VK_NULL_HANDLE)
+      vmaDestroyBuffer(m_allocator, staging.buffer, staging.allocation);
+    staging = {};
+  }
+
+  if (rp.image != VK_NULL_HANDLE)
+    vmaDestroyImage(m_allocator, rp.image, rp.allocation);
+
+  rp.image = VK_NULL_HANDLE;
+  rp.allocation = VK_NULL_HANDLE;
+  rp.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+  rp.format = VK_FORMAT_UNDEFINED;
+  rp.width = 0;
+  rp.height = 0;
+  rp.initialized = false;
+}
+
+void VulkanDevice::DeliverRemotePlayFrame(u32 frame_index)
+{
+  RemotePlayStagingBuffer& staging = m_remote_play_capture.staging[frame_index];
+  if (!staging.pending)
+    return;
+
+  staging.pending = false;
+  if (!staging.mapped)
+    return;
+
+  vmaInvalidateAllocation(m_allocator, staging.allocation, 0, VK_WHOLE_SIZE);
+
+  const VkFormat format = m_remote_play_capture.format;
+  const RemotePlay::CapturedPixelFormat pixel_format =
+    (format == VK_FORMAT_R8G8B8A8_UNORM || format == VK_FORMAT_R8G8B8A8_SRGB) ?
+      RemotePlay::CapturedPixelFormat::RGBA8 :
+      RemotePlay::CapturedPixelFormat::BGRA8;
+  RemotePlay::PushCapturedFrame(staging.mapped, staging.width * 4, pixel_format, staging.width, staging.height,
+                                staging.timestamp_us);
+}
+
+void VulkanDevice::CaptureRemotePlayFrame(VkCommandBuffer cmdbuf)
+{
+  RemotePlayCaptureResources& rp = m_remote_play_capture;
+  const u32 frame_index = m_current_frame;
+
+  if (!RemotePlay::IsCaptureEnabled() || !m_swap_chain)
+  {
+    // Drop anything still waiting in a staging buffer, so a later reconnect does not send
+    // frames with stale timestamps.
+    for (RemotePlayStagingBuffer& staging : rp.staging)
+      staging.pending = false;
+    return;
+  }
+
+  const u32 target_width = RemotePlay::GetCaptureWidth();
+  const u32 target_height = RemotePlay::GetCaptureHeight();
+  if (!EnsureRemotePlayCapture(target_width, target_height))
+    return;
+
+  // The staging buffer for this command buffer slot was filled NUM_COMMAND_BUFFERS frames ago.
+  // BeginCommandBuffer() has already waited for its fence before the slot was reused.
+  DeliverRemotePlayFrame(frame_index);
+
+  const u32 source_width = m_swap_chain->GetWidth();
+  const u32 source_height = m_swap_chain->GetHeight();
+  u32 draw_x, draw_y, draw_width, draw_height;
+  if (!RemotePlay::ComputeCaptureDrawRect(source_width, source_height, &draw_x, &draw_y, &draw_width,
+                                          &draw_height))
+    return;
+
+  const VkImage swap_chain_image = m_swap_chain->GetCurrentImage();
+
+  VkImageMemoryBarrier barrier = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+  barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+
+  // Swap chain image: color attachment -> transfer source.
+  barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+  barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+  barrier.image = swap_chain_image;
+  vkCmdPipelineBarrier(cmdbuf, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0,
+                       nullptr, 0, nullptr, 1, &barrier);
+
+  // Capture image: previous layout -> transfer destination.
+  barrier.srcAccessMask = (rp.layout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) ? VK_ACCESS_TRANSFER_READ_BIT : 0;
+  barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+  barrier.oldLayout = rp.layout;
+  barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+  barrier.image = rp.image;
+  vkCmdPipelineBarrier(cmdbuf, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
+                       nullptr, 1, &barrier);
+
+  const VkClearColorValue clear_color = {{0.0f, 0.0f, 0.0f, 1.0f}};
+  vkCmdClearColorImage(cmdbuf, rp.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clear_color, 1,
+                       &barrier.subresourceRange);
+
+  VkImageBlit blit = {};
+  blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  blit.srcOffsets[0] = {0, 0, 0};
+  blit.srcOffsets[1] = {static_cast<s32>(source_width), static_cast<s32>(source_height), 1};
+  blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  blit.dstOffsets[0] = {static_cast<s32>(draw_x), static_cast<s32>(draw_y), 0};
+  blit.dstOffsets[1] = {static_cast<s32>(draw_x + draw_width), static_cast<s32>(draw_y + draw_height), 1};
+  vkCmdBlitImage(cmdbuf, swap_chain_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rp.image,
+                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
+
+  // Capture image: transfer destination -> transfer source for the buffer copy.
+  barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+  barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+  barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+  barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+  vkCmdPipelineBarrier(cmdbuf, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
+                       nullptr, 1, &barrier);
+  rp.layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+
+  VkBufferImageCopy copy = {};
+  copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  copy.imageExtent = {target_width, target_height, 1};
+  vkCmdCopyImageToBuffer(cmdbuf, rp.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rp.staging[frame_index].buffer, 1,
+                         &copy);
+
+  // Swap chain image: transfer source -> color attachment, which is the layout EndPresent()
+  // transitions to present source.
+  barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+  barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+  barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  barrier.image = swap_chain_image;
+  vkCmdPipelineBarrier(cmdbuf, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0,
+                       nullptr, 0, nullptr, 1, &barrier);
+
+  RemotePlayStagingBuffer& staging = rp.staging[frame_index];
+  staging.width = target_width;
+  staging.height = target_height;
+  staging.timestamp_us = GetRemotePlayTimestampUs();
+  staging.pending = true;
+}
+
 void VulkanDevice::EndPresent(bool explicit_present)
 {
   DebugAssert(InRenderPass() && m_num_current_render_targets == 0 && !m_current_depth_target);
   EndRenderPass();
 
   VkCommandBuffer cmdbuf = GetCurrentCommandBuffer();
+  CaptureRemotePlayFrame(cmdbuf);
   VulkanTexture::TransitionSubresourcesToLayout(cmdbuf, m_swap_chain->GetCurrentImage(), GPUTexture::Type::RenderTarget,
                                                 0, 1, 0, 1, VulkanTexture::Layout::ColorAttachment,
                                                 VulkanTexture::Layout::PresentSrc);
