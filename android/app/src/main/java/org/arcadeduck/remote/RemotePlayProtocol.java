@@ -29,6 +29,9 @@ public final class RemotePlayProtocol {
     public static final String MSG_STATS = "stats";
     public static final String MSG_KEY = "key";
     public static final String MSG_AXES = "axes";
+    public static final String MSG_PAD = "pad";
+    public static final String MSG_PAD_AXIS = "paxis";
+    public static final String MSG_POINTER = "pointer";
 
     // UDP packet types.
     public static final int PACKET_VIDEO = 1;

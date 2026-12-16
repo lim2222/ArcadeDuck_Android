@@ -46,6 +46,39 @@ public final class TouchControlsView extends View {
         void onControlSelectedForMapping(int button);
     }
 
+    /** Receives the pad events the overlay generates. Defaults to the local native input. */
+    public interface InputSink {
+        void setButton(int index, boolean pressed);
+
+        void setAxis(int index, float value);
+
+        void setPointerPosition(float x, float y);
+    }
+
+    private static final InputSink LOCAL_INPUT_SINK = new InputSink() {
+        @Override
+        public void setButton(int index, boolean pressed) {
+            NativeBridge.setButton(index, pressed);
+        }
+
+        @Override
+        public void setAxis(int index, float value) {
+            NativeBridge.setAxis(index, value);
+        }
+
+        @Override
+        public void setPointerPosition(float x, float y) {
+            NativeBridge.setPointerPosition(x, y);
+        }
+    };
+
+    private InputSink mInputSink = LOCAL_INPUT_SINK;
+
+    /** Redirects the overlay's pad events, e.g. to a Remote Play viewer. Pass null for local. */
+    public void setInputSink(InputSink sink) {
+        mInputSink = (sink != null) ? sink : LOCAL_INPUT_SINK;
+    }
+
     private static final int NUM_CONTROLS = 38;
     private static final int STICK = 12;
     private static final int TATACON = 13;
@@ -422,9 +455,9 @@ public final class TouchControlsView extends View {
         final Control control = mControls[index];
         // Drop whatever the old mapping was holding before switching it.
         if (control.mapType == MAP_BUTTON && control.mapIndex >= 0)
-            NativeBridge.setButton(control.mapIndex, false);
+            mInputSink.setButton(control.mapIndex, false);
         else if (control.mapType == MAP_AXIS && control.mapIndex >= 0)
-            NativeBridge.setAxis(control.mapIndex, 0.0f);
+            mInputSink.setAxis(control.mapIndex, 0.0f);
 
         control.mapType = type;
         control.mapIndex = nativeIndex;
@@ -628,8 +661,8 @@ public final class TouchControlsView extends View {
             // A pad mode change neutralizes the pad natively; do not overwrite that with
             // the touch layer's zero values afterwards.
             if (!mApplyingPadMode) {
-                NativeBridge.setAxis(StickAxisXFor(slot), 0.0f);
-                NativeBridge.setAxis(StickAxisYFor(slot), 0.0f);
+                mInputSink.setAxis(StickAxisXFor(slot), 0.0f);
+                mInputSink.setAxis(StickAxisYFor(slot), 0.0f);
             }
         }
 
@@ -1607,7 +1640,7 @@ public final class TouchControlsView extends View {
 
     private void pushSteerAxis() {
         final float value = (mSteerAxis >= VirtualPad.AXIS_LEFT_TRIGGER) ? (mSteerValue + 1.0f) * 0.5f : mSteerValue;
-        NativeBridge.setAxis(mSteerAxis, value);
+        mInputSink.setAxis(mSteerAxis, value);
     }
 
     private void releaseSteering(int pointerId) {
@@ -1642,7 +1675,7 @@ public final class TouchControlsView extends View {
             final Control control = mControls[PEDAL_BRAKE + slot];
             if (control.mapType == MAP_BUTTON) {
                 // A digital target is pressed while the pedal is meaningfully depressed.
-                NativeBridge.setButton(control.mapIndex, mPedalValue[slot] > 0.1f);
+                mInputSink.setButton(control.mapIndex, mPedalValue[slot] > 0.1f);
                 continue;
             }
 
@@ -1651,7 +1684,7 @@ public final class TouchControlsView extends View {
             // Stick axes are centered; trigger axes are unipolar.
             if (axis <= VirtualPad.AXIS_RIGHT_Y)
                 value = value * 2.0f - 1.0f;
-            NativeBridge.setAxis(axis, value);
+            mInputSink.setAxis(axis, value);
         }
     }
 
@@ -2125,9 +2158,9 @@ public final class TouchControlsView extends View {
         final float magnitude =
             (length <= STICK_DEADZONE) ? 0.0f : (length - STICK_DEADZONE) / (1.0f - STICK_DEADZONE);
         final float unit = (length > 0.0f) ? (1.0f / length) : 0.0f;
-        NativeBridge.setAxis(StickAxisXFor(slot), dx * unit * magnitude);
+        mInputSink.setAxis(StickAxisXFor(slot), dx * unit * magnitude);
         // Positive Y is down, matching Android's MotionEvent and the physical gamepad path.
-        NativeBridge.setAxis(StickAxisYFor(slot), dy * unit * magnitude);
+        mInputSink.setAxis(StickAxisYFor(slot), dy * unit * magnitude);
 
         // Optionally feed the digital D-pad for games that only read it. This bypasses the
         // on-screen controls on purpose, so the D-pad does not light up.
@@ -2157,7 +2190,7 @@ public final class TouchControlsView extends View {
         for (int i = VirtualPad.UP; i <= VirtualPad.RIGHT; i++) {
             final int bit = 1 << i;
             if ((changed & bit) != 0)
-                NativeBridge.setButton(i, (mask & bit) != 0);
+                mInputSink.setButton(i, (mask & bit) != 0);
         }
         mStickDigitalMask = mask;
     }
@@ -2172,8 +2205,8 @@ public final class TouchControlsView extends View {
         mStickAtEdge[slot] = false;
         if (slot == 0)
             updateStickDigitalButtons(0);
-        NativeBridge.setAxis(StickAxisXFor(slot), 0.0f);
-        NativeBridge.setAxis(StickAxisYFor(slot), 0.0f);
+        mInputSink.setAxis(StickAxisXFor(slot), 0.0f);
+        mInputSink.setAxis(StickAxisYFor(slot), 0.0f);
         invalidate();
     }
 
@@ -2196,7 +2229,7 @@ public final class TouchControlsView extends View {
         if (Prefs.getLightgunBottomReload(getContext()) && ny >= 0.85f)
             ny = 1.1f;
 
-        NativeBridge.setPointerPosition(nx, ny);
+        mInputSink.setPointerPosition(nx, ny);
     }
 
     private void setLightgunTrigger(boolean pressed) {
@@ -2300,9 +2333,9 @@ public final class TouchControlsView extends View {
             return;
 
         if (control.mapType == MAP_AXIS)
-            NativeBridge.setAxis(control.mapIndex, pressed ? 1.0f : 0.0f);
+            mInputSink.setAxis(control.mapIndex, pressed ? 1.0f : 0.0f);
         else
-            NativeBridge.setButton(
+            mInputSink.setButton(
                 control.mapType == MAP_BUTTON ? control.mapIndex : nativeButtonFor(control.button), pressed);
     }
 

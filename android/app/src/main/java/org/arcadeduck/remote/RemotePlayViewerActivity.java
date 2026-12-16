@@ -32,6 +32,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import org.arcadeduck.Prefs;
+import org.arcadeduck.TouchControlsView;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -78,7 +79,9 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
     private volatile boolean mConnected;
     private MediaCodec mDecoder;
     private RemotePlayAudioPlayer mAudioPlayer;
+    private TouchControlsView mTouchControls;
     private int mAudioSampleRate = 44100;
+    private int mControllerPreset = -1;
     private final Set<String> mHostKeys = new HashSet<>();
     private final Set<String> mResolving = new HashSet<>();
 
@@ -150,6 +153,18 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
             mVideoView,
             new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
                                          FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+
+        // The same touch overlay as the host, but its events are forwarded over the network.
+        mTouchControls = new TouchControlsView(this);
+        mTouchControls.setInputSink(new RemoteInputSink());
+        mTouchControls.setLayout(Prefs.getTouchLayout(this, null, isLandscape()));
+        mTouchControls.setControlScale(Prefs.getTouchScale(this) / 100.0f);
+        mTouchControls.setControlAlpha(Prefs.getTouchAlpha(this) / 100.0f);
+        mVideoContainer.addView(
+            mTouchControls,
+            new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                                         FrameLayout.LayoutParams.MATCH_PARENT));
+
         root.addView(mVideoContainer,
                      new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
@@ -170,6 +185,16 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         stopDiscovery();
         closeSocket();
         super.onDestroy();
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (mTouchControls != null) {
+            mTouchControls.setLayout(Prefs.getTouchLayout(this, null, isLandscape()));
+            if (mControllerPreset >= 0)
+                mTouchControls.applyControllerPreset(mControllerPreset);
+        }
     }
 
     @Override
@@ -431,11 +456,15 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
                         final int width = message.optInt("width", 1280);
                         final int height = message.optInt("height", 720);
                         mAudioSampleRate = message.optInt("audio", 44100);
+                        mControllerPreset = message.optInt("pad", -1);
+                        final int preset = mControllerPreset;
                         runOnUiThread(() -> {
                             final boolean changed = width != mStreamWidth || height != mStreamHeight;
                             mStreamWidth = width;
                             mStreamHeight = height;
                             mVideoView.setAspect(width, height);
+                            if (preset >= 0 && mTouchControls != null)
+                                mTouchControls.applyControllerPreset(preset);
                             if (changed) {
                                 // Resolution changed (host rotated). Keep the decoder alive;
                                 // it gets new SPS/PPS inline. The receive thread resets its
@@ -495,6 +524,8 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
 
     private void stopVideo() {
         mVideoRunning = false;
+        if (mTouchControls != null)
+            mTouchControls.releaseAll();
         // Keep the UDP socket: on rotation the Surface is recreated and the same
         // connection must resume. The receive loop uses a 500 ms timeout.
         if (mVideoThread != null) {
@@ -754,6 +785,44 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
     }
 
     // --- Input forwarding ---
+
+    /** Sends the touch overlay's pad events to the host. */
+    private final class RemoteInputSink implements TouchControlsView.InputSink {
+        @Override
+        public void setButton(int index, boolean pressed) {
+            try {
+                sendControl(new JSONObject().put("t", RemotePlayProtocol.MSG_PAD)
+                                    .put("c", getViewerController()).put("b", index).put("down", pressed));
+            } catch (JSONException e) {
+                Log.w(TAG, "pad button send failed", e);
+            }
+        }
+
+        @Override
+        public void setAxis(int index, float value) {
+            try {
+                sendControl(new JSONObject().put("t", RemotePlayProtocol.MSG_PAD_AXIS)
+                                    .put("c", getViewerController()).put("a", index).put("v", (double) value));
+            } catch (JSONException e) {
+                Log.w(TAG, "pad axis send failed", e);
+            }
+        }
+
+        @Override
+        public void setPointerPosition(float x, float y) {
+            try {
+                sendControl(new JSONObject().put("t", RemotePlayProtocol.MSG_POINTER)
+                                    .put("x", (double) x).put("y", (double) y));
+            } catch (JSONException e) {
+                Log.w(TAG, "pointer send failed", e);
+            }
+        }
+    }
+
+    private boolean isLandscape() {
+        return getResources().getConfiguration().orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+    }
 
     private static final int[] FORWARDED_AXES = {MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_Z,
                                                   MotionEvent.AXIS_RZ, MotionEvent.AXIS_LTRIGGER,

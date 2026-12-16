@@ -496,6 +496,21 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                     NativeBridge.setGamepadAxis(controller, VirtualPad.AXIS_RIGHT_TRIGGER,
                                                 Math.max(0.0f, values[5]));
             }
+
+            @Override
+            public void onViewerPadButton(int controller, int button, boolean pressed) {
+                NativeBridge.setGamepadButton(controller, button, pressed);
+            }
+
+            @Override
+            public void onViewerPadAxis(int controller, int axis, float value) {
+                NativeBridge.setGamepadAxis(controller, axis, value);
+            }
+
+            @Override
+            public void onViewerPointer(float x, float y) {
+                NativeBridge.setPointerPosition(x, y);
+            }
         });
         updateRemotePlayButton();
     }
@@ -527,7 +542,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         } else {
             mAudioStreamer = new RemotePlayAudioStreamer();
             mAudioStreamer.start();
-            RemotePlayHost.getInstance().sendStreamInfo(width, height, NativeBridge.getRemotePlayAudioSampleRate());
+            RemotePlayHost.getInstance().sendStreamInfo(width, height, NativeBridge.getRemotePlayAudioSampleRate(),
+                                                        Prefs.getControllerPreset(this, sCurrentGameId));
         }
     }
 

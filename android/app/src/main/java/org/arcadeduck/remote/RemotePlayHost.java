@@ -49,6 +49,15 @@ public final class RemotePlayHost {
 
         /** Joystick axes forwarded by the viewer, in the fixed order sent by the viewer. */
         void onViewerAxes(int controller, float[] values);
+
+        /** A touch overlay button forwarded by the viewer, using VirtualPad indices. */
+        void onViewerPadButton(int controller, int button, boolean pressed);
+
+        /** A touch overlay axis forwarded by the viewer, using VirtualPad indices. */
+        void onViewerPadAxis(int controller, int axis, float value);
+
+        /** Light gun aim forwarded by the viewer, in normalized coordinates. */
+        void onViewerPointer(float x, float y);
     }
 
     private final Object mLock = new Object();
@@ -291,6 +300,18 @@ public final class RemotePlayHost {
                         }
                         break;
                     }
+                    case RemotePlayProtocol.MSG_PAD:
+                        notifyViewerPadButton(message.optInt("c", 2), message.optInt("b", -1),
+                                              message.optBoolean("down", false));
+                        break;
+                    case RemotePlayProtocol.MSG_PAD_AXIS:
+                        notifyViewerPadAxis(message.optInt("c", 2), message.optInt("a", -1),
+                                            (float) message.optDouble("v", 0.0));
+                        break;
+                    case RemotePlayProtocol.MSG_POINTER:
+                        notifyViewerPointer((float) message.optDouble("x", 0.0),
+                                            (float) message.optDouble("y", 0.0));
+                        break;
                     case RemotePlayProtocol.MSG_BYE:
                         return;
                     default:
@@ -336,7 +357,7 @@ public final class RemotePlayHost {
     }
 
     /** Tells the viewer the encoded picture size, so it can configure its decoder and aspect. */
-    public void sendStreamInfo(int width, int height, int audioRate) {
+    public void sendStreamInfo(int width, int height, int audioRate, int controllerPreset) {
         final BufferedWriter writer;
         synchronized (mLock) {
             writer = mViewerWriter;
@@ -347,7 +368,7 @@ public final class RemotePlayHost {
         final JSONObject message;
         try {
             message = new JSONObject().put("t", "stream").put("width", width).put("height", height)
-                              .put("audio", audioRate);
+                              .put("audio", audioRate).put("pad", controllerPreset);
         } catch (JSONException e) {
             Log.w(TAG, "stream info failed", e);
             return;
@@ -490,6 +511,34 @@ public final class RemotePlayHost {
         }
         if (listener != null)
             listener.onViewerAxes(controller, values);
+    }
+
+    private void notifyViewerPadButton(int controller, int button, boolean pressed) {
+        Log.i(TAG, "viewer pad: player=" + controller + " button=" + button + " down=" + pressed);
+        final Listener listener;
+        synchronized (mLock) {
+            listener = mListener;
+        }
+        if (listener != null)
+            listener.onViewerPadButton(controller, button, pressed);
+    }
+
+    private void notifyViewerPadAxis(int controller, int axis, float value) {
+        final Listener listener;
+        synchronized (mLock) {
+            listener = mListener;
+        }
+        if (listener != null)
+            listener.onViewerPadAxis(controller, axis, value);
+    }
+
+    private void notifyViewerPointer(float x, float y) {
+        final Listener listener;
+        synchronized (mLock) {
+            listener = mListener;
+        }
+        if (listener != null)
+            listener.onViewerPointer(x, y);
     }
 
     private void notifyViewerConnected(boolean connected) {

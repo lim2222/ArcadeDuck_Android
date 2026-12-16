@@ -254,14 +254,18 @@ Remaining work:
   the same gamepad mapping as local pads and injects them into controller 1 or 2
   depending on the viewer's Play-as-P2 state.
 - Held viewer buttons are released when the viewer disconnects.
+- The viewer overlays the same `TouchControlsView` on the video. Its pad events go through an
+  `InputSink` (default: local native input) which the viewer replaces with a network sink, so
+  buttons and axes arrive as `{"t":"pad"...}` / `{"t":"paxis"...}` messages with
+  `VirtualPad` indices. The host's controller preset is sent in the stream info and applied
+  on the viewer; light gun aim is forwarded as `{"t":"pointer"...}`.
 
 Verified on NX809J -> M2007J3SG: host P2 off -> viewer as player 2, host P2 on -> viewer
-as player 1, and `input keyevent BUTTON_A` on the viewer reaches the host as the mapped
-pad button in both cases.
+as player 1, `input keyevent BUTTON_A` on the viewer reaches the host as the mapped pad
+button, and tapping the on-screen drum reaches the host as player 2 pad button events.
 
 Remaining work:
 
-- The viewer captures physical gamepad/key events only; there is no touch overlay on the
-  guest yet.
 - Axis forwarding sends all six axes on every motion event; sending only changes would
   cut the control traffic.
+- The viewer has no touch layout editor; it uses its own saved layout and the host's preset.
