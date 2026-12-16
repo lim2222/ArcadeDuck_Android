@@ -25,7 +25,16 @@ public:
   bool DoneCurrent() override;
   bool SupportsNegativeSwapInterval() const override;
   bool SetSwapInterval(s32 interval) override;
+  bool SetPresentationTime(u64 timestamp_ns) override;
+  void* CreateExternalImageTexture(void* hardware_buffer, u32* texture, Error* error) override;
+  void DestroyExternalImage(void* image) override;
   virtual std::unique_ptr<OpenGLContext> CreateSharedContext(const WindowInfo& wi, Error* error) override;
+
+  void* CreateWindowSurface(void* window, Error* error) override;
+  bool MakeCurrentSurface(void* surface) override;
+  bool SwapSurface(void* surface) override;
+  void DestroyWindowSurface(void* surface) override;
+  void* GetCurrentSurface() const override;
 
 protected:
   virtual EGLDisplay GetPlatformDisplay(Error* error);
@@ -54,4 +63,5 @@ protected:
 
   bool m_use_ext_platform_base = false;
   bool m_supports_negative_swap_interval = false;
+  bool m_use_recordable_config = false;
 };

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: (GPL-3.0 OR CC-BY-NC-ND-4.0)
 
 #include "vulkan_device.h"
+#include "remote_play_capture.h"
 #include "vulkan_builders.h"
 #include "vulkan_pipeline.h"
 #include "vulkan_stream_buffer.h"
@@ -23,9 +24,14 @@
 #include "fmt/format.h"
 #include "xxhash.h"
 
+#include <chrono>
 #include <cstdlib>
 #include <limits>
 #include <mutex>
+
+#ifdef __ANDROID__
+#include <android/hardware_buffer.h>
+#endif
 
 Log_SetChannel(VulkanDevice);
 
@@ -474,6 +480,21 @@ bool VulkanDevice::SelectDeviceExtensions(ExtensionList* extension_list, bool en
 
   m_optional_extensions.vk_ext_external_memory_host =
     SupportsExtension(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME, false);
+
+  // Needed by Remote Play's Vulkan to GL hardware buffer handoff.
+  m_optional_extensions.vk_android_external_memory_android_hardware_buffer =
+    SupportsExtension(VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME, false);
+  if (m_optional_extensions.vk_android_external_memory_android_hardware_buffer)
+  {
+    SupportsExtension(VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME, false);
+    if (m_device_properties.apiVersion < VK_API_VERSION_1_1)
+    {
+      SupportsExtension(VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME, false);
+      SupportsExtension(VK_KHR_DEDICATED_ALLOCATION_EXTENSION_NAME, false);
+      SupportsExtension(VK_KHR_GET_MEMORY_REQUIREMENTS_2_EXTENSION_NAME, false);
+    }
+  }
+
   m_optional_extensions.vk_ext_swapchain_maintenance1 =
     m_optional_extensions.vk_ext_swapchain_maintenance1 &&
     SupportsExtension(VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME, false);
@@ -834,6 +855,7 @@ void VulkanDevice::ProcessDeviceExtensions()
   LOG_EXT("VK_KHR_maintenance4", vk_khr_maintenance4);
   LOG_EXT("VK_KHR_maintenance5", vk_khr_maintenance5);
   LOG_EXT("VK_KHR_push_descriptor", vk_khr_push_descriptor);
+  LOG_EXT("VK_ANDROID_external_memory_android_hardware_buffer", vk_android_external_memory_android_hardware_buffer);
 
 #undef LOG_EXT
 }
@@ -2153,6 +2175,8 @@ bool VulkanDevice::CreateDevice(std::string_view adapter, bool threaded_presenta
     return false;
   }
 
+  RemotePlay::SetVulkanRendererActive(
+    true, m_optional_extensions.vk_android_external_memory_android_hardware_buffer);
   return true;
 }
 
@@ -2163,12 +2187,18 @@ void VulkanDevice::DestroyDevice()
   if (InRenderPass())
     EndRenderPass();
 
+  // Stop the Remote Play handoff thread before the hardware buffers go away.
+  RemotePlay::OnVulkanDeviceDestroyed();
+
   // Don't both submitting the current command buffer, just toss it.
   if (m_device != VK_NULL_HANDLE)
     WaitForGPUIdle();
 
   StopPresentThread();
   m_swap_chain.reset();
+
+  DestroyRemotePlayCapture();
+  ReleaseRemotePlayAHBImages();
 
   if (m_null_texture)
   {
@@ -2537,12 +2567,837 @@ bool VulkanDevice::BeginPresent(bool frame_skip, u32 clear_color)
   return true;
 }
 
+static u64 GetRemotePlayTimestampUs()
+{
+  return static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch())
+                            .count());
+}
+
+bool VulkanDevice::EnsureRemotePlayCapture(u32 width, u32 height)
+{
+  RemotePlayCaptureResources& rp = m_remote_play_capture;
+  if (rp.unavailable || !m_swap_chain || width == 0 || height == 0)
+    return false;
+
+  if (!m_swap_chain->SupportsTransferSrc())
+  {
+    WARNING_LOG("Remote Play: swap chain does not support transfer source usage; Vulkan capture disabled");
+    rp.unavailable = true;
+    return false;
+  }
+
+  const VkFormat format = m_swap_chain->GetImageFormat();
+  const bool format_supported = (format == VK_FORMAT_R8G8B8A8_UNORM || format == VK_FORMAT_R8G8B8A8_SRGB ||
+                                 format == VK_FORMAT_B8G8R8A8_UNORM || format == VK_FORMAT_B8G8R8A8_SRGB);
+  if (!format_supported)
+  {
+    WARNING_LOG("Remote Play: swap chain format {} is not supported for Vulkan capture", static_cast<u32>(format));
+    rp.unavailable = true;
+    return false;
+  }
+
+  if (rp.initialized && rp.format == format && rp.width == width && rp.height == height)
+    return true;
+
+  if (rp.initialized)
+  {
+    // The previous capture resources may still be in flight.
+    WaitForGPUIdle();
+    DestroyRemotePlayCapture();
+  }
+
+  VkImageCreateInfo ici = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+  ici.imageType = VK_IMAGE_TYPE_2D;
+  ici.format = format;
+  ici.extent = {width, height, 1};
+  ici.mipLevels = 1;
+  ici.arrayLayers = 1;
+  ici.samples = VK_SAMPLE_COUNT_1_BIT;
+  ici.tiling = VK_IMAGE_TILING_OPTIMAL;
+  ici.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+  ici.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+  ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+  VmaAllocationCreateInfo aci = {};
+  aci.usage = VMA_MEMORY_USAGE_AUTO;
+
+  VkResult res = vmaCreateImage(m_allocator, &ici, &aci, &rp.image, &rp.allocation, nullptr);
+  if (res != VK_SUCCESS)
+  {
+    LOG_VULKAN_ERROR(res, "Remote Play: vmaCreateImage() failed: ");
+    rp.unavailable = true;
+    return false;
+  }
+
+  const VkDeviceSize staging_size = static_cast<VkDeviceSize>(width) * height * 4;
+  for (u32 i = 0; i < NUM_COMMAND_BUFFERS; i++)
+  {
+    VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bci.size = staging_size;
+    bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+
+    VmaAllocationCreateInfo baci = {};
+    baci.usage = VMA_MEMORY_USAGE_AUTO;
+    baci.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+
+    VmaAllocationInfo ai = {};
+    res = vmaCreateBuffer(m_allocator, &bci, &baci, &rp.staging[i].buffer, &rp.staging[i].allocation, &ai);
+    if (res != VK_SUCCESS)
+    {
+      LOG_VULKAN_ERROR(res, "Remote Play: vmaCreateBuffer() failed: ");
+      DestroyRemotePlayCapture();
+      rp.unavailable = true;
+      return false;
+    }
+
+    rp.staging[i].mapped = static_cast<u8*>(ai.pMappedData);
+  }
+
+  rp.width = width;
+  rp.height = height;
+  rp.format = format;
+  rp.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+  rp.initialized = true;
+  INFO_LOG("Remote Play: Vulkan capture target created at {}x{}", width, height);
+  return true;
+}
+
+void VulkanDevice::DestroyRemotePlayCapture()
+{
+  RemotePlayCaptureResources& rp = m_remote_play_capture;
+  for (RemotePlayStagingBuffer& staging : rp.staging)
+  {
+    if (staging.buffer != VK_NULL_HANDLE)
+      vmaDestroyBuffer(m_allocator, staging.buffer, staging.allocation);
+    staging = {};
+  }
+
+  if (rp.image != VK_NULL_HANDLE)
+    vmaDestroyImage(m_allocator, rp.image, rp.allocation);
+
+  rp.image = VK_NULL_HANDLE;
+  rp.allocation = VK_NULL_HANDLE;
+  rp.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+  rp.format = VK_FORMAT_UNDEFINED;
+  rp.width = 0;
+  rp.height = 0;
+  rp.initialized = false;
+}
+
+void VulkanDevice::DeliverRemotePlayFrame(u32 frame_index)
+{
+  RemotePlayStagingBuffer& staging = m_remote_play_capture.staging[frame_index];
+  if (!staging.pending)
+    return;
+
+  staging.pending = false;
+  if (!staging.mapped)
+    return;
+
+  vmaInvalidateAllocation(m_allocator, staging.allocation, 0, VK_WHOLE_SIZE);
+
+  const VkFormat format = m_remote_play_capture.format;
+  const RemotePlay::CapturedPixelFormat pixel_format =
+    (format == VK_FORMAT_R8G8B8A8_UNORM || format == VK_FORMAT_R8G8B8A8_SRGB) ?
+      RemotePlay::CapturedPixelFormat::RGBA8 :
+      RemotePlay::CapturedPixelFormat::BGRA8;
+  RemotePlay::PushCapturedFrame(staging.mapped, staging.width * 4, pixel_format, staging.width, staging.height,
+                                staging.timestamp_us);
+}
+
+bool VulkanDevice::RecordSwapChainCapture(VkCommandBuffer cmdbuf)
+{
+  if (!m_swap_chain)
+    return false;
+
+  const u32 target_width = RemotePlay::GetCaptureWidth();
+  const u32 target_height = RemotePlay::GetCaptureHeight();
+  if (!EnsureRemotePlayCapture(target_width, target_height))
+    return false;
+
+  u32 draw_x, draw_y, draw_width, draw_height;
+  if (!RemotePlay::ComputeCaptureDrawRect(m_swap_chain->GetWidth(), m_swap_chain->GetHeight(), &draw_x, &draw_y,
+                                          &draw_width, &draw_height))
+    return false;
+
+  RemotePlayCaptureResources& rp = m_remote_play_capture;
+  const VkImage swap_chain_image = m_swap_chain->GetCurrentImage();
+
+  VkImageMemoryBarrier barrier = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+  barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+
+  // Swap chain image: color attachment -> transfer source.
+  barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+  barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+  barrier.image = swap_chain_image;
+  vkCmdPipelineBarrier(cmdbuf, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0,
+                       nullptr, 0, nullptr, 1, &barrier);
+
+  // Capture image: previous layout -> transfer destination.
+  barrier.srcAccessMask = (rp.layout != VK_IMAGE_LAYOUT_UNDEFINED) ? VK_ACCESS_MEMORY_READ_BIT : 0;
+  barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+  barrier.oldLayout = rp.layout;
+  barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+  barrier.image = rp.image;
+  vkCmdPipelineBarrier(cmdbuf, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
+                       nullptr, 1, &barrier);
+
+  const VkClearColorValue clear_color = {{0.0f, 0.0f, 0.0f, 1.0f}};
+  vkCmdClearColorImage(cmdbuf, rp.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clear_color, 1,
+                       &barrier.subresourceRange);
+
+  VkImageBlit blit = {};
+  blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  blit.srcOffsets[0] = {0, 0, 0};
+  blit.srcOffsets[1] = {static_cast<s32>(m_swap_chain->GetWidth()),
+                       static_cast<s32>(m_swap_chain->GetHeight()), 1};
+  blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  blit.dstOffsets[0] = {static_cast<s32>(draw_x), static_cast<s32>(draw_y), 0};
+  blit.dstOffsets[1] = {static_cast<s32>(draw_x + draw_width), static_cast<s32>(draw_y + draw_height), 1};
+  vkCmdBlitImage(cmdbuf, swap_chain_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rp.image,
+                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
+
+  // Capture image: transfer destination -> general, so it can be copied or sampled.
+  barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+  barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
+  barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+  barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+  vkCmdPipelineBarrier(cmdbuf, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                       VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0,
+                       nullptr, 1, &barrier);
+  rp.layout = VK_IMAGE_LAYOUT_GENERAL;
+
+  // Swap chain image: transfer source -> color attachment, which is the layout EndPresent()
+  // transitions to present source.
+  barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+  barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+  barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  barrier.image = swap_chain_image;
+  vkCmdPipelineBarrier(cmdbuf, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0,
+                       nullptr, 0, nullptr, 1, &barrier);
+
+  return true;
+}
+
+void VulkanDevice::CaptureRemotePlayFrame(VkCommandBuffer cmdbuf)
+{
+  RemotePlayCaptureResources& rp = m_remote_play_capture;
+  const u32 frame_index = m_current_frame;
+
+  // A new handoff session starts from scratch; pending slots belong to the previous one.
+  const u32 generation = RemotePlay::GetVulkanCaptureGeneration();
+  if (rp.pending_generation != generation)
+  {
+    for (s32& pending : rp.pending_slots)
+      pending = -1;
+    rp.pending_generation = generation;
+  }
+
+  if (RemotePlay::IsVulkanCaptureActive())
+  {
+    // Hand finished buffers to the capture thread as soon as their GPU work is done, instead
+    // of always waiting NUM_COMMAND_BUFFERS frames. The fence for the current index has just
+    // been reset, and BeginCommandBuffer() already waited for its previous submission.
+    for (u32 i = 0; i < NUM_COMMAND_BUFFERS; i++)
+    {
+      if (rp.pending_slots[i] < 0)
+        continue;
+
+      if (i == frame_index || vkGetFenceStatus(m_device, m_frame_resources[i].fence) == VK_SUCCESS)
+      {
+        RemotePlay::SubmitVulkanCaptureBuffer(rp.pending_slots[i], rp.pending_timestamps[i]);
+        rp.pending_slots[i] = -1;
+      }
+    }
+
+    CaptureVulkanRemotePlayFrame(cmdbuf);
+    return;
+  }
+
+  if (!RemotePlay::IsCaptureEnabled() || !m_swap_chain)
+  {
+    // Drop anything still waiting in a staging buffer, so a later reconnect does not send
+    // frames with stale timestamps.
+    for (RemotePlayStagingBuffer& staging : rp.staging)
+      staging.pending = false;
+    return;
+  }
+
+  // The staging buffer for this command buffer slot was filled NUM_COMMAND_BUFFERS frames ago.
+  // BeginCommandBuffer() has already waited for its fence before the slot was reused.
+  DeliverRemotePlayFrame(frame_index);
+
+  if (!RecordSwapChainCapture(cmdbuf))
+    return;
+
+  VkBufferImageCopy copy = {};
+  copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  copy.imageExtent = {RemotePlay::GetCaptureWidth(), RemotePlay::GetCaptureHeight(), 1};
+  vkCmdCopyImageToBuffer(cmdbuf, rp.image, VK_IMAGE_LAYOUT_GENERAL, rp.staging[frame_index].buffer, 1, &copy);
+
+  RemotePlayStagingBuffer& staging = rp.staging[frame_index];
+  staging.width = RemotePlay::GetCaptureWidth();
+  staging.height = RemotePlay::GetCaptureHeight();
+  staging.timestamp_us = GetRemotePlayTimestampUs();
+  staging.pending = true;
+}
+
+bool VulkanDevice::EnsureRemotePlayVulkanPipeline()
+{
+  RemotePlayCaptureResources& rp = m_remote_play_capture;
+  if (rp.image == VK_NULL_HANDLE)
+    return false;
+
+  VkResult res;
+  bool descriptor_needs_update = false;
+
+  // The capture image is recreated when the stream size changes.
+  if (rp.capture_view == VK_NULL_HANDLE || rp.capture_view_image != rp.image ||
+      rp.capture_view_width != rp.width || rp.capture_view_height != rp.height)
+  {
+    INFO_LOG("Remote Play: capture view {} for image {} ({}x{})",
+             rp.capture_view != VK_NULL_HANDLE ? "recreated" : "created",
+             reinterpret_cast<uintptr_t>(rp.image), rp.width, rp.height);
+    if (rp.capture_view != VK_NULL_HANDLE)
+      vkDestroyImageView(m_device, rp.capture_view, nullptr);
+
+    VkImageViewCreateInfo vci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    vci.image = rp.image;
+    vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    vci.format = rp.format;
+    vci.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    res = vkCreateImageView(m_device, &vci, nullptr, &rp.capture_view);
+    if (res != VK_SUCCESS)
+    {
+      LOG_VULKAN_ERROR(res, "Remote Play: vkCreateImageView() failed: ");
+      rp.capture_view = VK_NULL_HANDLE;
+      return false;
+    }
+    rp.capture_view_image = rp.image;
+    rp.capture_view_width = rp.width;
+    rp.capture_view_height = rp.height;
+    descriptor_needs_update = true;
+  }
+
+  if (rp.ahb_pipeline == VK_NULL_HANDLE)
+  {
+    VkSamplerCreateInfo sci = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    sci.magFilter = VK_FILTER_LINEAR;
+    sci.minFilter = VK_FILTER_LINEAR;
+    sci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    sci.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sci.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sci.maxLod = 0.0f;
+    res = vkCreateSampler(m_device, &sci, nullptr, &rp.ahb_sampler);
+    if (res != VK_SUCCESS)
+    {
+      LOG_VULKAN_ERROR(res, "Remote Play: vkCreateSampler() failed: ");
+      return false;
+    }
+
+    VkDescriptorSetLayoutBinding binding = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1,
+                                            VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    VkDescriptorSetLayoutCreateInfo dslci = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    dslci.bindingCount = 1;
+    dslci.pBindings = &binding;
+    res = vkCreateDescriptorSetLayout(m_device, &dslci, nullptr, &rp.ahb_descriptor_set_layout);
+    if (res != VK_SUCCESS)
+    {
+      LOG_VULKAN_ERROR(res, "Remote Play: vkCreateDescriptorSetLayout() failed: ");
+      return false;
+    }
+
+    VkDescriptorPoolSize pool_size = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1};
+    VkDescriptorPoolCreateInfo dpci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    dpci.maxSets = 1;
+    dpci.poolSizeCount = 1;
+    dpci.pPoolSizes = &pool_size;
+    res = vkCreateDescriptorPool(m_device, &dpci, nullptr, &rp.ahb_descriptor_pool);
+    if (res != VK_SUCCESS)
+    {
+      LOG_VULKAN_ERROR(res, "Remote Play: vkCreateDescriptorPool() failed: ");
+      return false;
+    }
+
+    VkDescriptorSetAllocateInfo dsai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    dsai.descriptorPool = rp.ahb_descriptor_pool;
+    dsai.descriptorSetCount = 1;
+    dsai.pSetLayouts = &rp.ahb_descriptor_set_layout;
+    res = vkAllocateDescriptorSets(m_device, &dsai, &rp.ahb_descriptor_set);
+    if (res != VK_SUCCESS)
+    {
+      LOG_VULKAN_ERROR(res, "Remote Play: vkAllocateDescriptorSets() failed: ");
+      return false;
+    }
+
+    VkPipelineLayoutCreateInfo plci = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    plci.setLayoutCount = 1;
+    plci.pSetLayouts = &rp.ahb_descriptor_set_layout;
+    res = vkCreatePipelineLayout(m_device, &plci, nullptr, &rp.ahb_pipeline_layout);
+    if (res != VK_SUCCESS)
+    {
+      LOG_VULKAN_ERROR(res, "Remote Play: vkCreatePipelineLayout() failed: ");
+      return false;
+    }
+
+    VkAttachmentDescription attachment = {};
+    attachment.format = VK_FORMAT_R8G8B8A8_UNORM;
+    attachment.samples = VK_SAMPLE_COUNT_1_BIT;
+    attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    attachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    attachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    attachment.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    attachment.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    VkAttachmentReference attachment_ref = {0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription subpass = {};
+    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    subpass.colorAttachmentCount = 1;
+    subpass.pColorAttachments = &attachment_ref;
+    VkRenderPassCreateInfo rpci = {VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    rpci.attachmentCount = 1;
+    rpci.pAttachments = &attachment;
+    rpci.subpassCount = 1;
+    rpci.pSubpasses = &subpass;
+    res = vkCreateRenderPass(m_device, &rpci, nullptr, &rp.ahb_render_pass);
+    if (res != VK_SUCCESS)
+    {
+      LOG_VULKAN_ERROR(res, "Remote Play: vkCreateRenderPass() failed: ");
+      return false;
+    }
+
+    static constexpr char VERTEX_SHADER[] = R"(
+#version 450
+layout(location = 0) out vec2 v_uv;
+void main()
+{
+  vec2 uv = vec2(float((gl_VertexIndex << 1) & 2), float(gl_VertexIndex & 2));
+  gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
+  v_uv = vec2(uv.x, 1.0 - uv.y);
+})";
+
+    static constexpr char FRAGMENT_SHADER[] = R"(
+#version 450
+layout(set = 0, binding = 0) uniform sampler2D u_tex;
+layout(location = 0) in vec2 v_uv;
+layout(location = 0) out vec4 o_color;
+void main()
+{
+  o_color = texture(u_tex, v_uv);
+})";
+
+    Error error;
+    std::unique_ptr<GPUShader> vs = CreateShaderFromSource(GPUShaderStage::Vertex, GPUShaderLanguage::GLSLVK,
+                                                           VERTEX_SHADER, "main", nullptr, &error);
+    if (!vs)
+    {
+      ERROR_LOG("Remote Play: vertex shader compile failed: {}", error.GetDescription());
+      return false;
+    }
+    std::unique_ptr<GPUShader> fs = CreateShaderFromSource(GPUShaderStage::Fragment, GPUShaderLanguage::GLSLVK,
+                                                           FRAGMENT_SHADER, "main", nullptr, &error);
+    if (!fs)
+    {
+      ERROR_LOG("Remote Play: fragment shader compile failed: {}", error.GetDescription());
+      return false;
+    }
+
+    VkPipelineShaderStageCreateInfo stages[2] = {
+      {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, VK_NULL_HANDLE,
+       "main", nullptr},
+      {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, VK_NULL_HANDLE,
+       "main", nullptr},
+    };
+    stages[0].module = static_cast<VulkanShader*>(vs.get())->GetModule();
+    stages[1].module = static_cast<VulkanShader*>(fs.get())->GetModule();
+
+    VkPipelineVertexInputStateCreateInfo vertex_input = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo input_assembly = {
+      VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+    input_assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineViewportStateCreateInfo viewport_state = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+    viewport_state.viewportCount = 1;
+    viewport_state.scissorCount = 1;
+    VkPipelineRasterizationStateCreateInfo rasterization = {
+      VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    rasterization.polygonMode = VK_POLYGON_MODE_FILL;
+    rasterization.cullMode = VK_CULL_MODE_NONE;
+    rasterization.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    rasterization.lineWidth = 1.0f;
+    VkPipelineMultisampleStateCreateInfo multisample = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineColorBlendAttachmentState blend_attachment = {};
+    blend_attachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                                      VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    VkPipelineColorBlendStateCreateInfo blend = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    blend.attachmentCount = 1;
+    blend.pAttachments = &blend_attachment;
+    const VkDynamicState dynamic_states[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dynamic = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+    dynamic.dynamicStateCount = static_cast<u32>(std::size(dynamic_states));
+    dynamic.pDynamicStates = dynamic_states;
+
+    VkGraphicsPipelineCreateInfo pipeline_info = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    pipeline_info.stageCount = static_cast<u32>(std::size(stages));
+    pipeline_info.pStages = stages;
+    pipeline_info.pVertexInputState = &vertex_input;
+    pipeline_info.pInputAssemblyState = &input_assembly;
+    pipeline_info.pViewportState = &viewport_state;
+    pipeline_info.pRasterizationState = &rasterization;
+    pipeline_info.pMultisampleState = &multisample;
+    pipeline_info.pColorBlendState = &blend;
+    pipeline_info.pDynamicState = &dynamic;
+    pipeline_info.layout = rp.ahb_pipeline_layout;
+    pipeline_info.renderPass = rp.ahb_render_pass;
+    pipeline_info.subpass = 0;
+    res = vkCreateGraphicsPipelines(m_device, VK_NULL_HANDLE, 1, &pipeline_info, nullptr, &rp.ahb_pipeline);
+    if (res != VK_SUCCESS)
+    {
+      LOG_VULKAN_ERROR(res, "Remote Play: vkCreateGraphicsPipelines() failed: ");
+      return false;
+    }
+    INFO_LOG("Remote Play: created the Vulkan capture pipeline");
+  }
+
+  if (descriptor_needs_update)
+  {
+    VkDescriptorImageInfo image_info = {};
+    image_info.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    image_info.imageView = rp.capture_view;
+    image_info.sampler = rp.ahb_sampler;
+    VkWriteDescriptorSet write = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstSet = rp.ahb_descriptor_set;
+    write.dstBinding = 0;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    write.pImageInfo = &image_info;
+    vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
+  }
+
+  return true;
+}
+
+void VulkanDevice::DestroyRemotePlayVulkanPipeline()
+{
+  RemotePlayCaptureResources& rp = m_remote_play_capture;
+  if (rp.ahb_pipeline != VK_NULL_HANDLE)
+    vkDestroyPipeline(m_device, rp.ahb_pipeline, nullptr);
+  if (rp.ahb_pipeline_layout != VK_NULL_HANDLE)
+    vkDestroyPipelineLayout(m_device, rp.ahb_pipeline_layout, nullptr);
+  if (rp.ahb_descriptor_pool != VK_NULL_HANDLE)
+    vkDestroyDescriptorPool(m_device, rp.ahb_descriptor_pool, nullptr);
+  if (rp.ahb_descriptor_set_layout != VK_NULL_HANDLE)
+    vkDestroyDescriptorSetLayout(m_device, rp.ahb_descriptor_set_layout, nullptr);
+  if (rp.ahb_sampler != VK_NULL_HANDLE)
+    vkDestroySampler(m_device, rp.ahb_sampler, nullptr);
+  if (rp.ahb_render_pass != VK_NULL_HANDLE)
+    vkDestroyRenderPass(m_device, rp.ahb_render_pass, nullptr);
+  if (rp.capture_view != VK_NULL_HANDLE)
+    vkDestroyImageView(m_device, rp.capture_view, nullptr);
+
+  rp.ahb_pipeline = VK_NULL_HANDLE;
+  rp.ahb_pipeline_layout = VK_NULL_HANDLE;
+  rp.ahb_descriptor_pool = VK_NULL_HANDLE;
+  rp.ahb_descriptor_set = VK_NULL_HANDLE;
+  rp.ahb_descriptor_set_layout = VK_NULL_HANDLE;
+  rp.ahb_sampler = VK_NULL_HANDLE;
+  rp.ahb_render_pass = VK_NULL_HANDLE;
+  rp.capture_view = VK_NULL_HANDLE;
+  rp.capture_view_image = VK_NULL_HANDLE;
+  rp.capture_view_width = 0;
+  rp.capture_view_height = 0;
+}
+
+void VulkanDevice::CaptureVulkanRemotePlayFrame(VkCommandBuffer cmdbuf)
+{
+  if (!m_swap_chain)
+    return;
+
+  if (!RecordSwapChainCapture(cmdbuf) || !EnsureRemotePlayVulkanPipeline())
+    return;
+
+  void* hardware_buffer = nullptr;
+  s32 slot = -1;
+  if (!RemotePlay::AcquireVulkanCaptureBuffer(&hardware_buffer, &slot))
+    return;
+
+  bool first_use = false;
+  RemotePlayAHBImage* const ahb =
+    GetOrCreateRemotePlayAHBImage(static_cast<AHardwareBuffer*>(hardware_buffer), &first_use);
+  if (!ahb)
+  {
+    RemotePlay::ReleaseVulkanCaptureBuffer(slot);
+    return;
+  }
+
+  RemotePlayCaptureResources& rp = m_remote_play_capture;
+  if (ahb->framebuffer == VK_NULL_HANDLE)
+  {
+    VkFramebufferCreateInfo fbci = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+    fbci.renderPass = rp.ahb_render_pass;
+    fbci.attachmentCount = 1;
+    fbci.pAttachments = &ahb->view;
+    fbci.width = RemotePlay::MAX_CAPTURE_DIMENSION;
+    fbci.height = RemotePlay::MAX_CAPTURE_DIMENSION;
+    fbci.layers = 1;
+    const VkResult res = vkCreateFramebuffer(m_device, &fbci, nullptr, &ahb->framebuffer);
+    if (res != VK_SUCCESS)
+    {
+      LOG_VULKAN_ERROR(res, "Remote Play: vkCreateFramebuffer() for hardware buffer failed: ");
+      RemotePlay::ReleaseVulkanCaptureBuffer(slot);
+      return;
+    }
+  }
+
+  const u32 target_width = RemotePlay::GetCaptureWidth();
+  const u32 target_height = RemotePlay::GetCaptureHeight();
+
+  VkImageMemoryBarrier barrier = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+  barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  barrier.image = ahb->image;
+
+  // Take the hardware buffer from the foreign queue family (the GL capture thread owns it
+  // while Vulkan is not using it).
+  barrier.srcAccessMask = 0;
+  barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  barrier.oldLayout = first_use ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL;
+  barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_FOREIGN_EXT;
+  barrier.dstQueueFamilyIndex = m_graphics_queue_family_index;
+  vkCmdPipelineBarrier(cmdbuf, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                       0, 0, nullptr, 0, nullptr, 1, &barrier);
+
+  const VkClearValue clear_value = {{{0.0f, 0.0f, 0.0f, 1.0f}}};
+  VkRenderPassBeginInfo begin_info = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+  begin_info.renderPass = rp.ahb_render_pass;
+  begin_info.framebuffer = ahb->framebuffer;
+  begin_info.renderArea = {{0, 0}, {target_width, target_height}};
+  begin_info.clearValueCount = 1;
+  begin_info.pClearValues = &clear_value;
+  vkCmdBeginRenderPass(cmdbuf, &begin_info, VK_SUBPASS_CONTENTS_INLINE);
+
+  const VkViewport viewport = {0.0f, 0.0f, static_cast<float>(target_width), static_cast<float>(target_height),
+                              0.0f, 1.0f};
+  const VkRect2D scissor = {{0, 0}, {target_width, target_height}};
+  vkCmdSetViewport(cmdbuf, 0, 1, &viewport);
+  vkCmdSetScissor(cmdbuf, 0, 1, &scissor);
+  vkCmdBindPipeline(cmdbuf, VK_PIPELINE_BIND_POINT_GRAPHICS, rp.ahb_pipeline);
+  vkCmdBindDescriptorSets(cmdbuf, VK_PIPELINE_BIND_POINT_GRAPHICS, rp.ahb_pipeline_layout, 0, 1,
+                          &rp.ahb_descriptor_set, 0, nullptr);
+  vkCmdDraw(cmdbuf, 3, 1, 0, 0);
+  vkCmdEndRenderPass(cmdbuf);
+
+  // Give the hardware buffer back to the foreign queue family.
+  barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  barrier.dstAccessMask = 0;
+  barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+  barrier.srcQueueFamilyIndex = m_graphics_queue_family_index;
+  barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_FOREIGN_EXT;
+  vkCmdPipelineBarrier(cmdbuf, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                       VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+
+  m_remote_play_capture.pending_slots[m_current_frame] = slot;
+  m_remote_play_capture.pending_timestamps[m_current_frame] = GetRemotePlayTimestampUs();
+}
+
+VulkanDevice::RemotePlayAHBImage* VulkanDevice::GetOrCreateRemotePlayAHBImage(AHardwareBuffer* buffer,
+                                                                              bool* first_use)
+{
+  for (RemotePlayAHBImage& ahb : m_remote_play_capture.ahb_images)
+  {
+    if (ahb.buffer == buffer)
+    {
+      *first_use = ahb.first_use;
+      ahb.first_use = false;
+      return &ahb;
+    }
+  }
+
+#ifdef __ANDROID__
+  if (!m_optional_extensions.vk_android_external_memory_android_hardware_buffer ||
+      m_remote_play_capture.ahb_unavailable)
+  {
+    m_remote_play_capture.ahb_unavailable = true;
+    return nullptr;
+  }
+
+  static PFN_vkGetAndroidHardwareBufferPropertiesANDROID s_get_ahb_properties = nullptr;
+  if (!s_get_ahb_properties)
+  {
+    s_get_ahb_properties = reinterpret_cast<PFN_vkGetAndroidHardwareBufferPropertiesANDROID>(
+      vkGetDeviceProcAddr(m_device, "vkGetAndroidHardwareBufferPropertiesANDROID"));
+    if (!s_get_ahb_properties)
+    {
+      WARNING_LOG("Remote Play: vkGetAndroidHardwareBufferPropertiesANDROID is unavailable");
+      m_remote_play_capture.ahb_unavailable = true;
+      return nullptr;
+    }
+  }
+
+  VkAndroidHardwareBufferFormatPropertiesANDROID format_props = {
+    VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_FORMAT_PROPERTIES_ANDROID};
+  VkAndroidHardwareBufferPropertiesANDROID props = {
+    VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID, &format_props};
+  VkResult res = s_get_ahb_properties(m_device, buffer, &props);
+  if (res != VK_SUCCESS)
+  {
+    LOG_VULKAN_ERROR(res, "Remote Play: vkGetAndroidHardwareBufferPropertiesANDROID() failed: ");
+    return VK_NULL_HANDLE;
+  }
+
+  if (format_props.format != VK_FORMAT_R8G8B8A8_UNORM)
+  {
+    WARNING_LOG("Remote Play: unsupported hardware buffer format {} for Vulkan import",
+                static_cast<u32>(format_props.format));
+    m_remote_play_capture.ahb_unavailable = true;
+    return VK_NULL_HANDLE;
+  }
+
+  VkExternalMemoryImageCreateInfo external_info = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO};
+  external_info.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID;
+
+  VkImageCreateInfo ici = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, &external_info};
+  ici.imageType = VK_IMAGE_TYPE_2D;
+  ici.format = VK_FORMAT_R8G8B8A8_UNORM;
+  ici.extent = {RemotePlay::MAX_CAPTURE_DIMENSION, RemotePlay::MAX_CAPTURE_DIMENSION, 1};
+  ici.mipLevels = 1;
+  ici.arrayLayers = 1;
+  ici.samples = VK_SAMPLE_COUNT_1_BIT;
+  ici.tiling = VK_IMAGE_TILING_OPTIMAL;
+  ici.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+  ici.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+  ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+  VkImage image = VK_NULL_HANDLE;
+  res = vkCreateImage(m_device, &ici, nullptr, &image);
+  if (res != VK_SUCCESS)
+  {
+    LOG_VULKAN_ERROR(res, "Remote Play: vkCreateImage() for hardware buffer failed: ");
+    return VK_NULL_HANDLE;
+  }
+
+  VkMemoryRequirements requirements;
+  vkGetImageMemoryRequirements(m_device, image, &requirements);
+
+  VkPhysicalDeviceMemoryProperties memory_properties;
+  vkGetPhysicalDeviceMemoryProperties(m_physical_device, &memory_properties);
+
+  const u32 type_bits = requirements.memoryTypeBits & props.memoryTypeBits;
+  u32 memory_type_index = std::numeric_limits<u32>::max();
+  for (u32 i = 0; i < memory_properties.memoryTypeCount; i++)
+  {
+    if ((type_bits & (1u << i)) && (memory_properties.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT))
+    {
+      memory_type_index = i;
+      break;
+    }
+  }
+  if (memory_type_index == std::numeric_limits<u32>::max())
+  {
+    ERROR_LOG("Remote Play: no device-local memory type for the hardware buffer image");
+    vkDestroyImage(m_device, image, nullptr);
+    m_remote_play_capture.ahb_unavailable = true;
+    return VK_NULL_HANDLE;
+  }
+
+  VkImportAndroidHardwareBufferInfoANDROID import_info = {
+    VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID};
+  import_info.buffer = buffer;
+
+  VkMemoryDedicatedAllocateInfo dedicated_info = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+  dedicated_info.image = image;
+  dedicated_info.pNext = &import_info;
+
+  VkMemoryAllocateInfo allocate_info = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &dedicated_info};
+  allocate_info.allocationSize = props.allocationSize;
+  allocate_info.memoryTypeIndex = memory_type_index;
+
+  VkDeviceMemory memory = VK_NULL_HANDLE;
+  res = vkAllocateMemory(m_device, &allocate_info, nullptr, &memory);
+  if (res != VK_SUCCESS)
+  {
+    LOG_VULKAN_ERROR(res, "Remote Play: vkAllocateMemory() for hardware buffer failed: ");
+    vkDestroyImage(m_device, image, nullptr);
+    return VK_NULL_HANDLE;
+  }
+
+  res = vkBindImageMemory(m_device, image, memory, 0);
+  if (res != VK_SUCCESS)
+  {
+    LOG_VULKAN_ERROR(res, "Remote Play: vkBindImageMemory() for hardware buffer failed: ");
+    vkFreeMemory(m_device, memory, nullptr);
+    vkDestroyImage(m_device, image, nullptr);
+    return VK_NULL_HANDLE;
+  }
+
+  VkImageViewCreateInfo vci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+  vci.image = image;
+  vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+  vci.format = VK_FORMAT_R8G8B8A8_UNORM;
+  vci.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  VkImageView view = VK_NULL_HANDLE;
+  res = vkCreateImageView(m_device, &vci, nullptr, &view);
+  if (res != VK_SUCCESS)
+  {
+    LOG_VULKAN_ERROR(res, "Remote Play: vkCreateImageView() for hardware buffer failed: ");
+    vkFreeMemory(m_device, memory, nullptr);
+    vkDestroyImage(m_device, image, nullptr);
+    return nullptr;
+  }
+
+  RemotePlayAHBImage ahb;
+  ahb.buffer = buffer;
+  ahb.image = image;
+  ahb.memory = memory;
+  ahb.view = view;
+  ahb.first_use = false;
+  m_remote_play_capture.ahb_images.push_back(ahb);
+  *first_use = true;
+  INFO_LOG("Remote Play: imported hardware buffer as a Vulkan image");
+  return &m_remote_play_capture.ahb_images.back();
+#else
+  (void)buffer;
+  (void)first_use;
+  return nullptr;
+#endif
+}
+
+void VulkanDevice::ReleaseRemotePlayAHBImages()
+{
+  DestroyRemotePlayVulkanPipeline();
+
+  for (RemotePlayAHBImage& ahb : m_remote_play_capture.ahb_images)
+  {
+    if (ahb.framebuffer != VK_NULL_HANDLE)
+      vkDestroyFramebuffer(m_device, ahb.framebuffer, nullptr);
+    if (ahb.view != VK_NULL_HANDLE)
+      vkDestroyImageView(m_device, ahb.view, nullptr);
+    if (ahb.memory != VK_NULL_HANDLE)
+      vkFreeMemory(m_device, ahb.memory, nullptr);
+    if (ahb.image != VK_NULL_HANDLE)
+      vkDestroyImage(m_device, ahb.image, nullptr);
+  }
+  m_remote_play_capture.ahb_images.clear();
+  m_remote_play_capture.ahb_unavailable = false;
+}
+
 void VulkanDevice::EndPresent(bool explicit_present)
 {
   DebugAssert(InRenderPass() && m_num_current_render_targets == 0 && !m_current_depth_target);
   EndRenderPass();
 
   VkCommandBuffer cmdbuf = GetCurrentCommandBuffer();
+  CaptureRemotePlayFrame(cmdbuf);
   VulkanTexture::TransitionSubresourcesToLayout(cmdbuf, m_swap_chain->GetCurrentImage(), GPUTexture::Type::RenderTarget,
                                                 0, 1, 0, 1, VulkanTexture::Layout::ColorAttachment,
                                                 VulkanTexture::Layout::PresentSrc);

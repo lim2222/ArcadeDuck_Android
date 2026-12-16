@@ -8,6 +8,7 @@
 #include <android/native_window.h>
 #include <jni.h>
 
+#include <array>
 #include <string>
 
 namespace AndroidHost {
@@ -35,6 +36,9 @@ void ClearNativeWindow(u32 generation);
 
 /// Returns the current window handle, or nullptr if the surface is gone.
 ANativeWindow* GetNativeWindow();
+
+/// Current render surface size as {width, height}, or zeroes before boot.
+std::array<u32, 2> GetDisplaySize();
 
 /// Returns the last boot error string.
 const std::string& GetLastError();

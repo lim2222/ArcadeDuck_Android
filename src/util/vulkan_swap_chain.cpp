@@ -406,6 +406,11 @@ bool VulkanSwapChain::CreateSwapChain()
     return false;
   }
 
+  // Remote Play captures the presented image, which needs transfer source usage.
+  m_supports_transfer_src = ((surface_capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0);
+  if (m_supports_transfer_src)
+    image_usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+
   // Store the old/current swap chain when recreating for resize
   // Old swap chain is destroyed regardless of whether the create call succeeds
   VkSwapchainKHR old_swap_chain = m_swap_chain;

@@ -8,6 +8,8 @@
 
 #include <android/native_window.h>
 
+Log_SetChannel(OpenGLContext);
+
 OpenGLContextEGLAndroid::OpenGLContextEGLAndroid(const WindowInfo& wi) : OpenGLContextEGL(wi)
 {
 }
@@ -28,6 +30,7 @@ std::unique_ptr<OpenGLContext> OpenGLContextEGLAndroid::CreateSharedContext(cons
 {
   std::unique_ptr<OpenGLContextEGLAndroid> context = std::make_unique<OpenGLContextEGLAndroid>(wi);
   context->m_display = m_display;
+  context->m_use_recordable_config = (wi.window_handle != nullptr);
 
   if (!context->CreateContextAndSurface(m_version, m_context, false))
   {
@@ -69,6 +72,12 @@ EGLSurface OpenGLContextEGLAndroid::CreatePlatformSurface(EGLConfig config, void
     Error::SetStringFmt(error, "eglCreateWindowSurface() failed: {} (0x{:X})", err, err);
     return EGL_NO_SURFACE;
   }
+
+  EGLint native_visual = 0;
+  eglGetConfigAttrib(m_display, config, EGL_NATIVE_VISUAL_ID, &native_visual);
+  INFO_LOG("Remote Play: encoder window format {}, size {}x{}, EGL visual 0x{:X}",
+           ANativeWindow_getFormat(window), ANativeWindow_getWidth(window), ANativeWindow_getHeight(window),
+           static_cast<u32>(native_visual));
 
   return surface;
 }

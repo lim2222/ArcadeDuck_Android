@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: (GPL-3.0 OR PolyForm-Strict-1.0.0)
 
 #include "opengl_context_egl.h"
+#include "opengl_loader.h"
 
 #include "common/assert.h"
 #include "common/dynamic_library.h"
@@ -12,6 +13,10 @@
 #include <cstring>
 #include <optional>
 #include <vector>
+
+#ifdef __ANDROID__
+#include <android/hardware_buffer.h>
+#endif
 
 Log_SetChannel(OpenGLContext);
 
@@ -291,6 +296,41 @@ bool OpenGLContextEGL::SwapBuffers()
   return eglSwapBuffers(m_display, m_surface);
 }
 
+void* OpenGLContextEGL::CreateWindowSurface(void* window, Error* error)
+{
+  const EGLint attribs[] = {EGL_NONE};
+  EGLSurface surface = eglCreateWindowSurface(m_display, m_config, static_cast<EGLNativeWindowType>(window), attribs);
+  if (surface == EGL_NO_SURFACE)
+  {
+    const EGLint err = eglGetError();
+    Error::SetStringFmt(error, "eglCreateWindowSurface() failed: 0x{:X}", static_cast<u32>(err));
+    return nullptr;
+  }
+  return reinterpret_cast<void*>(surface);
+}
+
+bool OpenGLContextEGL::MakeCurrentSurface(void* surface)
+{
+  const EGLSurface egl_surface = reinterpret_cast<EGLSurface>(surface);
+  return eglMakeCurrent(m_display, egl_surface, egl_surface, m_context);
+}
+
+bool OpenGLContextEGL::SwapSurface(void* surface)
+{
+  return eglSwapBuffers(m_display, reinterpret_cast<EGLSurface>(surface));
+}
+
+void OpenGLContextEGL::DestroyWindowSurface(void* surface)
+{
+  if (surface)
+    eglDestroySurface(m_display, reinterpret_cast<EGLSurface>(surface));
+}
+
+void* OpenGLContextEGL::GetCurrentSurface() const
+{
+  return reinterpret_cast<void*>(eglGetCurrentSurface(EGL_DRAW));
+}
+
 bool OpenGLContextEGL::IsCurrent() const
 {
   return m_context && eglGetCurrentContext() == m_context;
@@ -322,10 +362,97 @@ bool OpenGLContextEGL::SetSwapInterval(s32 interval)
   return eglSwapInterval(m_display, interval);
 }
 
+bool OpenGLContextEGL::SetPresentationTime(u64 timestamp_ns)
+{
+#ifdef EGL_ANDROID_presentation_time
+  if (GLAD_EGL_ANDROID_presentation_time && glad_eglPresentationTimeANDROID && m_surface != EGL_NO_SURFACE)
+  {
+    return glad_eglPresentationTimeANDROID(m_display, m_surface,
+                                          static_cast<EGLnsecsANDROID>(timestamp_ns)) == EGL_TRUE;
+  }
+#endif
+  (void)timestamp_ns;
+  return false;
+}
+
+void* OpenGLContextEGL::CreateExternalImageTexture(void* hardware_buffer, u32* texture, Error* error)
+{
+#ifdef __ANDROID__
+  if (!GLAD_EGL_ANDROID_get_native_client_buffer || !eglGetNativeClientBufferANDROID)
+  {
+    Error::SetStringView(error, "EGL_ANDROID_get_native_client_buffer is not supported");
+    return nullptr;
+  }
+  if (!GLAD_EGL_KHR_image_base || !eglCreateImageKHR || !eglDestroyImageKHR)
+  {
+    Error::SetStringView(error, "EGL_KHR_image_base is not supported");
+    return nullptr;
+  }
+  if (!GLAD_GL_OES_EGL_image || !glEGLImageTargetTexture2DOES)
+  {
+    Error::SetStringView(error, "GL_OES_EGL_image is not supported");
+    return nullptr;
+  }
+
+  EGLClientBuffer client_buffer =
+    eglGetNativeClientBufferANDROID(static_cast<const AHardwareBuffer*>(hardware_buffer));
+  if (!client_buffer)
+  {
+    const EGLint err = eglGetError();
+    Error::SetStringFmt(error, "eglGetNativeClientBufferANDROID() failed: 0x{:X}", static_cast<u32>(err));
+    return nullptr;
+  }
+
+  const EGLint attribs[] = {EGL_IMAGE_PRESERVED_KHR, EGL_TRUE, EGL_NONE};
+  const EGLImageKHR image = eglCreateImageKHR(m_display, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID, client_buffer,
+                                              attribs);
+  if (image == EGL_NO_IMAGE_KHR)
+  {
+    const EGLint err = eglGetError();
+    Error::SetStringFmt(error, "eglCreateImageKHR() failed: 0x{:X}", static_cast<u32>(err));
+    return nullptr;
+  }
+
+  GLuint tex = 0;
+  glGenTextures(1, &tex);
+  glBindTexture(GL_TEXTURE_EXTERNAL_OES, tex);
+  glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glEGLImageTargetTexture2DOES(GL_TEXTURE_EXTERNAL_OES, image);
+  glBindTexture(GL_TEXTURE_EXTERNAL_OES, 0);
+
+  const GLenum glerr = glGetError();
+  if (glerr != GL_NO_ERROR)
+  {
+    Error::SetStringFmt(error, "glEGLImageTargetTexture2DOES() failed: 0x{:X}", static_cast<u32>(glerr));
+    glDeleteTextures(1, &tex);
+    eglDestroyImageKHR(m_display, image);
+    return nullptr;
+  }
+
+  *texture = tex;
+  return reinterpret_cast<void*>(image);
+#else
+  (void)hardware_buffer;
+  (void)texture;
+  Error::SetStringView(error, "External images are not supported on this platform");
+  return nullptr;
+#endif
+}
+
+void OpenGLContextEGL::DestroyExternalImage(void* image)
+{
+  if (image && eglDestroyImageKHR)
+    eglDestroyImageKHR(m_display, reinterpret_cast<EGLImageKHR>(image));
+}
+
 std::unique_ptr<OpenGLContext> OpenGLContextEGL::CreateSharedContext(const WindowInfo& wi, Error* error)
 {
   std::unique_ptr<OpenGLContextEGL> context = std::make_unique<OpenGLContextEGL>(wi);
   context->m_display = m_display;
+  context->m_use_recordable_config = (wi.window_handle != nullptr);
 
   if (!context->CreateContextAndSurface(m_version, m_context, false))
   {
@@ -482,7 +609,7 @@ bool OpenGLContextEGL::CreateContext(const Version& version, EGLContext share_co
           version.profile == OpenGLContext::Profile::ES ?
             "ES" :
             (version.profile == OpenGLContext::Profile::Core ? "Core" : "None"));
-  int surface_attribs[16] = {
+  int surface_attribs[20] = {
     EGL_RENDERABLE_TYPE,
     (version.profile == Profile::ES) ?
       ((version.major_version >= 3) ? EGL_OPENGL_ES3_BIT :
@@ -540,6 +667,15 @@ bool OpenGLContextEGL::CreateContext(const Version& version, EGLContext share_co
 
   surface_attribs[nsurface_attribs++] = EGL_NONE;
   surface_attribs[nsurface_attribs++] = 0;
+
+  // MediaCodec input surfaces may require a recordable config on Android.
+  if (m_use_recordable_config && GLAD_EGL_ANDROID_recordable)
+  {
+    surface_attribs[nsurface_attribs - 2] = EGL_RECORDABLE_ANDROID;
+    surface_attribs[nsurface_attribs - 1] = 1;
+    surface_attribs[nsurface_attribs++] = EGL_NONE;
+    surface_attribs[nsurface_attribs++] = 0;
+  }
 
   EGLint num_configs;
   if (!eglChooseConfig(m_display, surface_attribs, nullptr, 0, &num_configs) || num_configs == 0)

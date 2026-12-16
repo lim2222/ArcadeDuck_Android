@@ -8,9 +8,12 @@
 #include "android_host.h"
 #include "android_game_library.h"
 #include "android_input_source.h"
+
+#include "util/remote_play_capture.h"
 #include <android/native_window_jni.h>
 #include <jni.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -170,6 +173,15 @@ static void JNI_shutdown(JNIEnv* env, jclass clazz)
   AndroidHost::Shutdown();
 }
 
+static jintArray JNI_getDisplaySize(JNIEnv* env, jclass clazz)
+{
+  const std::array<u32, 2> size = AndroidHost::GetDisplaySize();
+  const jint values[2] = {static_cast<jint>(size[0]), static_cast<jint>(size[1])};
+  jintArray result = env->NewIntArray(2);
+  env->SetIntArrayRegion(result, 0, 2, values);
+  return result;
+}
+
 static jint JNI_setSurface(JNIEnv* env, jclass clazz, jobject surface, jint width, jint height)
 {
   ANativeWindow* window = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
@@ -179,6 +191,80 @@ static jint JNI_setSurface(JNIEnv* env, jclass clazz, jobject surface, jint widt
 static void JNI_clearSurface(JNIEnv* env, jclass clazz, jint generation)
 {
   AndroidHost::ClearNativeWindow(static_cast<u32>(generation));
+}
+
+static void JNI_setRemotePlayCaptureEnabled(JNIEnv* env, jclass clazz, jboolean enabled, jint width,
+                                            jint height)
+{
+  RemotePlay::SetCaptureEnabled(enabled == JNI_TRUE, static_cast<u32>(std::max<jint>(width, 2)),
+                                static_cast<u32>(std::max<jint>(height, 2)));
+}
+
+static jboolean JNI_setRemotePlayCaptureSurface(JNIEnv* env, jclass clazz, jobject surface, jint width,
+                                                jint height)
+{
+  ANativeWindow* const window = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
+  const bool result = RemotePlay::SetCaptureSurface(
+    window, static_cast<u32>(std::max<jint>(width, 2)), static_cast<u32>(std::max<jint>(height, 2)));
+  if (window)
+    ANativeWindow_release(window);
+  return result ? JNI_TRUE : JNI_FALSE;
+}
+
+static jint JNI_pollRemoteVideo(JNIEnv* env, jclass clazz, jobject buffer, jlongArray info, jint timeout_ms)
+{
+  u8* const dst = static_cast<u8*>(env->GetDirectBufferAddress(buffer));
+  const jlong capacity = env->GetDirectBufferCapacity(buffer);
+  if (!dst || capacity <= 0 || !info || env->GetArrayLength(info) < 4)
+    return 0;
+
+  u32 width = 0;
+  u32 height = 0;
+  u64 timestamp_us = 0;
+  u32 capture_us = 0;
+  const u32 size = RemotePlay::PollVideoFrame(dst, static_cast<u32>(capacity), &width, &height,
+                                             &timestamp_us, &capture_us,
+                                             static_cast<u32>(std::max<jint>(timeout_ms, 0)));
+  if (size == 0)
+    return 0;
+
+  const jlong values[4] = {static_cast<jlong>(width), static_cast<jlong>(height),
+                           static_cast<jlong>(timestamp_us), static_cast<jlong>(capture_us)};
+  env->SetLongArrayRegion(info, 0, 4, values);
+  return static_cast<jint>(size);
+}
+
+static jboolean JNI_setRemotePlayAudioEnabled(JNIEnv* env, jclass clazz, jboolean enabled)
+{
+  RemotePlay::SetAudioCaptureEnabled(enabled == JNI_TRUE);
+  return JNI_TRUE;
+}
+
+static jint JNI_pollRemoteAudio(JNIEnv* env, jclass clazz, jobject buffer, jlongArray info, jint max_frames,
+                                jint timeout_ms)
+{
+  s16* const dst = static_cast<s16*>(env->GetDirectBufferAddress(buffer));
+  const jlong capacity = env->GetDirectBufferCapacity(buffer);
+  if (!dst || capacity < 4 || !info || env->GetArrayLength(info) < 2)
+    return 0;
+
+  const u32 frames_limit =
+    std::min<u32>(static_cast<u32>(std::max<jint>(max_frames, 0)), static_cast<u32>(capacity / 4));
+  u32 sample_rate = 0;
+  u64 timestamp_us = 0;
+  const u32 frames = RemotePlay::PollAudioFrames(dst, frames_limit, &sample_rate, &timestamp_us,
+                                                static_cast<u32>(std::max<jint>(timeout_ms, 0)));
+  if (frames == 0)
+    return 0;
+
+  const jlong values[2] = {static_cast<jlong>(sample_rate), static_cast<jlong>(timestamp_us)};
+  env->SetLongArrayRegion(info, 0, 2, values);
+  return static_cast<jint>(frames);
+}
+
+static jint JNI_getRemotePlayAudioSampleRate(JNIEnv* env, jclass clazz)
+{
+  return static_cast<jint>(RemotePlay::GetAudioSampleRate());
 }
 
 static void JNI_setTouchPlayer(JNIEnv* env, jclass clazz, jint player)
@@ -419,9 +505,22 @@ static const JNINativeMethod s_native_methods[] = {
   {const_cast<char*>("bootArcade"), const_cast<char*>("(Ljava/lang/String;)Z"), reinterpret_cast<void*>(JNI_bootArcade)},
   {const_cast<char*>("stop"), const_cast<char*>("()V"), reinterpret_cast<void*>(JNI_stop)},
   {const_cast<char*>("shutdown"), const_cast<char*>("()V"), reinterpret_cast<void*>(JNI_shutdown)},
+  {const_cast<char*>("getDisplaySize"), const_cast<char*>("()[I"), reinterpret_cast<void*>(JNI_getDisplaySize)},
   {const_cast<char*>("setSurface"), const_cast<char*>("(Landroid/view/Surface;II)I"),
    reinterpret_cast<void*>(JNI_setSurface)},
   {const_cast<char*>("clearSurface"), const_cast<char*>("(I)V"), reinterpret_cast<void*>(JNI_clearSurface)},
+  {const_cast<char*>("setRemotePlayCaptureEnabled"), const_cast<char*>("(ZII)V"),
+   reinterpret_cast<void*>(JNI_setRemotePlayCaptureEnabled)},
+  {const_cast<char*>("setRemotePlayCaptureSurface"), const_cast<char*>("(Landroid/view/Surface;II)Z"),
+   reinterpret_cast<void*>(JNI_setRemotePlayCaptureSurface)},
+  {const_cast<char*>("pollRemoteVideo"), const_cast<char*>("(Ljava/nio/ByteBuffer;[JI)I"),
+   reinterpret_cast<void*>(JNI_pollRemoteVideo)},
+  {const_cast<char*>("setRemotePlayAudioEnabled"), const_cast<char*>("(Z)Z"),
+   reinterpret_cast<void*>(JNI_setRemotePlayAudioEnabled)},
+  {const_cast<char*>("pollRemoteAudio"), const_cast<char*>("(Ljava/nio/ByteBuffer;[JII)I"),
+   reinterpret_cast<void*>(JNI_pollRemoteAudio)},
+  {const_cast<char*>("getRemotePlayAudioSampleRate"), const_cast<char*>("()I"),
+   reinterpret_cast<void*>(JNI_getRemotePlayAudioSampleRate)},
   {const_cast<char*>("setTouchPlayer"), const_cast<char*>("(I)V"), reinterpret_cast<void*>(JNI_setTouchPlayer)},
   {const_cast<char*>("setButton"), const_cast<char*>("(IZ)V"), reinterpret_cast<void*>(JNI_setButton)},
   {const_cast<char*>("setAxis"), const_cast<char*>("(IF)V"), reinterpret_cast<void*>(JNI_setAxis)},

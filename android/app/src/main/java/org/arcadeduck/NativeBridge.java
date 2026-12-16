@@ -6,6 +6,8 @@ package org.arcadeduck;
 import android.content.res.AssetManager;
 import android.view.Surface;
 
+import java.nio.ByteBuffer;
+
 /**
  * Thin Java binding for libarcadeduck.so.
  *
@@ -126,6 +128,9 @@ public final class NativeBridge {
     /** Stops the running system and tears down the native CPU thread. */
     public static native void shutdown();
 
+    /** Current render surface size as {width, height}, or zeroes before boot. */
+    public static native int[] getDisplaySize();
+
     /**
      * Attaches (or resizes) the renderer's EGL surface for the given Android Surface. Blocks
      * until the renderer has processed the change, so the Surface stays valid for the call.
@@ -140,6 +145,32 @@ public final class NativeBridge {
      * the EGL surface has been released. Ignored if a newer Surface has replaced it.
      */
     public static native void clearSurface(int generation);
+
+    /** Enables or disables copying presented frames into the Remote Play capture queue. */
+    public static native void setRemotePlayCaptureEnabled(boolean enabled, int width, int height);
+
+    /**
+     * Attaches the encoder input Surface for GPU capture, or detaches it when {@code surface} is
+     * null. Detaching waits for the native capture thread to release its EGL surface, so the
+     * Surface must stay valid until this returns. Returns false when the EGL handoff is not
+     * available and the CPU readback path should be used instead.
+     */
+    public static native boolean setRemotePlayCaptureSurface(Surface surface, int width, int height);
+
+    /** Copies the newest captured NV12 frame. info receives width, height and timestamp (us). */
+    public static native int pollRemoteVideo(ByteBuffer buffer, long[] info, int timeoutMs);
+
+    /** Enables or disables tapping the audio output for Remote Play. */
+    public static native boolean setRemotePlayAudioEnabled(boolean enabled);
+
+    /**
+     * Copies queued interleaved stereo PCM frames. info receives {sample rate, timestamp (us)}.
+     * Returns the number of frames copied.
+     */
+    public static native int pollRemoteAudio(ByteBuffer buffer, long[] info, int maxFrames, int timeoutMs);
+
+    /** Sample rate of the audio currently being captured. */
+    public static native int getRemotePlayAudioSampleRate();
 
     /** Selects whether the touch overlay acts as player 1 or player 2. */
     public static native void setTouchPlayer(int player);

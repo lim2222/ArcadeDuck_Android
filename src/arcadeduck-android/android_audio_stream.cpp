@@ -13,6 +13,7 @@
 #include "common/log.h"
 
 #include "util/audio_stream.h"
+#include "util/remote_play_capture.h"
 
 #include <aaudio/AAudio.h>
 
@@ -227,8 +228,13 @@ void AndroidAudioStream::SetPaused(bool paused)
 aaudio_data_callback_result_t AndroidAudioStream::DataCallback(AAudioStream* stream, void* userdata,
                                                                void* audio_data, s32 num_frames)
 {
-  static_cast<AndroidAudioStream*>(userdata)->ReadFrames(static_cast<SampleType*>(audio_data),
-                                                         static_cast<u32>(num_frames));
+  AndroidAudioStream* const self = static_cast<AndroidAudioStream*>(userdata);
+  const u32 frames = static_cast<u32>(num_frames);
+  self->ReadFrames(static_cast<SampleType*>(audio_data), frames);
+
+  // Tap the final mixed output for Remote Play; a no-op unless a viewer enabled it.
+  RemotePlay::PushAudioFrames(static_cast<const s16*>(audio_data), frames, self->m_output_channels,
+                             self->GetSampleRate());
   return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
 

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: (GPL-3.0 OR PolyForm-Strict-1.0.0)
 
 #include "opengl_device.h"
+#include "remote_play_capture.h"
 #include "opengl_pipeline.h"
 #include "opengl_stream_buffer.h"
 #include "opengl_texture.h"
@@ -531,6 +532,11 @@ void OpenGLDevice::DestroyDevice()
   ClosePipelineCache();
   DestroyBuffers();
 
+#ifdef __ANDROID__
+  // The Remote Play capture thread shares this context; stop it before the context goes away.
+  RemotePlay::OnRenderContextDestroyed(m_gl_context.get());
+#endif
+
   m_gl_context->DoneCurrent();
   m_gl_context.reset();
 }
@@ -609,6 +615,31 @@ void OpenGLDevice::SetSwapInterval()
     WARNING_LOG("Failed to set swap interval to {}", interval);
 
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, current_fbo);
+}
+
+void OpenGLDevice::InvalidateCachedState()
+{
+  // Something which won't be matched..
+  m_last_rasterization_state = {};
+  m_last_rasterization_state.key = std::numeric_limits<decltype(m_last_rasterization_state.key)>::max();
+  m_last_depth_state = {};
+  m_last_depth_state.key = std::numeric_limits<decltype(m_last_depth_state.key)>::max();
+  m_last_blend_state = {};
+  m_last_blend_state.key = std::numeric_limits<decltype(m_last_blend_state.key)>::max();
+  m_last_blend_state.enable = false;
+  m_last_blend_state.constant = 0;
+  m_last_program = 0;
+  m_last_vao = m_vao_cache.cend();
+  m_last_texture_unit = 0;
+  m_last_samplers.fill({});
+  m_last_ssbo = 0;
+  m_last_viewport = GSVector4i::cxpr(0, 0, -1, -1);
+  m_last_scissor = GSVector4i::cxpr(0, 0, 1, 1);
+  m_current_fbo = 0;
+  m_num_current_render_targets = 0;
+  m_current_render_targets.fill(nullptr);
+  m_current_depth_target = nullptr;
+  m_current_pipeline = nullptr;
 }
 
 void OpenGLDevice::RenderBlankFrame()
@@ -783,6 +814,16 @@ void OpenGLDevice::EndPresent(bool explicit_present)
 
   if (m_gpu_timing_enabled)
     PopTimestampQuery();
+
+#ifdef __ANDROID__
+  // Called unconditionally so the capture thread learns the render context even before the
+  // first viewer connects. Returns true only if it changed GL state behind the device's cache.
+  if (RemotePlay::CaptureOpenGLFrame(m_gl_context.get(), m_window_info.surface_width,
+                                     m_window_info.surface_height))
+  {
+    InvalidateCachedState();
+  }
+#endif
 
   m_gl_context->SwapBuffers();
 

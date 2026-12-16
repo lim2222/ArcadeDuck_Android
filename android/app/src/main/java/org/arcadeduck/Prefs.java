@@ -234,6 +234,43 @@ public final class Prefs {
         get(context).edit().putBoolean("haptics", value).apply();
     }
 
+    /** Remote Play host. */
+    public static boolean getRemotePlayEnabled(Context context) {
+        return get(context).getBoolean("remote_play_enabled", false);
+    }
+
+    public static void setRemotePlayEnabled(Context context, boolean value) {
+        get(context).edit().putBoolean("remote_play_enabled", value).apply();
+    }
+
+    public static int getRemotePlayPort(Context context) {
+        return get(context).getInt("remote_play_port", 38434);
+    }
+
+    public static int getRemotePlayBitrate(Context context) {
+        return get(context).getInt("remote_play_bitrate", 5_000_000);
+    }
+
+    public static void setRemotePlayBitrate(Context context, int value) {
+        get(context).edit().putInt("remote_play_bitrate", value).apply();
+    }
+
+    public static int getRemotePlayMaxDimension(Context context) {
+        return get(context).getInt("remote_play_max_dimension", 1280);
+    }
+
+    public static void setRemotePlayMaxDimension(Context context, int value) {
+        get(context).edit().putInt("remote_play_max_dimension", value).apply();
+    }
+
+    public static boolean getRemotePlayStats(Context context) {
+        return get(context).getBoolean("remote_play_stats", false);
+    }
+
+    public static void setRemotePlayStats(Context context, boolean value) {
+        get(context).edit().putBoolean("remote_play_stats", value).apply();
+    }
+
     /** OSD visibility and corner. */
     public static final int OSD_POSITION_TOP_LEFT = 0;
     public static final int OSD_POSITION_TOP_RIGHT = 1;

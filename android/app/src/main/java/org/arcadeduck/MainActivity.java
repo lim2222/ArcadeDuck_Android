@@ -55,6 +55,12 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import org.arcadeduck.remote.LocalNetworkPermission;
+import org.arcadeduck.remote.RemotePlayAudioStreamer;
+import org.arcadeduck.remote.RemotePlayHost;
+import org.arcadeduck.remote.RemotePlayVideoEncoder;
+import org.arcadeduck.remote.RemotePlayViewerActivity;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -77,6 +83,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static final int REQUEST_IMPORT_MEMORY_CARD = 7;
     private static final int REQUEST_CUSTOM_COVER = 8;
     private static final int REQUEST_IMPORT_DRIVER = 9;
+    private static final int REQUEST_LOCAL_NETWORK_PERMISSION = 10;
     private static final int QUICK_STATE_SLOT = 1;
     /** Developer/automation hook: boot this path (in app storage) at startup. */
     private static final String EXTRA_ROM_PATH = "rom_path";
@@ -98,6 +105,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView mPerformanceView;
     private final Map<String, TextView> mOsdViews = new HashMap<>();
     private final Handler mOsdHandler = new Handler(Looper.getMainLooper());
+    private int mStreamWidth;
+    private int mStreamHeight;
+    private final Runnable mRestartRemoteVideo = this::restartRemoteVideoIfNeeded;
     private int mOsdCounter;
     private int mUiStickDirection = -1;
     private int mUiHatDirection = -1;
@@ -105,6 +115,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private long mLastUiDirectionTime;
     private TextView mOsdButton;
     private TextView mTouchSizeView;
+    private TextView mRemotePlayButton;
+    private TextView mRemotePlayInfoView;
+    private TextView mRemotePlaySizeButton;
+    private RemotePlayVideoEncoder mVideoEncoder;
+    private RemotePlayAudioStreamer mAudioStreamer;
     private final Vibrator[] mGamepadVibrators = new Vibrator[2];
     private final int[] mLastRumbleAmplitude = {-1, -1};
     private final long[] mLastRumbleTime = {0, 0};
@@ -221,6 +236,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         // the stop; a later activity's boot task will run after it on the same thread. This is
         // a no-op when nothing is running. Clear sBooted once it is done, otherwise a reopened
         // activity shows the game surface and touch controls over a stopped machine.
+        RemotePlayHost.getInstance().stop();
         nativeHandler().post(() -> {
             NativeBridge.stop();
             sBooted = false;
@@ -303,6 +319,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         applyTouchSettings();
         applyDisplayAlignment();
         applyDisplayAspectRatio();
+
+        // The encoder size follows the render surface, which settles after the rotation.
+        if (mVideoEncoder != null) {
+            mRoot.removeCallbacks(mRestartRemoteVideo);
+            mRoot.postDelayed(mRestartRemoteVideo, 500);
+        }
     }
 
     /** The picture sits at the top in portrait and is centered in landscape. */
@@ -391,6 +413,212 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void updateTouchSizeView() {
         if (mTouchSizeView != null)
             mTouchSizeView.setText(getString(R.string.menu_touch_size, Prefs.getTouchScale(this)));
+    }
+
+    private void toggleRemotePlay() {
+        if (RemotePlayHost.getInstance().isRunning()) {
+            stopRemotePlay();
+            return;
+        }
+
+        if (LocalNetworkPermission.request(this, REQUEST_LOCAL_NETWORK_PERMISSION))
+            return;
+        startRemotePlay();
+    }
+
+    private void startRemotePlay() {
+        if (RemotePlayHost.getInstance().isRunning())
+            return;
+
+        Prefs.setRemotePlayEnabled(this, true);
+        RemotePlayHost.getInstance().start(this, Prefs.getRemotePlayPort(this), new RemotePlayHost.Listener() {
+            @Override
+            public void onRemotePlayStatus(String message) {
+                runOnUiThread(() -> {
+                    Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+                    handleOSDMessage(0, "remote_play", message, 6.0f);
+                });
+            }
+
+            @Override
+            public void onKeyFrameRequested() {
+                runOnUiThread(() -> {
+                    if (mVideoEncoder != null)
+                        mVideoEncoder.requestKeyFrame();
+                });
+            }
+
+            @Override
+            public void onViewerConnected(boolean connected) {
+                runOnUiThread(() -> {
+                    Toast.makeText(MainActivity.this,
+                                   connected ? R.string.remote_play_viewer_connected :
+                                               R.string.remote_play_viewer_disconnected,
+                                   Toast.LENGTH_SHORT)
+                        .show();
+                    if (connected)
+                        startRemoteVideo();
+                    else {
+                        stopRemoteVideo();
+                        // The viewer may have disconnected while holding a button.
+                        NativeBridge.releaseAllInputs();
+                    }
+                });
+            }
+
+            @Override
+            public void onViewerKeyEvent(int controller, int keyCode, boolean pressed) {
+                final int button = gamepadButtonForKeyCode(keyCode);
+                if (button >= 0)
+                    NativeBridge.setGamepadButton(controller, button, pressed);
+            }
+
+            @Override
+            public void onViewerAxes(int controller, float[] values) {
+                // Order matches the viewer: X, Y, Z, RZ, LTRIGGER, RTRIGGER.
+                final float deadzone = 0.08f;
+                if (values.length > 0)
+                    NativeBridge.setGamepadAxis(controller, VirtualPad.AXIS_LEFT_X,
+                                                applyDeadzone(values[0], deadzone));
+                if (values.length > 1)
+                    NativeBridge.setGamepadAxis(controller, VirtualPad.AXIS_LEFT_Y,
+                                                applyDeadzone(values[1], deadzone));
+                if (values.length > 2)
+                    NativeBridge.setGamepadAxis(controller, VirtualPad.AXIS_RIGHT_X,
+                                                applyDeadzone(values[2], deadzone));
+                if (values.length > 3)
+                    NativeBridge.setGamepadAxis(controller, VirtualPad.AXIS_RIGHT_Y,
+                                                applyDeadzone(values[3], deadzone));
+                if (values.length > 4)
+                    NativeBridge.setGamepadAxis(controller, VirtualPad.AXIS_LEFT_TRIGGER,
+                                                Math.max(0.0f, values[4]));
+                if (values.length > 5)
+                    NativeBridge.setGamepadAxis(controller, VirtualPad.AXIS_RIGHT_TRIGGER,
+                                                Math.max(0.0f, values[5]));
+            }
+
+            @Override
+            public void onViewerPadButton(int controller, int button, boolean pressed) {
+                NativeBridge.setGamepadButton(controller, button, pressed);
+            }
+
+            @Override
+            public void onViewerPadAxis(int controller, int axis, float value) {
+                NativeBridge.setGamepadAxis(controller, axis, value);
+            }
+
+            @Override
+            public void onViewerPointer(float x, float y) {
+                NativeBridge.setPointerPosition(x, y);
+            }
+        });
+        updateRemotePlayButton();
+    }
+
+    private void stopRemotePlay() {
+        Prefs.setRemotePlayEnabled(this, false);
+        stopRemoteVideo();
+        RemotePlayHost.getInstance().stop();
+        updateRemotePlayButton();
+    }
+
+    private void startRemoteVideo() {
+        if (mVideoEncoder != null)
+            return;
+
+        final int[] streamSize = computeStreamSize();
+        final int width = streamSize[0];
+        final int height = streamSize[1];
+        mStreamWidth = width;
+        mStreamHeight = height;
+
+        mVideoEncoder = new RemotePlayVideoEncoder();
+        if (!mVideoEncoder.start(
+                width, height, Prefs.getRemotePlayBitrate(this), 60,
+                (data, offset, size, pts, keyFrame, codecConfig) -> RemotePlayHost.getInstance().sendVideo(
+                    data, offset, size, keyFrame, codecConfig, pts))) {
+            mVideoEncoder = null;
+            Toast.makeText(this, "Could not start the video encoder", Toast.LENGTH_LONG).show();
+        } else {
+            mAudioStreamer = new RemotePlayAudioStreamer();
+            mAudioStreamer.start();
+            RemotePlayHost.getInstance().sendStreamInfo(width, height, NativeBridge.getRemotePlayAudioSampleRate(),
+                                                        Prefs.getControllerPreset(this, sCurrentGameId));
+        }
+    }
+
+    private int[] computeStreamSize() {
+        final int[] display = NativeBridge.getDisplaySize();
+        final int source_width = Math.max(display[0], 2);
+        final int source_height = Math.max(display[1], 2);
+        final int max_dimension = Math.max(320, Prefs.getRemotePlayMaxDimension(this));
+        int width;
+        int height;
+        if (source_width >= source_height) {
+            width = max_dimension;
+            height = Math.max(2, Math.round((float) max_dimension * source_height / source_width));
+        } else {
+            height = max_dimension;
+            width = Math.max(2, Math.round((float) max_dimension * source_width / source_height));
+        }
+        return new int[]{width & ~1, height & ~1};
+    }
+
+    private void cycleRemotePlaySize() {
+        final int current = Prefs.getRemotePlayMaxDimension(this);
+        final int next = (current == 1280) ? 960 : (current == 960) ? 720 : 1280;
+        Prefs.setRemotePlayMaxDimension(this, next);
+        updateRemotePlaySizeButton();
+        if (mVideoEncoder != null) {
+            stopRemoteVideo();
+            startRemoteVideo();
+        }
+    }
+
+    private void updateRemotePlaySizeButton() {
+        if (mRemotePlaySizeButton != null)
+            mRemotePlaySizeButton.setText(getString(R.string.menu_stream_size, Prefs.getRemotePlayMaxDimension(this)));
+    }
+
+    private void restartRemoteVideoIfNeeded() {
+        if (mVideoEncoder == null)
+            return;
+
+        final int[] size = computeStreamSize();
+        if (size[0] == mStreamWidth && size[1] == mStreamHeight)
+            return;
+
+        stopRemoteVideo();
+        startRemoteVideo();
+    }
+
+    private void stopRemoteVideo() {
+        if (mAudioStreamer != null) {
+            mAudioStreamer.stop();
+            mAudioStreamer = null;
+        }
+        if (mVideoEncoder == null)
+            return;
+        mVideoEncoder.stop();
+        mVideoEncoder = null;
+    }
+
+    private void updateRemotePlayButton() {
+        if (mRemotePlayButton == null)
+            return;
+
+        final RemotePlayHost host = RemotePlayHost.getInstance();
+        final boolean running = host.isRunning();
+        mRemotePlayButton.setText(running ? R.string.menu_remote_play_on : R.string.menu_remote_play_off);
+        if (mRemotePlayInfoView != null) {
+            if (running) {
+                mRemotePlayInfoView.setText(getString(R.string.remote_play_info, host.getLocalAddress(),
+                                                    host.getPort(), host.getPairingCode()));
+                mRemotePlayInfoView.setVisibility(View.VISIBLE);
+            } else {
+                mRemotePlayInfoView.setVisibility(View.GONE);
+            }
+        }
     }
 
     private void togglePlayAsP2() {
@@ -824,6 +1052,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
 
             @Override
+            public void onOpenRemotePlay() {
+                startActivity(new Intent(MainActivity.this, RemotePlayViewerActivity.class));
+            }
+
+            @Override
             public void onExitApp() {
                 exitApp();
             }
@@ -866,6 +1099,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void showLibrary() {
+        if (RemotePlayHost.getInstance().isRunning())
+            stopRemotePlay();
         mLibraryView.setVisibility(View.VISIBLE);
         if (mSettingsView != null)
             mSettingsView.setVisibility(View.GONE);
@@ -969,6 +1204,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             public void onExtraButtonMapping() {
                 beginMenuButtonCapture();
             }
+
         }, perGame);
 
         mRoot.addView(mSettingsView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
@@ -1397,6 +1633,15 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         touchSizeRow.addView(touchSizeUp);
         content.addView(touchSizeRow);
         updateTouchSizeView();
+        mRemotePlayButton = addMenuAction(content, R.string.menu_remote_play_off, false, v -> toggleRemotePlay());
+        mRemotePlayInfoView = Ui.text(this, "", 12.0f, Ui.TEXT_SECONDARY, false);
+        mRemotePlayInfoView.setPadding(0, dp(4), 0, dp(4));
+        mRemotePlayInfoView.setVisibility(View.GONE);
+        content.addView(mRemotePlayInfoView);
+        mRemotePlaySizeButton = addMenuAction(content, R.string.menu_stream_size_1280, false,
+                                              v -> cycleRemotePlaySize());
+        updateRemotePlaySizeButton();
+        updateRemotePlayButton();
 
         final TextView controllerTitle = Ui.text(this, getString(R.string.menu_controller), 13.0f, Ui.TEXT_SECONDARY,
                                                  true);
@@ -2055,6 +2300,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_LOCAL_NETWORK_PERMISSION) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED)
+                startRemotePlay();
+            else
+                Toast.makeText(this, R.string.remote_play_permission, Toast.LENGTH_LONG).show();
+            return;
+        }
+
         if (requestCode != REQUEST_STORAGE_PERMISSION)
             return;
 

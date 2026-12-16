@@ -49,6 +49,22 @@ public:
   virtual bool SetSwapInterval(s32 interval) = 0;
   virtual std::unique_ptr<OpenGLContext> CreateSharedContext(const WindowInfo& wi, Error* error) = 0;
 
+  // Sets the timestamp (nanoseconds) attached to the next buffer swap, where supported.
+  virtual bool SetPresentationTime(u64 timestamp_ns) { return false; }
+
+  // Imports an Android hardware buffer as an external texture in the current context.
+  // On success, writes the texture name and returns the EGLImage handle, which must stay alive
+  // while the texture is used. Returns nullptr on failure.
+  virtual void* CreateExternalImageTexture(void* hardware_buffer, u32* texture, Error* error) { return nullptr; }
+  virtual void DestroyExternalImage(void* image) {}
+
+  // Optional secondary window surface, used for Remote Play capture.
+  virtual void* CreateWindowSurface(void* window, Error* error) { return nullptr; }
+  virtual bool MakeCurrentSurface(void* surface) { return false; }
+  virtual bool SwapSurface(void* surface) { return false; }
+  virtual void DestroyWindowSurface(void* surface) {}
+  virtual void* GetCurrentSurface() const { return nullptr; }
+
   static std::unique_ptr<OpenGLContext> Create(const WindowInfo& wi, Error* error);
 
 protected:

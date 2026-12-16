@@ -215,6 +215,17 @@ ANativeWindow* GetNativeWindow()
   return s_native_window;
 }
 
+std::array<u32, 2> GetDisplaySize()
+{
+  std::array<u32, 2> size = {};
+  if (g_gpu_device)
+  {
+    size[0] = g_gpu_device->GetWindowWidth();
+    size[1] = g_gpu_device->GetWindowHeight();
+  }
+  return size;
+}
+
 const std::string& GetLastError()
 {
   return s_last_error;

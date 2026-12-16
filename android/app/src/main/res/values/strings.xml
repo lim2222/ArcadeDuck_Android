@@ -65,6 +65,14 @@
     <string name="menu_play_as_p2_off">Play As P2: Off</string>
     <string name="menu_play_as_p2_on">Play As P2: On</string>
     <string name="menu_touch_size">Touch size %1$d%%</string>
+    <string name="menu_remote_play_on">Remote Play: On</string>
+    <string name="menu_remote_play_off">Remote Play: Off</string>
+    <string name="menu_stream_size">Stream size: %1$d</string>
+    <string name="menu_stream_size_1280">Stream size: 1280</string>
+    <string name="remote_play_viewer_connected">Remote Play viewer connected</string>
+    <string name="remote_play_viewer_disconnected">Remote Play viewer disconnected</string>
+    <string name="remote_play_permission">Local network permission is required for Remote Play</string>
+    <string name="remote_play_info">IP %1$s : %2$d\nPairing code %3$s</string>
     <string name="lightgun_long_press">Long press = Button 2</string>
     <string name="lightgun_long_press_hold">Long press hold = Button 2</string>
     <string name="lightgun_bottom_reload">Bottom = Reload</string>
@@ -194,6 +202,7 @@
     <string name="renderer_sw">Software</string>
     <string name="section_custom_driver">Custom Vulkan Driver</string>
     <string name="section_ds_mapping">DS Controller Mapping</string>
+    <string name="remote_play">Remote Play</string>
     <string name="gamepad_port">Gamepad port</string>
     <string name="gamepad_port_1">Port 1</string>
     <string name="gamepad_port_2">Port 2</string>
