@@ -259,6 +259,9 @@ Remaining work:
   buttons and axes arrive as `{"t":"pad"...}` / `{"t":"paxis"...}` messages with
   `VirtualPad` indices. The host's controller preset is sent in the stream info and applied
   on the viewer; light gun aim is forwarded as `{"t":"pointer"...}`.
+- A Controls side menu on the viewer (button over the video) lists the controller presets,
+  a touch size slider (50-300%) and a haptics toggle. A preset picked there wins over the
+  host's preset for the rest of the session.
 
 Verified on NX809J -> M2007J3SG: host P2 off -> viewer as player 2, host P2 on -> viewer
 as player 1, `input keyevent BUTTON_A` on the viewer reaches the host as the mapped pad

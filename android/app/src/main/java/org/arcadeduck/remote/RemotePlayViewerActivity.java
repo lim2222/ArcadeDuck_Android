@@ -28,10 +28,12 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import org.arcadeduck.Prefs;
+import org.arcadeduck.R;
 import org.arcadeduck.TouchControlsView;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -115,6 +117,14 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
     private Thread mControlSenderThread;
     private volatile boolean mControlSenderRunning;
 
+    // Controls side menu.
+    private FrameLayout mMenuOverlay;
+    private LinearLayout mMenuPanel;
+    private TextView mTouchSizeLabel;
+    private TextView mHapticsButton;
+    private final java.util.List<TextView> mPresetButtons = new java.util.ArrayList<>();
+    private boolean mPresetOverridden;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -165,6 +175,17 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
             new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                                          FrameLayout.LayoutParams.MATCH_PARENT));
 
+        // Small overlay button so the controls menu stays reachable during play.
+        final Button controls = button("Controls");
+        controls.setOnClickListener(v -> openControlMenu());
+        final FrameLayout.LayoutParams controlsParams =
+            new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
+                                         FrameLayout.LayoutParams.WRAP_CONTENT,
+                                         Gravity.TOP | Gravity.END);
+        controlsParams.topMargin = dp(8);
+        controlsParams.rightMargin = dp(8);
+        mVideoContainer.addView(controls, controlsParams);
+
         root.addView(mVideoContainer,
                      new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
@@ -175,9 +196,23 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         mListScroll.addView(mHostList);
         root.addView(mListScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
-        setContentView(root);
+        final FrameLayout outer = new FrameLayout(this);
+        outer.addView(root, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                                                         FrameLayout.LayoutParams.MATCH_PARENT));
+        buildControlMenu(outer);
+        setContentView(outer);
         LocalNetworkPermission.request(this, 1);
         restartDiscovery();
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (mMenuOverlay != null && mMenuOverlay.getVisibility() == View.VISIBLE) {
+            closeControlMenu();
+            return;
+        }
+        super.onBackPressed();
     }
 
     @Override
@@ -438,6 +473,7 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
                     final String type = message.optString("t", "");
                     if (RemotePlayProtocol.MSG_ACCEPT.equals(type)) {
                         mConnected = true;
+                        mPresetOverridden = false;
                         // The guest takes the other player slot than the host.
                         final boolean hostP2 = message.optBoolean("p2", false);
                         final boolean viewerP2 = !hostP2;
@@ -463,7 +499,7 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
                             mStreamWidth = width;
                             mStreamHeight = height;
                             mVideoView.setAspect(width, height);
-                            if (preset >= 0 && mTouchControls != null)
+                            if (preset >= 0 && mTouchControls != null && !mPresetOverridden)
                                 mTouchControls.applyControllerPreset(preset);
                             if (changed) {
                                 // Resolution changed (host rotated). Keep the decoder alive;
@@ -782,6 +818,177 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         view.setTextSize(size);
         view.setTextColor(color);
         return view;
+    }
+
+    // --- Controls menu ---
+
+    private static final int TOUCH_SCALE_MIN = 50;
+    private static final int TOUCH_SCALE_MAX = 300;
+
+    private static final int[] CONTROLLER_PRESETS = {
+        TouchControlsView.CONTROLLER_DRUM,       TouchControlsView.CONTROLLER_STICK,
+        TouchControlsView.CONTROLLER_TWIN_STICK, TouchControlsView.CONTROLLER_DPAD,
+        TouchControlsView.CONTROLLER_DANCE_PAD,  TouchControlsView.CONTROLLER_LIGHTGUN,
+        TouchControlsView.CONTROLLER_WHEEL,      TouchControlsView.CONTROLLER_DUALSHOCK,
+        TouchControlsView.CONTROLLER_CUSTOM,
+    };
+    private static final int[] CONTROLLER_PRESET_NAMES = {
+        R.string.controller_drum,       R.string.controller_stick, R.string.controller_twin_stick,
+        R.string.controller_dpad,       R.string.controller_dance_pad, R.string.controller_lightgun,
+        R.string.controller_wheel,      R.string.controller_ds, R.string.controller_custom,
+    };
+
+    private LinearLayout.LayoutParams menuParams() {
+        final LinearLayout.LayoutParams params =
+            new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                                          LinearLayout.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(6);
+        return params;
+    }
+
+    private TextView menuAction(String label) {
+        final TextView view = text(label, 15.0f, 0xFFFFFFFF);
+        view.setGravity(Gravity.CENTER);
+        view.setPadding(dp(16), dp(10), dp(16), dp(10));
+        view.setBackgroundColor(0xFF232836);
+        return view;
+    }
+
+    private void buildControlMenu(FrameLayout outer) {
+        mMenuOverlay = new FrameLayout(this);
+        mMenuOverlay.setVisibility(View.GONE);
+
+        final View scrim = new View(this);
+        scrim.setBackgroundColor(0xB3000000);
+        scrim.setOnClickListener(v -> closeControlMenu());
+        mMenuOverlay.addView(scrim, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                                                                FrameLayout.LayoutParams.MATCH_PARENT));
+
+        mMenuPanel = new LinearLayout(this);
+        mMenuPanel.setOrientation(LinearLayout.VERTICAL);
+        mMenuPanel.setBackgroundColor(0xFF171A21);
+        mMenuPanel.setPadding(dp(16), dp(20), dp(16), dp(20));
+        mMenuOverlay.addView(mMenuPanel,
+                             new FrameLayout.LayoutParams(dp(300), FrameLayout.LayoutParams.MATCH_PARENT,
+                                                          Gravity.START));
+
+        final ScrollView scroll = new ScrollView(this);
+        final LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(content);
+        mMenuPanel.addView(scroll,
+                           new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
+
+        content.addView(text("Controls", 24.0f, 0xFFFFFFFF));
+
+        final TextView controllerTitle = text("Controller type", 14.0f, 0xFFB8C4D8);
+        controllerTitle.setPadding(0, dp(16), 0, 0);
+        content.addView(controllerTitle);
+        for (int i = 0; i < CONTROLLER_PRESETS.length; i++) {
+            final int preset = CONTROLLER_PRESETS[i];
+            final TextView presetButton = menuAction(getString(CONTROLLER_PRESET_NAMES[i]));
+            presetButton.setOnClickListener(v -> setControllerPreset(preset));
+            mPresetButtons.add(presetButton);
+            content.addView(presetButton, menuParams());
+        }
+
+        mTouchSizeLabel = text("", 14.0f, 0xFFB8C4D8);
+        mTouchSizeLabel.setPadding(0, dp(20), 0, 0);
+        content.addView(mTouchSizeLabel);
+
+        final SeekBar sizeBar = new SeekBar(this);
+        sizeBar.setMax(TOUCH_SCALE_MAX - TOUCH_SCALE_MIN);
+        sizeBar.setProgress(
+            Math.max(TOUCH_SCALE_MIN, Math.min(TOUCH_SCALE_MAX, Prefs.getTouchScale(this))) - TOUCH_SCALE_MIN);
+        sizeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                setTouchSize(TOUCH_SCALE_MIN + progress);
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {}
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+        content.addView(sizeBar);
+        updateTouchSizeLabel();
+
+        mHapticsButton = menuAction("");
+        mHapticsButton.setOnClickListener(v -> toggleHaptics());
+        content.addView(mHapticsButton, menuParams());
+        updateHapticsButton();
+
+        final TextView close = menuAction("Close");
+        close.setOnClickListener(v -> closeControlMenu());
+        content.addView(close, menuParams());
+
+        updatePresetButtons();
+
+        outer.addView(mMenuOverlay, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                                                                 FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    private void openControlMenu() {
+        if (mMenuOverlay == null || mMenuOverlay.getVisibility() == View.VISIBLE)
+            return;
+
+        mMenuOverlay.setVisibility(View.VISIBLE);
+        final int panelWidth = mMenuPanel.getWidth() > 0 ? mMenuPanel.getWidth() : dp(300);
+        mMenuPanel.setTranslationX(-panelWidth);
+        mMenuPanel.animate().translationX(0.0f).setDuration(200).start();
+    }
+
+    private void closeControlMenu() {
+        if (mMenuOverlay == null || mMenuOverlay.getVisibility() != View.VISIBLE)
+            return;
+
+        final int panelWidth = mMenuPanel.getWidth() > 0 ? mMenuPanel.getWidth() : dp(300);
+        mMenuPanel.animate()
+            .translationX(-panelWidth)
+            .setDuration(180)
+            .withEndAction(() -> mMenuOverlay.setVisibility(View.GONE))
+            .start();
+    }
+
+    private void setControllerPreset(int preset) {
+        mControllerPreset = preset;
+        mPresetOverridden = true;
+        if (mTouchControls != null)
+            mTouchControls.applyControllerPreset(preset);
+        updatePresetButtons();
+    }
+
+    private void updatePresetButtons() {
+        for (int i = 0; i < mPresetButtons.size(); i++) {
+            final boolean selected = (CONTROLLER_PRESETS[i] == mControllerPreset);
+            mPresetButtons.get(i).setBackgroundColor(selected ? 0xFF2F6FED : 0xFF232836);
+        }
+    }
+
+    private void setTouchSize(int percent) {
+        final int value = Math.max(TOUCH_SCALE_MIN, Math.min(TOUCH_SCALE_MAX, percent));
+        Prefs.setTouchScale(this, value);
+        if (mTouchControls != null)
+            mTouchControls.setControlScale(value / 100.0f);
+        updateTouchSizeLabel();
+    }
+
+    private void updateTouchSizeLabel() {
+        if (mTouchSizeLabel != null)
+            mTouchSizeLabel.setText("Touch size: " + Prefs.getTouchScale(this) + "%");
+    }
+
+    private void toggleHaptics() {
+        Prefs.setHaptics(this, !Prefs.getHaptics(this));
+        updateHapticsButton();
+    }
+
+    private void updateHapticsButton() {
+        if (mHapticsButton != null)
+            mHapticsButton.setText(getString(Prefs.getHaptics(this) ? R.string.menu_haptics_on :
+                                                                     R.string.menu_haptics_off));
     }
 
     // --- Input forwarding ---
