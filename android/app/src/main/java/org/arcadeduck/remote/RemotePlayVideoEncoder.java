@@ -48,22 +48,25 @@ public final class RemotePlayVideoEncoder {
         stop();
 
         try {
-            MediaFormat format = buildFormat(width, height, bitrate, frameRate, true);
-
-            mCodec = MediaCodec.createEncoderByType(MIME_TYPE);
-            boolean tuned = true;
-            try {
-                mCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
-            } catch (MediaCodec.CodecException e) {
-                // Some encoders reject optional tuning keys (Error 0x80001001).
-                Log.w(TAG, "Encoder rejected the tuned format, retrying with defaults", e);
-                mCodec.release();
-                tuned = false;
-                format = buildFormat(width, height, bitrate, frameRate, false);
+            // Try the most useful tuning first, then drop keys one at a time.
+            // Level 1 (no B-frames) and level 2 (Baseline) both remove reordering.
+            int tuning = 0;
+            while (true) {
+                final MediaFormat format = buildFormat(width, height, bitrate, frameRate, tuning);
                 mCodec = MediaCodec.createEncoderByType(MIME_TYPE);
-                mCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                try {
+                    mCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                    break;
+                } catch (MediaCodec.CodecException e) {
+                    mCodec.release();
+                    mCodec = null;
+                    if (tuning >= 3)
+                        throw e;
+                    Log.w(TAG, "Encoder rejected tuning level " + tuning + ", retrying with fewer keys", e);
+                    tuning++;
+                }
             }
-            Log.i(TAG, "Using " + (tuned ? "tuned" : "default") + " encoder format");
+            Log.i(TAG, "Using encoder tuning level " + tuning);
             mCodec.start();
 
             mWidth = width;
@@ -87,7 +90,7 @@ public final class RemotePlayVideoEncoder {
         }
     }
 
-    private static MediaFormat buildFormat(int width, int height, int bitrate, int frameRate, boolean tuned) {
+    private static MediaFormat buildFormat(int width, int height, int bitrate, int frameRate, int tuning) {
         final MediaFormat format = MediaFormat.createVideoFormat(MIME_TYPE, width, height);
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
                           MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
@@ -97,13 +100,17 @@ public final class RemotePlayVideoEncoder {
         format.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR);
         format.setInteger(MediaFormat.KEY_LATENCY, 1);
         format.setInteger(MediaFormat.KEY_PRIORITY, 0);
-        if (tuned) {
+        if (tuning == 0) {
             format.setInteger(MediaFormat.KEY_OPERATING_RATE, frameRate);
             format.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);
             // Not a public key, but the Qualcomm encoder understands it.
             format.setInteger("max-b-frames", 0);
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q)
                 format.setInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES, 1);
+        } else if (tuning == 1) {
+            format.setInteger("max-b-frames", 0);
+        } else if (tuning == 2) {
+            format.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);
         }
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R)
             format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
