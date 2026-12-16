@@ -16,6 +16,9 @@ import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.Surface;
 import android.widget.FrameLayout;
 import android.view.SurfaceHolder;
@@ -28,6 +31,9 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.arcadeduck.Prefs;
+import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -99,6 +105,12 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
     private volatile long mRttMs = -1;
     private Thread mPingThread;
     private volatile boolean mPingRunning;
+
+    // Input events arrive on the UI thread, which may not touch the network.
+    private final java.util.concurrent.LinkedBlockingQueue<JSONObject> mControlQueue =
+        new java.util.concurrent.LinkedBlockingQueue<>();
+    private Thread mControlSenderThread;
+    private volatile boolean mControlSenderRunning;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -355,6 +367,7 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
                 synchronized (mControlLock) {
                     mControlWriter = writer;
                 }
+                startControlSender();
 
                 final JSONObject hello = new JSONObject();
                 hello.put("t", RemotePlayProtocol.MSG_HELLO);
@@ -400,8 +413,13 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
                     final String type = message.optString("t", "");
                     if (RemotePlayProtocol.MSG_ACCEPT.equals(type)) {
                         mConnected = true;
+                        // The guest takes the other player slot than the host.
+                        final boolean hostP2 = message.optBoolean("p2", false);
+                        final boolean viewerP2 = !hostP2;
+                        Prefs.setPlayAsP2(RemotePlayViewerActivity.this, viewerP2);
+                        Log.i(TAG, "Host play-as-P2=" + hostP2 + ", viewer play-as-P2=" + viewerP2);
                         runOnUiThread(() -> {
-                            mStatus.setText("Connected as player 2");
+                            mStatus.setText(viewerP2 ? "Connected as player 2" : "Connected as player 1");
                             mVideoContainer.setVisibility(View.VISIBLE);
                             mListScroll.setVisibility(View.GONE);
                         });
@@ -701,6 +719,7 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
             mPingThread.interrupt();
             mPingThread = null;
         }
+        stopControlSender();
         stopVideo();
 
         final Socket socket;
@@ -732,6 +751,106 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         view.setTextSize(size);
         view.setTextColor(color);
         return view;
+    }
+
+    // --- Input forwarding ---
+
+    private static final int[] FORWARDED_AXES = {MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_Z,
+                                                  MotionEvent.AXIS_RZ, MotionEvent.AXIS_LTRIGGER,
+                                                  MotionEvent.AXIS_RTRIGGER};
+
+    private int getViewerController() {
+        return Prefs.getPlayAsP2(this) ? 2 : 1;
+    }
+
+    private void sendControl(JSONObject message) {
+        if (mControlSenderRunning)
+            mControlQueue.offer(message);
+    }
+
+    private void startControlSender() {
+        mControlSenderRunning = true;
+        mControlSenderThread = new Thread(this::runControlSender, "RemotePlayControlOut");
+        mControlSenderThread.start();
+    }
+
+    private void runControlSender() {
+        while (mControlSenderRunning || !mControlQueue.isEmpty()) {
+            final JSONObject message;
+            try {
+                message = mControlQueue.poll(100, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                break;
+            }
+            if (message == null)
+                continue;
+
+            synchronized (mControlLock) {
+                if (mControlWriter == null)
+                    continue;
+                try {
+                    mControlWriter.write(message.toString());
+                    mControlWriter.write('\n');
+                    mControlWriter.flush();
+                } catch (Exception e) {
+                    Log.w(TAG, "control send failed", e);
+                }
+            }
+        }
+    }
+
+    private void stopControlSender() {
+        mControlSenderRunning = false;
+        if (mControlSenderThread != null) {
+            mControlSenderThread.interrupt();
+            try {
+                mControlSenderThread.join(500);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            mControlSenderThread = null;
+        }
+        mControlQueue.clear();
+    }
+
+    private void sendKey(int keyCode, boolean down) {
+        try {
+            final int controller = getViewerController();
+            Log.i(TAG, "sending key: player=" + controller + " code=" + keyCode + " down=" + down);
+            sendControl(new JSONObject().put("t", RemotePlayProtocol.MSG_KEY)
+                                .put("c", controller).put("code", keyCode).put("down", down));
+        } catch (JSONException e) {
+            Log.w(TAG, "key event encode failed", e);
+        }
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (mConnected && KeyEvent.isGamepadButton(event.getKeyCode())) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
+                sendKey(event.getKeyCode(), true);
+            else if (event.getAction() == KeyEvent.ACTION_UP)
+                sendKey(event.getKeyCode(), false);
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public boolean onGenericMotionEvent(MotionEvent event) {
+        if (mConnected && ((event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK)) {
+            try {
+                final JSONArray values = new JSONArray();
+                for (int axis : FORWARDED_AXES)
+                    values.put((double) event.getAxisValue(axis));
+                sendControl(new JSONObject().put("t", RemotePlayProtocol.MSG_AXES)
+                                    .put("c", getViewerController()).put("v", values));
+            } catch (JSONException e) {
+                Log.w(TAG, "axis event encode failed", e);
+            }
+            return true;
+        }
+        return super.onGenericMotionEvent(event);
     }
 
     private Button button(String label) {

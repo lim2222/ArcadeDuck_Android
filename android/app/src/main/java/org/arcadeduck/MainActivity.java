@@ -458,9 +458,43 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                         .show();
                     if (connected)
                         startRemoteVideo();
-                    else
+                    else {
                         stopRemoteVideo();
+                        // The viewer may have disconnected while holding a button.
+                        NativeBridge.releaseAllInputs();
+                    }
                 });
+            }
+
+            @Override
+            public void onViewerKeyEvent(int controller, int keyCode, boolean pressed) {
+                final int button = gamepadButtonForKeyCode(keyCode);
+                if (button >= 0)
+                    NativeBridge.setGamepadButton(controller, button, pressed);
+            }
+
+            @Override
+            public void onViewerAxes(int controller, float[] values) {
+                // Order matches the viewer: X, Y, Z, RZ, LTRIGGER, RTRIGGER.
+                final float deadzone = 0.08f;
+                if (values.length > 0)
+                    NativeBridge.setGamepadAxis(controller, VirtualPad.AXIS_LEFT_X,
+                                                applyDeadzone(values[0], deadzone));
+                if (values.length > 1)
+                    NativeBridge.setGamepadAxis(controller, VirtualPad.AXIS_LEFT_Y,
+                                                applyDeadzone(values[1], deadzone));
+                if (values.length > 2)
+                    NativeBridge.setGamepadAxis(controller, VirtualPad.AXIS_RIGHT_X,
+                                                applyDeadzone(values[2], deadzone));
+                if (values.length > 3)
+                    NativeBridge.setGamepadAxis(controller, VirtualPad.AXIS_RIGHT_Y,
+                                                applyDeadzone(values[3], deadzone));
+                if (values.length > 4)
+                    NativeBridge.setGamepadAxis(controller, VirtualPad.AXIS_LEFT_TRIGGER,
+                                                Math.max(0.0f, values[4]));
+                if (values.length > 5)
+                    NativeBridge.setGamepadAxis(controller, VirtualPad.AXIS_RIGHT_TRIGGER,
+                                                Math.max(0.0f, values[5]));
             }
         });
         updateRemotePlayButton();

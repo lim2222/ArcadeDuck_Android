@@ -8,8 +8,11 @@ import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.util.Log;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
+
+import org.arcadeduck.Prefs;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
@@ -40,6 +43,12 @@ public final class RemotePlayHost {
         void onViewerConnected(boolean connected);
 
         void onKeyFrameRequested();
+
+        /** A key event forwarded by the viewer. controller is 1 or 2. */
+        void onViewerKeyEvent(int controller, int keyCode, boolean pressed);
+
+        /** Joystick axes forwarded by the viewer, in the fixed order sent by the viewer. */
+        void onViewerAxes(int controller, float[] values);
     }
 
     private final Object mLock = new Object();
@@ -254,7 +263,8 @@ public final class RemotePlayHost {
                         }
                     }
                     send(writer, new JSONObject().put("t", RemotePlayProtocol.MSG_ACCEPT)
-                                     .put("v", RemotePlayProtocol.VERSION));
+                                     .put("v", RemotePlayProtocol.VERSION)
+                                     .put("p2", Prefs.getPlayAsP2(mAppContext)));
                     notifyViewerConnected(true);
                     continue;
                 }
@@ -267,6 +277,20 @@ public final class RemotePlayHost {
                     case RemotePlayProtocol.MSG_KEYFRAME:
                         notifyKeyFrameRequested();
                         break;
+                    case RemotePlayProtocol.MSG_KEY:
+                        notifyViewerKeyEvent(message.optInt("c", 2), message.optInt("code", 0),
+                                             message.optBoolean("down", false));
+                        break;
+                    case RemotePlayProtocol.MSG_AXES: {
+                        final JSONArray array = message.optJSONArray("v");
+                        if (array != null) {
+                            final float[] values = new float[array.length()];
+                            for (int i = 0; i < values.length; i++)
+                                values[i] = (float) array.optDouble(i, 0.0);
+                            notifyViewerAxes(message.optInt("c", 2), values);
+                        }
+                        break;
+                    }
                     case RemotePlayProtocol.MSG_BYE:
                         return;
                     default:
@@ -447,6 +471,25 @@ public final class RemotePlayHost {
         }
         if (listener != null)
             listener.onKeyFrameRequested();
+    }
+
+    private void notifyViewerKeyEvent(int controller, int keyCode, boolean pressed) {
+        Log.i(TAG, "viewer key: player=" + controller + " code=" + keyCode + " down=" + pressed);
+        final Listener listener;
+        synchronized (mLock) {
+            listener = mListener;
+        }
+        if (listener != null)
+            listener.onViewerKeyEvent(controller, keyCode, pressed);
+    }
+
+    private void notifyViewerAxes(int controller, float[] values) {
+        final Listener listener;
+        synchronized (mLock) {
+            listener = mListener;
+        }
+        if (listener != null)
+            listener.onViewerAxes(controller, values);
     }
 
     private void notifyViewerConnected(boolean connected) {

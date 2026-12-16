@@ -242,3 +242,26 @@ Remaining work:
   the audio buffer.
 - Opus encoding would cut the ~1.4 Mbps PCM rate if the network needs it.
 - The host volume/mute also affects the streamed audio, since the tap is the final output.
+
+## Progress: viewer input and player slot negotiation
+
+- The host sends its own "Play as P2" state in the accept message. The viewer sets its
+  Play-as-P2 to the opposite (on by default, off when the host is already player 2) and
+  shows which player it controls.
+- The viewer forwards gamepad key and joystick axis events over the existing TCP control
+  channel (`{"t":"key"...}`, `{"t":"axes"...}`). A dedicated sender thread does the writes,
+  because Android forbids network I/O on the UI thread. The host maps the events through
+  the same gamepad mapping as local pads and injects them into controller 1 or 2
+  depending on the viewer's Play-as-P2 state.
+- Held viewer buttons are released when the viewer disconnects.
+
+Verified on NX809J -> M2007J3SG: host P2 off -> viewer as player 2, host P2 on -> viewer
+as player 1, and `input keyevent BUTTON_A` on the viewer reaches the host as the mapped
+pad button in both cases.
+
+Remaining work:
+
+- The viewer captures physical gamepad/key events only; there is no touch overlay on the
+  guest yet.
+- Axis forwarding sends all six axes on every motion event; sending only changes would
+  cut the control traffic.
