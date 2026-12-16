@@ -160,6 +160,18 @@ public final class NativeBridge {
     /** Copies the newest captured NV12 frame. info receives width, height and timestamp (us). */
     public static native int pollRemoteVideo(ByteBuffer buffer, long[] info, int timeoutMs);
 
+    /** Enables or disables tapping the audio output for Remote Play. */
+    public static native boolean setRemotePlayAudioEnabled(boolean enabled);
+
+    /**
+     * Copies queued interleaved stereo PCM frames. info receives {sample rate, timestamp (us)}.
+     * Returns the number of frames copied.
+     */
+    public static native int pollRemoteAudio(ByteBuffer buffer, long[] info, int maxFrames, int timeoutMs);
+
+    /** Sample rate of the audio currently being captured. */
+    public static native int getRemotePlayAudioSampleRate();
+
     /** Selects whether the touch overlay acts as player 1 or player 2. */
     public static native void setTouchPlayer(int player);
 

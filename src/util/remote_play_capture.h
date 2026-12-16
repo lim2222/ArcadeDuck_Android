@@ -71,6 +71,21 @@ void ReleaseVulkanCaptureBuffer(s32 slot);
 /// Incremented whenever the handoff session is reset, so the renderer can drop stale state.
 u32 GetVulkanCaptureGeneration();
 
+// --- Audio capture ---
+
+/// Enables or disables tapping the host audio output for Remote Play.
+void SetAudioCaptureEnabled(bool enabled);
+bool IsAudioCaptureEnabled();
+
+/// Called from the audio output callback with interleaved stereo frames.
+void PushAudioFrames(const s16* samples, u32 frames, u32 sample_rate);
+
+/// Copies queued interleaved stereo frames. Returns the number of frames copied.
+u32 PollAudioFrames(s16* buffer, u32 max_frames, u32* sample_rate, u64* timestamp_us, u32 timeout_ms);
+
+/// Sample rate of the audio being captured (updated as frames arrive).
+u32 GetAudioSampleRate();
+
 
 /// Called by OpenGLDevice::EndPresent() before the main surface is swapped.
 /// Returns true if GL state was changed behind the renderer's cache.

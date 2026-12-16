@@ -33,14 +33,14 @@ std::atomic<bool> s_capture_enabled{false};
 std::atomic<u32> s_capture_width{1280};
 std::atomic<u32> s_capture_height{720};
 
-#ifdef __ANDROID__
-
 u64 NowMicroseconds()
 {
   return static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
                             std::chrono::steady_clock::now().time_since_epoch())
                             .count());
 }
+
+#ifdef __ANDROID__
 
 // -------------------------------------------------------------------------------------------------
 // CPU readback path
@@ -1053,6 +1053,25 @@ void RunVulkanCaptureLoop(OpenGLContext* context)
 
 #endif // __ANDROID__
 
+// -------------------------------------------------------------------------------------------------
+// Audio capture
+//
+// The audio output callback copies the final mixed stereo frames here; Java polls them and
+// sends them to the viewer as PCM packets.
+// -------------------------------------------------------------------------------------------------
+
+constexpr u32 AUDIO_RING_FRAMES = 32768; // ~740 ms at 44.1 kHz stereo
+
+std::atomic<bool> s_audio_capture_enabled{false};
+std::mutex s_audio_mutex;
+std::condition_variable s_audio_cv;
+std::vector<s16> s_audio_ring;
+u32 s_audio_read_pos = 0;
+u32 s_audio_write_pos = 0;
+u32 s_audio_buffered_frames = 0;
+u32 s_audio_sample_rate = 44100;
+u64 s_audio_last_push_us = 0;
+
 } // namespace
 
 void SetCaptureEnabled(bool enabled, u32 width, u32 height)
@@ -1426,6 +1445,101 @@ void OnRenderContextDestroyed(OpenGLContext* context)
 #else
   (void)context;
 #endif
+}
+
+void SetAudioCaptureEnabled(bool enabled)
+{
+  std::lock_guard lock(s_audio_mutex);
+  s_audio_capture_enabled.store(enabled, std::memory_order_relaxed);
+  s_audio_read_pos = 0;
+  s_audio_write_pos = 0;
+  s_audio_buffered_frames = 0;
+  s_audio_cv.notify_all();
+}
+
+bool IsAudioCaptureEnabled()
+{
+  return s_audio_capture_enabled.load(std::memory_order_relaxed);
+}
+
+void PushAudioFrames(const s16* samples, u32 frames, u32 sample_rate)
+{
+  if (!samples || frames == 0 || !s_audio_capture_enabled.load(std::memory_order_relaxed))
+    return;
+
+  std::lock_guard lock(s_audio_mutex);
+  if (s_audio_ring.empty())
+    s_audio_ring.resize(AUDIO_RING_FRAMES * 2);
+  if (sample_rate > 0)
+    s_audio_sample_rate = sample_rate;
+
+  if (frames > AUDIO_RING_FRAMES)
+  {
+    samples += static_cast<size_t>(frames - AUDIO_RING_FRAMES) * 2;
+    frames = AUDIO_RING_FRAMES;
+  }
+
+  const u32 free_frames = AUDIO_RING_FRAMES - s_audio_buffered_frames;
+  if (frames > free_frames)
+  {
+    // Drop the oldest audio rather than the newest.
+    const u32 drop = frames - free_frames;
+    s_audio_read_pos = (s_audio_read_pos + drop) % AUDIO_RING_FRAMES;
+    s_audio_buffered_frames -= drop;
+  }
+
+  for (u32 i = 0; i < frames; i++)
+  {
+    const u32 pos = (s_audio_write_pos + i) % AUDIO_RING_FRAMES;
+    s_audio_ring[static_cast<size_t>(pos) * 2] = samples[i * 2];
+    s_audio_ring[static_cast<size_t>(pos) * 2 + 1] = samples[i * 2 + 1];
+  }
+  s_audio_write_pos = (s_audio_write_pos + frames) % AUDIO_RING_FRAMES;
+  s_audio_buffered_frames += frames;
+  s_audio_last_push_us = NowMicroseconds();
+  s_audio_cv.notify_one();
+}
+
+u32 PollAudioFrames(s16* buffer, u32 max_frames, u32* sample_rate, u64* timestamp_us, u32 timeout_ms)
+{
+  if (!buffer || max_frames == 0)
+    return 0;
+
+  std::unique_lock lock(s_audio_mutex);
+  if (!s_audio_cv.wait_for(lock, std::chrono::milliseconds(timeout_ms), []() {
+        return s_audio_buffered_frames > 0 || !s_audio_capture_enabled.load(std::memory_order_relaxed);
+      }) ||
+      s_audio_buffered_frames == 0)
+  {
+    return 0;
+  }
+
+  const u32 frames = std::min(max_frames, s_audio_buffered_frames);
+  for (u32 i = 0; i < frames; i++)
+  {
+    const u32 pos = (s_audio_read_pos + i) % AUDIO_RING_FRAMES;
+    buffer[i * 2] = s_audio_ring[static_cast<size_t>(pos) * 2];
+    buffer[i * 2 + 1] = s_audio_ring[static_cast<size_t>(pos) * 2 + 1];
+  }
+  s_audio_read_pos = (s_audio_read_pos + frames) % AUDIO_RING_FRAMES;
+  s_audio_buffered_frames -= frames;
+
+  if (sample_rate)
+    *sample_rate = s_audio_sample_rate;
+  if (timestamp_us)
+  {
+    // Roughly when the oldest remaining frame was played.
+    const u64 buffered_us =
+      static_cast<u64>(s_audio_buffered_frames) * 1000000u / std::max<u32>(s_audio_sample_rate, 1);
+    *timestamp_us = (s_audio_last_push_us > buffered_us) ? (s_audio_last_push_us - buffered_us) : 0;
+  }
+  return frames;
+}
+
+u32 GetAudioSampleRate()
+{
+  std::lock_guard lock(s_audio_mutex);
+  return s_audio_sample_rate;
 }
 
 } // namespace RemotePlay

@@ -234,6 +234,39 @@ static jint JNI_pollRemoteVideo(JNIEnv* env, jclass clazz, jobject buffer, jlong
   return static_cast<jint>(size);
 }
 
+static jboolean JNI_setRemotePlayAudioEnabled(JNIEnv* env, jclass clazz, jboolean enabled)
+{
+  RemotePlay::SetAudioCaptureEnabled(enabled == JNI_TRUE);
+  return JNI_TRUE;
+}
+
+static jint JNI_pollRemoteAudio(JNIEnv* env, jclass clazz, jobject buffer, jlongArray info, jint max_frames,
+                                jint timeout_ms)
+{
+  s16* const dst = static_cast<s16*>(env->GetDirectBufferAddress(buffer));
+  const jlong capacity = env->GetDirectBufferCapacity(buffer);
+  if (!dst || capacity < 4 || !info || env->GetArrayLength(info) < 2)
+    return 0;
+
+  const u32 frames_limit =
+    std::min<u32>(static_cast<u32>(std::max<jint>(max_frames, 0)), static_cast<u32>(capacity / 4));
+  u32 sample_rate = 0;
+  u64 timestamp_us = 0;
+  const u32 frames = RemotePlay::PollAudioFrames(dst, frames_limit, &sample_rate, &timestamp_us,
+                                                static_cast<u32>(std::max<jint>(timeout_ms, 0)));
+  if (frames == 0)
+    return 0;
+
+  const jlong values[2] = {static_cast<jlong>(sample_rate), static_cast<jlong>(timestamp_us)};
+  env->SetLongArrayRegion(info, 0, 2, values);
+  return static_cast<jint>(frames);
+}
+
+static jint JNI_getRemotePlayAudioSampleRate(JNIEnv* env, jclass clazz)
+{
+  return static_cast<jint>(RemotePlay::GetAudioSampleRate());
+}
+
 static void JNI_setTouchPlayer(JNIEnv* env, jclass clazz, jint player)
 {
   AndroidInput::SetTouchSource((player == 2) ? 3 : 0);
@@ -482,6 +515,12 @@ static const JNINativeMethod s_native_methods[] = {
    reinterpret_cast<void*>(JNI_setRemotePlayCaptureSurface)},
   {const_cast<char*>("pollRemoteVideo"), const_cast<char*>("(Ljava/nio/ByteBuffer;[JI)I"),
    reinterpret_cast<void*>(JNI_pollRemoteVideo)},
+  {const_cast<char*>("setRemotePlayAudioEnabled"), const_cast<char*>("(Z)Z"),
+   reinterpret_cast<void*>(JNI_setRemotePlayAudioEnabled)},
+  {const_cast<char*>("pollRemoteAudio"), const_cast<char*>("(Ljava/nio/ByteBuffer;[JII)I"),
+   reinterpret_cast<void*>(JNI_pollRemoteAudio)},
+  {const_cast<char*>("getRemotePlayAudioSampleRate"), const_cast<char*>("()I"),
+   reinterpret_cast<void*>(JNI_getRemotePlayAudioSampleRate)},
   {const_cast<char*>("setTouchPlayer"), const_cast<char*>("(I)V"), reinterpret_cast<void*>(JNI_setTouchPlayer)},
   {const_cast<char*>("setButton"), const_cast<char*>("(IZ)V"), reinterpret_cast<void*>(JNI_setButton)},
   {const_cast<char*>("setAxis"), const_cast<char*>("(IF)V"), reinterpret_cast<void*>(JNI_setAxis)},

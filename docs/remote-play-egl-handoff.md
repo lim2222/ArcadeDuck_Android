@@ -212,3 +212,27 @@ Remaining work:
 - `cap` is reported as 0 ms in Java for the Vulkan paths; the native stats cover it.
 - Test the readback fallback on a device without AHB support after the
   `RecordSwapChainCapture()` refactor.
+
+## Progress: audio streaming
+
+The host's final mixed audio output is tapped in the AAudio callback
+(`AndroidAudioStream::DataCallback`) and copied into a native ring buffer
+(`RemotePlay::PushAudioFrames`). A Java thread pulls it with `pollRemoteAudio`
+(`RemotePlayAudioStreamer`) and sends it to the viewer as PCM packets on the same UDP
+socket as the video (`RemotePlayHost.sendAudio`, `RemotePlayProtocol.encodeAudio`: 12-byte
+header, interleaved stereo 16-bit).
+
+The viewer handles audio packets in its receive loop and plays them through a low-latency
+`AudioTrack` (`RemotePlayAudioPlayer`) with an 80 ms jitter target and a 400 ms cap. The
+stream message carries the audio sample rate.
+
+Measured on NX809J -> M2007J3SG: ~250 packets/s at 44.1 kHz (the poll splits the AAudio
+bursts), RMS ~2600-4100, zero AudioTrack underruns, and video stays at 60 fps.
+
+Remaining work:
+
+- A/V sync: the audio path has an 80 ms jitter target plus the AudioTrack buffer, while
+  video decode is much shorter, so audio lags video. Align by delaying video or trimming
+  the audio buffer.
+- Opus encoding would cut the ~1.4 Mbps PCM rate if the network needs it.
+- The host volume/mute also affects the streamed audio, since the tap is the final output.

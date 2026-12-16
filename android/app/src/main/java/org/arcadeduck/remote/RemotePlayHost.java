@@ -62,6 +62,7 @@ public final class RemotePlayHost {
     private int mViewerUdpPort;
     private int mVideoFrameNumber;
     private int mVideoSequence;
+    private int mAudioSequence;
     private final byte[] mVideoPacket = new byte[RemotePlayProtocol.MAX_UDP_PAYLOAD + 64];
 
     private RemotePlayHost() {}
@@ -244,6 +245,7 @@ public final class RemotePlayHost {
                         mViewerUdpPort = message.optInt("udp", 0);
                         mVideoFrameNumber = 0;
                         mVideoSequence = 0;
+                        mAudioSequence = 0;
                         try {
                             if (mVideoSocket == null)
                                 mVideoSocket = new DatagramSocket();
@@ -310,7 +312,7 @@ public final class RemotePlayHost {
     }
 
     /** Tells the viewer the encoded picture size, so it can configure its decoder and aspect. */
-    public void sendStreamInfo(int width, int height) {
+    public void sendStreamInfo(int width, int height, int audioRate) {
         final BufferedWriter writer;
         synchronized (mLock) {
             writer = mViewerWriter;
@@ -320,7 +322,8 @@ public final class RemotePlayHost {
 
         final JSONObject message;
         try {
-            message = new JSONObject().put("t", "stream").put("width", width).put("height", height);
+            message = new JSONObject().put("t", "stream").put("width", width).put("height", height)
+                              .put("audio", audioRate);
         } catch (JSONException e) {
             Log.w(TAG, "stream info failed", e);
             return;
@@ -413,6 +416,26 @@ public final class RemotePlayHost {
                     Log.w(TAG, "Video send failed", e);
                     return;
                 }
+            }
+        }
+    }
+
+    /** Sends one packet of interleaved stereo 16-bit PCM to the connected viewer. */
+    public void sendAudio(ByteBuffer pcm, int frames, long sampleRate, long ptsUs) {
+        synchronized (mVideoLock) {
+            if (mVideoSocket == null || mViewerAddress == null || mViewerUdpPort == 0 || frames <= 0)
+                return;
+
+            final int maxFrames =
+                (RemotePlayProtocol.MAX_UDP_PAYLOAD - RemotePlayProtocol.AUDIO_HEADER_SIZE) / 4;
+            final int packetFrames = Math.min(frames, maxFrames);
+            final ByteBuffer packet =
+                RemotePlayProtocol.encodeAudio(++mAudioSequence, (int) (ptsUs / 1000), pcm, packetFrames);
+            try {
+                mVideoSocket.send(new DatagramPacket(packet.array(), packet.position(), mViewerAddress,
+                                                     mViewerUdpPort));
+            } catch (Exception e) {
+                Log.w(TAG, "Audio send failed", e);
             }
         }
     }

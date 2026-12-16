@@ -56,6 +56,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import org.arcadeduck.remote.LocalNetworkPermission;
+import org.arcadeduck.remote.RemotePlayAudioStreamer;
 import org.arcadeduck.remote.RemotePlayHost;
 import org.arcadeduck.remote.RemotePlayVideoEncoder;
 import org.arcadeduck.remote.RemotePlayViewerActivity;
@@ -118,6 +119,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView mRemotePlayInfoView;
     private TextView mRemotePlaySizeButton;
     private RemotePlayVideoEncoder mVideoEncoder;
+    private RemotePlayAudioStreamer mAudioStreamer;
     private final Vibrator[] mGamepadVibrators = new Vibrator[2];
     private final int[] mLastRumbleAmplitude = {-1, -1};
     private final long[] mLastRumbleTime = {0, 0};
@@ -489,7 +491,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             mVideoEncoder = null;
             Toast.makeText(this, "Could not start the video encoder", Toast.LENGTH_LONG).show();
         } else {
-            RemotePlayHost.getInstance().sendStreamInfo(width, height);
+            mAudioStreamer = new RemotePlayAudioStreamer();
+            mAudioStreamer.start();
+            RemotePlayHost.getInstance().sendStreamInfo(width, height, NativeBridge.getRemotePlayAudioSampleRate());
         }
     }
 
@@ -539,6 +543,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void stopRemoteVideo() {
+        if (mAudioStreamer != null) {
+            mAudioStreamer.stop();
+            mAudioStreamer = null;
+        }
         if (mVideoEncoder == null)
             return;
         mVideoEncoder.stop();

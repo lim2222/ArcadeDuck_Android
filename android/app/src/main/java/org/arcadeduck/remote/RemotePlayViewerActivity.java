@@ -39,6 +39,7 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -70,6 +71,8 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
     private volatile boolean mVideoRunning;
     private volatile boolean mConnected;
     private MediaCodec mDecoder;
+    private RemotePlayAudioPlayer mAudioPlayer;
+    private int mAudioSampleRate = 44100;
     private final Set<String> mHostKeys = new HashSet<>();
     private final Set<String> mResolving = new HashSet<>();
 
@@ -409,6 +412,7 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
                     } else if ("stream".equals(type)) {
                         final int width = message.optInt("width", 1280);
                         final int height = message.optInt("height", 720);
+                        mAudioSampleRate = message.optInt("audio", 44100);
                         runOnUiThread(() -> {
                             final boolean changed = width != mStreamWidth || height != mStreamHeight;
                             mStreamWidth = width;
@@ -492,6 +496,10 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
             mDecoder.release();
             mDecoder = null;
         }
+        if (mAudioPlayer != null) {
+            mAudioPlayer.stop();
+            mAudioPlayer = null;
+        }
     }
 
     private void receiveVideo() {
@@ -517,6 +525,11 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
             }
 
             final ByteBuffer frame = ByteBuffer.wrap(packet.getData(), packet.getOffset(), packet.getLength());
+            if (RemotePlayProtocol.getPacketType(frame) == RemotePlayProtocol.PACKET_AUDIO) {
+                handleAudioPacket(frame);
+                continue;
+            }
+
             final RemotePlayProtocol.VideoHeader header = RemotePlayProtocol.decodeVideoHeader(frame);
             if (header == null)
                 continue;
@@ -590,6 +603,31 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
                 }
             }
         }
+    }
+
+    private void handleAudioPacket(ByteBuffer packet) {
+        if (packet.remaining() < RemotePlayProtocol.AUDIO_HEADER_SIZE)
+            return;
+
+        final ByteBuffer buffer = packet.duplicate().order(ByteOrder.LITTLE_ENDIAN);
+        buffer.get(); // version
+        buffer.get(); // packet type
+        final int frames = buffer.getShort() & 0xFFFF;
+        buffer.getInt(); // sequence
+        buffer.getInt(); // timestamp
+
+        final int bytes = Math.min(frames * 4, buffer.remaining());
+        if (bytes <= 0)
+            return;
+
+        final byte[] pcm = new byte[bytes];
+        buffer.get(pcm);
+
+        if (mAudioPlayer == null) {
+            mAudioPlayer = new RemotePlayAudioPlayer();
+            mAudioPlayer.start(mAudioSampleRate);
+        }
+        mAudioPlayer.queue(pcm);
     }
 
     private void beginAssembly(RemotePlayProtocol.VideoHeader header) {
