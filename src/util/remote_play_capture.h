@@ -77,8 +77,9 @@ u32 GetVulkanCaptureGeneration();
 void SetAudioCaptureEnabled(bool enabled);
 bool IsAudioCaptureEnabled();
 
-/// Called from the audio output callback with interleaved stereo frames.
-void PushAudioFrames(const s16* samples, u32 frames, u32 sample_rate);
+/// Called from the audio output callback with interleaved frames. Only the first two
+/// channels are kept, so surround expansion cannot scramble the stereo stream.
+void PushAudioFrames(const s16* samples, u32 frames, u32 channels, u32 sample_rate);
 
 /// Copies queued interleaved stereo frames. Returns the number of frames copied.
 u32 PollAudioFrames(s16* buffer, u32 max_frames, u32* sample_rate, u64* timestamp_us, u32 timeout_ms);

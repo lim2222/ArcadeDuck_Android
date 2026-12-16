@@ -233,7 +233,8 @@ aaudio_data_callback_result_t AndroidAudioStream::DataCallback(AAudioStream* str
   self->ReadFrames(static_cast<SampleType*>(audio_data), frames);
 
   // Tap the final mixed output for Remote Play; a no-op unless a viewer enabled it.
-  RemotePlay::PushAudioFrames(static_cast<const s16*>(audio_data), frames, self->GetSampleRate());
+  RemotePlay::PushAudioFrames(static_cast<const s16*>(audio_data), frames, self->m_output_channels,
+                             self->GetSampleRate());
   return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
 

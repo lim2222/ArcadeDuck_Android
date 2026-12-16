@@ -229,6 +229,12 @@ stream message carries the audio sample rate.
 Measured on NX809J -> M2007J3SG: ~250 packets/s at 44.1 kHz (the poll splits the AAudio
 bursts), RMS ~2600-4100, zero AudioTrack underruns, and video stays at 60 fps.
 
+The AAudio output buffer is interleaved with the configured channel count, which is more
+than two when surround expansion is enabled. The tap keeps only the first two channels,
+using the real stride. With "Stereo with LFE" (3 channels) the viewer receives 44104
+frames/s, matching the 44.1 kHz source, instead of scrambled samples with LFE mixed into
+voices.
+
 Remaining work:
 
 - A/V sync: the audio path has an 80 ms jitter target plus the AudioTrack buffer, while

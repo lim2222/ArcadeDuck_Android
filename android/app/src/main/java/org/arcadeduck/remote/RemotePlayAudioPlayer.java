@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit;
  */
 final class RemotePlayAudioPlayer {
     private static final String TAG = "RemotePlayAudio";
-    private static final int TARGET_BUFFER_MS = 80;
+    private static final int TARGET_BUFFER_MS = 40;
     private static final int MAX_BUFFER_MS = 400;
 
     private final LinkedBlockingQueue<byte[]> mQueue = new LinkedBlockingQueue<>();
@@ -34,7 +34,7 @@ final class RemotePlayAudioPlayer {
         mSampleRate = (sampleRate > 0) ? sampleRate : 44100;
         final int minBuffer =
             AudioTrack.getMinBufferSize(mSampleRate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
-        final int bufferSize = Math.max(minBuffer, mSampleRate / 8 * 4);
+        final int bufferSize = Math.max(minBuffer, 1024);
 
         mTrack = new AudioTrack.Builder()
                       .setAudioAttributes(new AudioAttributes.Builder()
@@ -63,7 +63,8 @@ final class RemotePlayAudioPlayer {
         mRunning = true;
         mThread = new Thread(this::run, "RemotePlayAudioOut");
         mThread.start();
-        Log.i(TAG, "Audio playback started at " + mSampleRate + " Hz");
+        Log.i(TAG, "Audio playback started at " + mSampleRate + " Hz (min buffer " + minBuffer + ", using " +
+                       bufferSize + " bytes)");
     }
 
     void stop() {
@@ -114,6 +115,7 @@ final class RemotePlayAudioPlayer {
 
         long statsStartNs = System.nanoTime();
         int statsPackets = 0;
+        long statsFrames = 0;
         double statsSumSquares = 0.0;
         long statsSamples = 0;
         int statsUnderruns = mTrack.getUnderrunCount();
@@ -151,17 +153,20 @@ final class RemotePlayAudioPlayer {
                 statsSamples++;
             }
             statsPackets++;
+            statsFrames += packet.length / 4;
 
             final long elapsed = System.nanoTime() - statsStartNs;
             if (elapsed >= 5_000_000_000L) {
                 final int underruns = mTrack.getUnderrunCount();
+                final double seconds = elapsed / 1_000_000_000.0;
                 final double rms = (statsSamples > 0) ? Math.sqrt(statsSumSquares / statsSamples) : 0.0;
                 Log.i(TAG, String.format(java.util.Locale.ROOT,
-                                         "stats: packets=%d rms=%.0f underruns=+%d (total %d) buffered=%d ms",
-                                         statsPackets, rms, underruns - statsUnderruns, underruns,
-                                         mQueuedBytes / 4 * 1000 / mSampleRate));
+                                         "stats: packets=%d frames=%.0f/s rms=%.0f underruns=+%d (total %d) buffered=%d ms",
+                                         statsPackets, statsFrames / seconds, rms, underruns - statsUnderruns,
+                                         underruns, mQueuedBytes / 4 * 1000 / mSampleRate));
                 statsStartNs = System.nanoTime();
                 statsPackets = 0;
+                statsFrames = 0;
                 statsSumSquares = 0.0;
                 statsSamples = 0;
                 statsUnderruns = underruns;

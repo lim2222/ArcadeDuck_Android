@@ -1462,9 +1462,9 @@ bool IsAudioCaptureEnabled()
   return s_audio_capture_enabled.load(std::memory_order_relaxed);
 }
 
-void PushAudioFrames(const s16* samples, u32 frames, u32 sample_rate)
+void PushAudioFrames(const s16* samples, u32 frames, u32 channels, u32 sample_rate)
 {
-  if (!samples || frames == 0 || !s_audio_capture_enabled.load(std::memory_order_relaxed))
+  if (!samples || frames == 0 || channels == 0 || !s_audio_capture_enabled.load(std::memory_order_relaxed))
     return;
 
   std::lock_guard lock(s_audio_mutex);
@@ -1475,7 +1475,7 @@ void PushAudioFrames(const s16* samples, u32 frames, u32 sample_rate)
 
   if (frames > AUDIO_RING_FRAMES)
   {
-    samples += static_cast<size_t>(frames - AUDIO_RING_FRAMES) * 2;
+    samples += static_cast<size_t>(frames - AUDIO_RING_FRAMES) * channels;
     frames = AUDIO_RING_FRAMES;
   }
 
@@ -1491,8 +1491,9 @@ void PushAudioFrames(const s16* samples, u32 frames, u32 sample_rate)
   for (u32 i = 0; i < frames; i++)
   {
     const u32 pos = (s_audio_write_pos + i) % AUDIO_RING_FRAMES;
-    s_audio_ring[static_cast<size_t>(pos) * 2] = samples[i * 2];
-    s_audio_ring[static_cast<size_t>(pos) * 2 + 1] = samples[i * 2 + 1];
+    const s16* const frame = samples + static_cast<size_t>(i) * channels;
+    s_audio_ring[static_cast<size_t>(pos) * 2] = frame[0];
+    s_audio_ring[static_cast<size_t>(pos) * 2 + 1] = (channels >= 2) ? frame[1] : frame[0];
   }
   s_audio_write_pos = (s_audio_write_pos + frames) % AUDIO_RING_FRAMES;
   s_audio_buffered_frames += frames;
