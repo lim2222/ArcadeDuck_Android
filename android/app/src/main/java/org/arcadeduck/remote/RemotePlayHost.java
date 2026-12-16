@@ -85,7 +85,6 @@ public final class RemotePlayHost {
     private int mVideoFrameNumber;
     private int mVideoSequence;
     private int mAudioSequence;
-    private final byte[] mVideoPacket = new byte[RemotePlayProtocol.MAX_UDP_PAYLOAD + 64];
 
     private RemotePlayHost() {}
 

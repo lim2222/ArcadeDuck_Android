@@ -1303,20 +1303,6 @@ bool SetCaptureSurface(void* native_window, u32 width, u32 height)
 #endif
 }
 
-bool IsCaptureSurfaceActive()
-{
-#ifdef __ANDROID__
-  const std::shared_ptr<SurfaceCaptureState> state = GetSurfaceCapture();
-  if (!state)
-    return false;
-
-  std::lock_guard lock(state->mutex);
-  return state->active;
-#else
-  return false;
-#endif
-}
-
 void SetVulkanRendererActive(bool active, bool supports_hardware_buffer)
 {
   s_vulkan_hardware_buffer_supported.store(supports_hardware_buffer, std::memory_order_release);
@@ -1455,11 +1441,6 @@ void SetAudioCaptureEnabled(bool enabled)
   s_audio_write_pos = 0;
   s_audio_buffered_frames = 0;
   s_audio_cv.notify_all();
-}
-
-bool IsAudioCaptureEnabled()
-{
-  return s_audio_capture_enabled.load(std::memory_order_relaxed);
 }
 
 void PushAudioFrames(const s16* samples, u32 frames, u32 channels, u32 sample_rate)

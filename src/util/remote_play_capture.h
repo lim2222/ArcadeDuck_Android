@@ -46,7 +46,6 @@ bool PushCapturedFrame(const u8* pixels, u32 stride, CapturedPixelFormat format,
 /// Returns false when the EGL handoff could not be set up, in which case the readback path
 /// should be used instead.
 bool SetCaptureSurface(void* native_window, u32 width, u32 height);
-bool IsCaptureSurfaceActive();
 
 // --- Vulkan GPU handoff ---
 
@@ -75,7 +74,6 @@ u32 GetVulkanCaptureGeneration();
 
 /// Enables or disables tapping the host audio output for Remote Play.
 void SetAudioCaptureEnabled(bool enabled);
-bool IsAudioCaptureEnabled();
 
 /// Called from the audio output callback with interleaved frames. Only the first two
 /// channels are kept, so surround expansion cannot scramble the stereo stream.

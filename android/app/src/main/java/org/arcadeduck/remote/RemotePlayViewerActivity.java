@@ -24,7 +24,6 @@ import android.widget.FrameLayout;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
-import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -1223,17 +1222,6 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
             return true;
         }
         return super.onGenericMotionEvent(event);
-    }
-
-    private Button button(String label) {
-        final Button button = new Button(this);
-        button.setText(label);
-        final LinearLayout.LayoutParams params =
-            new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
-                                          LinearLayout.LayoutParams.WRAP_CONTENT);
-        params.rightMargin = dp(8);
-        button.setLayoutParams(params);
-        return button;
     }
 
     private int dp(int value) {
