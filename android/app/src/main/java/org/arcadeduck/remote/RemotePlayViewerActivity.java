@@ -67,7 +67,7 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
     private NsdManager.DiscoveryListener mDiscoveryListener;
     private LinearLayout mHostList;
     private TextView mStatus;
-    private ScrollView mListScroll;
+    private TextView mHint;
     private FrameLayout mVideoContainer;
     private AspectSurfaceView mVideoView;
     private int mStreamWidth;
@@ -132,34 +132,10 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        final LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(20), dp(24), dp(20), dp(20));
-        root.setBackgroundColor(0xFF101217);
-
         final FrameLayout outer = new FrameLayout(this);
+        outer.setBackgroundColor(0xFF101217);
 
-        root.addView(text("Remote Play Viewer", 24.0f, 0xFFFFFFFF));
-        mStatus = text("Scanning for hosts…", 14.0f, 0xFFB8C4D8);
-        mStatus.setPadding(0, dp(8), 0, dp(12));
-        root.addView(mStatus);
-
-        final LinearLayout actions = new LinearLayout(this);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        final Button scan = button("Scan");
-        scan.setOnClickListener(v -> restartDiscovery());
-        actions.addView(scan);
-        final Button manual = button("Manual connect");
-        manual.setOnClickListener(v -> showManualConnectDialog());
-        actions.addView(manual);
-        final Button disconnect = button("Disconnect");
-        disconnect.setOnClickListener(v -> {
-            closeSocket();
-            mStatus.setText("Disconnected");
-        });
-        actions.addView(disconnect);
-        root.addView(actions);
-
+        // The video owns the whole screen; the touch overlay sits on top of it.
         mVideoContainer = new FrameLayout(this);
         mVideoContainer.setVisibility(View.GONE);
         mVideoView = new AspectSurfaceView(this);
@@ -179,15 +155,18 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
             mTouchControls,
             new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                                          FrameLayout.LayoutParams.MATCH_PARENT));
+        outer.addView(mVideoContainer, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                                                                    FrameLayout.LayoutParams.MATCH_PARENT));
 
-        root.addView(mVideoContainer,
-                     new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
+        mHint = text("Swipe from the left edge to connect", 16.0f, 0xFFB8C4D8);
+        mHint.setGravity(Gravity.CENTER);
+        outer.addView(mHint, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                                                         FrameLayout.LayoutParams.WRAP_CONTENT,
+                                                         Gravity.CENTER));
 
-        // Swiping in from the left edge opens the controls menu, like the host's in-game menu.
-        // It lives on the outer frame so the gesture starts at the screen edge, and it is only
-        // shown while the video is.
+        // Swiping in from the left edge opens the side menu. Every action lives there, so the
+        // game picture can use the whole screen.
         mEdgeSwipeZone = new View(this);
-        mEdgeSwipeZone.setVisibility(View.GONE);
         mEdgeSwipeZone.setOnTouchListener(this::handleEdgeSwipe);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             // Without this the system back gesture takes the left edge on gesture navigation.
@@ -202,15 +181,6 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
                        new FrameLayout.LayoutParams(dp(24), FrameLayout.LayoutParams.MATCH_PARENT,
                                                     Gravity.START | Gravity.TOP));
 
-        mListScroll = new ScrollView(this);
-        mHostList = new LinearLayout(this);
-        mHostList.setOrientation(LinearLayout.VERTICAL);
-        mHostList.setPadding(0, dp(12), 0, dp(12));
-        mListScroll.addView(mHostList);
-        root.addView(mListScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
-
-        outer.addView(root, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
-                                                         FrameLayout.LayoutParams.MATCH_PARENT));
         buildControlMenu(outer);
         setContentView(outer);
         LocalNetworkPermission.request(this, 1);
@@ -494,7 +464,7 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
                         runOnUiThread(() -> {
                             mStatus.setText(viewerP2 ? "Connected as player 2" : "Connected as player 1");
                             setVideoVisible(true);
-                            mListScroll.setVisibility(View.GONE);
+                            closeControlMenu();
                         });
                     } else if (RemotePlayProtocol.MSG_PONG.equals(type)) {
                         final long sent = message.optLong("ts", 0);
@@ -528,7 +498,6 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
                         runOnUiThread(() -> {
                             mStatus.setText(describeBye(reason));
                             setVideoVisible(false);
-                            mListScroll.setVisibility(View.VISIBLE);
                             mStreamWidth = 0;
                             mStreamHeight = 0;
                         });
@@ -890,7 +859,33 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         mMenuPanel.addView(scroll,
                            new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
-        content.addView(text("Controls", 24.0f, 0xFFFFFFFF));
+        content.addView(text("Remote Play", 24.0f, 0xFFFFFFFF));
+
+        mStatus = text("Scanning for hosts…", 14.0f, 0xFFB8C4D8);
+        mStatus.setPadding(0, dp(4), 0, dp(8));
+        content.addView(mStatus);
+
+        final TextView scan = menuAction("Scan");
+        scan.setOnClickListener(v -> restartDiscovery());
+        content.addView(scan, menuParams());
+
+        // Discovered hosts; tapping one asks for its pairing code.
+        mHostList = new LinearLayout(this);
+        mHostList.setOrientation(LinearLayout.VERTICAL);
+        mHostList.setPadding(0, dp(4), 0, dp(4));
+        content.addView(mHostList);
+
+        final TextView manual = menuAction("Manual connect");
+        manual.setOnClickListener(v -> showManualConnectDialog());
+        content.addView(manual, menuParams());
+
+        final TextView disconnect = menuAction("Disconnect");
+        disconnect.setOnClickListener(v -> {
+            closeSocket();
+            setVideoVisible(false);
+            mStatus.setText("Disconnected");
+        });
+        content.addView(disconnect, menuParams());
 
         final TextView controllerTitle = text("Controller type", 14.0f, 0xFFB8C4D8);
         controllerTitle.setPadding(0, dp(16), 0, 0);
@@ -943,8 +938,8 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
 
     private void setVideoVisible(boolean visible) {
         mVideoContainer.setVisibility(visible ? View.VISIBLE : View.GONE);
-        if (mEdgeSwipeZone != null)
-            mEdgeSwipeZone.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (mHint != null)
+            mHint.setVisibility(visible ? View.GONE : View.VISIBLE);
     }
 
     private void openControlMenu() {
