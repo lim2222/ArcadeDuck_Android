@@ -15,6 +15,8 @@ import org.arcadeduck.NativeBridge;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.HashMap;
+import java.util.Map;
 
 /** H.264 encoder fed by the NV12 frames captured from the GL renderer. */
 public final class RemotePlayVideoEncoder {
@@ -32,7 +34,14 @@ public final class RemotePlayVideoEncoder {
     private int mWidth;
     private int mHeight;
     private ByteBuffer mFrameBuffer;
-    private final long[] mFrameInfo = new long[3];
+    private final long[] mFrameInfo = new long[4];
+    private final Map<Long, long[]> mPendingFrames = new HashMap<>();
+    private long mStatsStartNs;
+    private long mStatsBytes;
+    private long mStatsEncodeNs;
+    private long mStatsMaxEncodeNs;
+    private long mStatsCaptureUs;
+    private int mStatsFrames;
 
     public boolean start(int width, int height, int bitrate, int frameRate, Listener listener) {
         stop();
@@ -48,6 +57,10 @@ public final class RemotePlayVideoEncoder {
                               MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR);
             format.setInteger(MediaFormat.KEY_LATENCY, 1);
             format.setInteger(MediaFormat.KEY_PRIORITY, 0);
+            format.setInteger(MediaFormat.KEY_OPERATING_RATE, frameRate);
+            format.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q)
+                format.setInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES, 1);
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R)
                 format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
 
@@ -58,6 +71,7 @@ public final class RemotePlayVideoEncoder {
             mWidth = width;
             mHeight = height;
             mFrameBuffer = ByteBuffer.allocateDirect(width * height * 3 / 2);
+            mStatsStartNs = System.nanoTime();
 
             NativeBridge.setRemotePlayCaptureEnabled(true, width, height);
             mRunning = true;
@@ -125,13 +139,13 @@ public final class RemotePlayVideoEncoder {
         while (mRunning) {
             final int size = NativeBridge.pollRemoteVideo(mFrameBuffer, mFrameInfo, 100);
             if (size > 0)
-                queueFrame(codec, size, mFrameInfo[2]);
+                queueFrame(codec, size, mFrameInfo[2], mFrameInfo[3]);
 
             drainOnce(codec, listener);
         }
     }
 
-    private void queueFrame(MediaCodec codec, int size, long presentationTimeUs) {
+    private void queueFrame(MediaCodec codec, int size, long presentationTimeUs, long captureUs) {
         final int index = codec.dequeueInputBuffer(10000);
         if (index < 0)
             return;
@@ -151,6 +165,7 @@ public final class RemotePlayVideoEncoder {
         }
 
         codec.queueInputBuffer(index, 0, size, presentationTimeUs, 0);
+        mPendingFrames.put(presentationTimeUs, new long[]{System.nanoTime(), captureUs});
     }
 
     private static void copyNv12ToImage(ByteBuffer nv12, Image image, int width, int height) {
@@ -198,12 +213,41 @@ public final class RemotePlayVideoEncoder {
         if (index < 0)
             return;
 
+        final boolean codecConfig = (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0;
         final ByteBuffer buffer = codec.getOutputBuffer(index);
         if (buffer != null && info.size > 0 && listener != null) {
             final boolean keyFrame = (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
-            final boolean codecConfig = (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0;
             listener.onAccessUnit(buffer, info.offset, info.size, info.presentationTimeUs, keyFrame, codecConfig);
         }
         codec.releaseOutputBuffer(index, false);
+
+        final long[] pending = mPendingFrames.remove(info.presentationTimeUs);
+        if (pending != null && !codecConfig) {
+            final long encodeNs = System.nanoTime() - pending[0];
+            mStatsFrames++;
+            mStatsBytes += info.size;
+            mStatsEncodeNs += encodeNs;
+            mStatsMaxEncodeNs = Math.max(mStatsMaxEncodeNs, encodeNs);
+            mStatsCaptureUs += pending[1];
+            if (mStatsFrames >= 60)
+                logStats();
+        }
+    }
+
+    private void logStats() {
+        final long elapsedNs = Math.max(1, System.nanoTime() - mStatsStartNs);
+        final double seconds = elapsedNs / 1_000_000_000.0;
+        final double fps = mStatsFrames / seconds;
+        final double kbps = (mStatsBytes * 8.0 / 1000.0) / seconds;
+        Log.i(TAG, String.format(java.util.Locale.ROOT,
+                                 "stats: fps=%.1f kbps=%.0f enc=%.1f/%.1f ms cap=%.1f ms", fps, kbps,
+                                 mStatsEncodeNs / 1_000_000.0 / mStatsFrames,
+                                 mStatsMaxEncodeNs / 1_000_000.0, mStatsCaptureUs / 1000.0 / mStatsFrames));
+        mStatsStartNs = System.nanoTime();
+        mStatsFrames = 0;
+        mStatsBytes = 0;
+        mStatsEncodeNs = 0;
+        mStatsMaxEncodeNs = 0;
+        mStatsCaptureUs = 0;
     }
 }

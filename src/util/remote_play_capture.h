@@ -18,7 +18,7 @@ bool IsCaptureEnabled();
 /// Copies the newest captured NV12 frame. info receives the timestamp in microseconds.
 /// Returns the number of bytes written, or 0 on timeout.
 u32 PollVideoFrame(u8* buffer, u32 buffer_size, u32* width, u32* height, u64* timestamp_us,
-                   u32 timeout_ms);
+                   u32* capture_us, u32 timeout_ms);
 
 /// Called by OpenGLDevice::EndPresent() before the main surface is swapped.
 void CaptureOpenGLFrame(OpenGLContext* context, u32 source_width, u32 source_height);

@@ -204,20 +204,22 @@ static jint JNI_pollRemoteVideo(JNIEnv* env, jclass clazz, jobject buffer, jlong
 {
   u8* const dst = static_cast<u8*>(env->GetDirectBufferAddress(buffer));
   const jlong capacity = env->GetDirectBufferCapacity(buffer);
-  if (!dst || capacity <= 0 || !info || env->GetArrayLength(info) < 3)
+  if (!dst || capacity <= 0 || !info || env->GetArrayLength(info) < 4)
     return 0;
 
   u32 width = 0;
   u32 height = 0;
   u64 timestamp_us = 0;
+  u32 capture_us = 0;
   const u32 size = RemotePlay::PollVideoFrame(dst, static_cast<u32>(capacity), &width, &height,
-                                             &timestamp_us, static_cast<u32>(std::max<jint>(timeout_ms, 0)));
+                                             &timestamp_us, &capture_us,
+                                             static_cast<u32>(std::max<jint>(timeout_ms, 0)));
   if (size == 0)
     return 0;
 
-  const jlong values[3] = {static_cast<jlong>(width), static_cast<jlong>(height),
-                           static_cast<jlong>(timestamp_us)};
-  env->SetLongArrayRegion(info, 0, 3, values);
+  const jlong values[4] = {static_cast<jlong>(width), static_cast<jlong>(height),
+                           static_cast<jlong>(timestamp_us), static_cast<jlong>(capture_us)};
+  env->SetLongArrayRegion(info, 0, 4, values);
   return static_cast<jint>(size);
 }
 

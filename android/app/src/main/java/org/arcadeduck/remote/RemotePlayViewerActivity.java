@@ -13,6 +13,7 @@ import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.Surface;
@@ -39,7 +40,10 @@ import java.net.InetAddress;
 import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /** Discovers a Remote Play host, receives its H.264 stream and shows player 2's picture. */
@@ -80,6 +84,18 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
     private volatile boolean mResetAssembly;
     private byte[][] mAssemblyData;
     private boolean[] mAssemblyReceived;
+
+    // Latency / loss statistics.
+    private final Map<Long, Long> mDecodeStartNs = new HashMap<>();
+    private int mLastVideoSequence;
+    private int mLostFragments;
+    private int mReceivedFragmentsTotal;
+    private int mStatsFrames;
+    private long mStatsDecodeNs;
+    private long mStatsStartNs;
+    private volatile long mRttMs = -1;
+    private Thread mPingThread;
+    private volatile boolean mPingRunning;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -346,6 +362,33 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
                 writer.write('\n');
                 writer.flush();
 
+                mPingRunning = true;
+                mPingThread = new Thread(() -> {
+                    while (mPingRunning) {
+                        try {
+                            Thread.sleep(1000);
+                        } catch (InterruptedException e) {
+                            break;
+                        }
+                        synchronized (mControlLock) {
+                            if (mControlWriter == null)
+                                break;
+                            try {
+                                final long now = SystemClock.elapsedRealtime();
+                                mControlWriter.write(new JSONObject()
+                                                         .put("t", RemotePlayProtocol.MSG_PING)
+                                                         .put("ts", now)
+                                                         .toString());
+                                mControlWriter.write('\n');
+                                mControlWriter.flush();
+                            } catch (Exception e) {
+                                break;
+                            }
+                        }
+                    }
+                }, "RemotePlayPing");
+                mPingThread.start();
+
                 final BufferedReader reader =
                     new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
                 String line;
@@ -359,6 +402,10 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
                             mVideoContainer.setVisibility(View.VISIBLE);
                             mListScroll.setVisibility(View.GONE);
                         });
+                    } else if (RemotePlayProtocol.MSG_PONG.equals(type)) {
+                        final long sent = message.optLong("ts", 0);
+                        if (sent > 0)
+                            mRttMs = SystemClock.elapsedRealtime() - sent;
                     } else if ("stream".equals(type)) {
                         final int width = message.optInt("width", 1280);
                         final int height = message.optInt("height", 720);
@@ -418,6 +465,7 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         }
 
         mWaitForKeyframe = true;
+        mStatsStartNs = System.nanoTime();
         mVideoRunning = true;
         mVideoThread = new Thread(this::receiveVideo, "RemotePlayDecode");
         mVideoThread.start();
@@ -472,6 +520,12 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
             final RemotePlayProtocol.VideoHeader header = RemotePlayProtocol.decodeVideoHeader(frame);
             if (header == null)
                 continue;
+
+            if (mLastVideoSequence != 0 && header.sequence > mLastVideoSequence + 1)
+                mLostFragments += header.sequence - mLastVideoSequence - 1;
+            mLastVideoSequence = header.sequence;
+            mReceivedFragmentsTotal++;
+
             if (header.frameNumber != mAssemblyFrame)
                 beginAssembly(header);
 
@@ -508,13 +562,15 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
                 }
                 mAssemblyFrame = -1;
 
+                final long presentationTimeUs = mAssemblyTimestampMs * 1000L;
                 final int index = mDecoder.dequeueInputBuffer(5000);
                 if (index >= 0) {
                     final ByteBuffer input = mDecoder.getInputBuffer(index);
                     if (input != null) {
                         input.clear();
                         input.put(accessUnit);
-                        mDecoder.queueInputBuffer(index, 0, accessUnit.length, mAssemblyTimestampMs * 1000L, 0);
+                        mDecoder.queueInputBuffer(index, 0, accessUnit.length, presentationTimeUs, 0);
+                        mDecodeStartNs.put(presentationTimeUs, System.nanoTime());
                     }
                 }
 
@@ -523,6 +579,14 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
                     if (output < 0)
                         break;
                     mDecoder.releaseOutputBuffer(output, true);
+
+                    final Long decodeStart = mDecodeStartNs.remove(info.presentationTimeUs);
+                    if (decodeStart != null) {
+                        mStatsFrames++;
+                        mStatsDecodeNs += System.nanoTime() - decodeStart;
+                        if (mStatsFrames >= 60)
+                            logViewerStats();
+                    }
                 }
             }
         }
@@ -540,6 +604,22 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         mReceivedFragments = 0;
         mAssemblyData = new byte[mAssemblyCount][];
         mAssemblyReceived = new boolean[mAssemblyCount];
+    }
+
+    private void logViewerStats() {
+        final long elapsed = Math.max(1, System.nanoTime() - mStatsStartNs);
+        final double seconds = elapsed / 1_000_000_000.0;
+        final double fps = mStatsFrames / seconds;
+        final double decodeMs = mStatsDecodeNs / 1_000_000.0 / Math.max(1, mStatsFrames);
+        final int totalFragments = mReceivedFragmentsTotal + mLostFragments;
+        final double loss = totalFragments > 0 ? (100.0 * mLostFragments / totalFragments) : 0.0;
+        Log.i(TAG, String.format(Locale.ROOT, "stats: fps=%.1f dec=%.1f ms rtt=%d ms loss=%.1f%%", fps,
+                                 decodeMs, mRttMs, loss));
+        mStatsStartNs = System.nanoTime();
+        mStatsFrames = 0;
+        mStatsDecodeNs = 0;
+        mLostFragments = 0;
+        mReceivedFragmentsTotal = 0;
     }
 
     private int totalSize() {
@@ -578,6 +658,11 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
 
     private void closeSocket() {
         mConnected = false;
+        mPingRunning = false;
+        if (mPingThread != null) {
+            mPingThread.interrupt();
+            mPingThread = null;
+        }
         stopVideo();
 
         final Socket socket;

@@ -40,6 +40,7 @@ u32 s_frame_height = 720;
 u32 s_frame_sequence = 0;
 u32 s_polled_sequence = 0;
 u64 s_frame_timestamp_us = 0;
+u32 s_frame_capture_us = 0;
 
 u64 NowMicroseconds()
 {
@@ -225,7 +226,7 @@ bool IsCaptureEnabled()
 }
 
 u32 PollVideoFrame(u8* buffer, u32 buffer_size, u32* width, u32* height, u64* timestamp_us,
-                   u32 timeout_ms)
+                   u32* capture_us, u32 timeout_ms)
 {
 #ifdef __ANDROID__
   if (!buffer)
@@ -249,6 +250,8 @@ u32 PollVideoFrame(u8* buffer, u32 buffer_size, u32* width, u32* height, u64* ti
     *height = s_frame_height;
   if (timestamp_us)
     *timestamp_us = s_frame_timestamp_us;
+  if (capture_us)
+    *capture_us = s_frame_capture_us;
   s_polled_sequence = s_frame_sequence;
   return size;
 #else
@@ -257,6 +260,7 @@ u32 PollVideoFrame(u8* buffer, u32 buffer_size, u32* width, u32* height, u64* ti
   (void)width;
   (void)height;
   (void)timestamp_us;
+  (void)capture_us;
   (void)timeout_ms;
   return 0;
 #endif
@@ -269,6 +273,7 @@ void CaptureOpenGLFrame(OpenGLContext* context, u32 source_width, u32 source_hei
     return;
 
   std::unique_lock lock(s_frame_mutex);
+  const u64 capture_start_us = NowMicroseconds();
   const u32 target_width = s_capture_width.load();
   const u32 target_height = s_capture_height.load();
 
@@ -329,6 +334,7 @@ void CaptureOpenGLFrame(OpenGLContext* context, u32 source_width, u32 source_hei
   s_frame_width = target_width;
   s_frame_height = target_height;
   s_frame_timestamp_us = NowMicroseconds();
+  s_frame_capture_us = static_cast<u32>(s_frame_timestamp_us - capture_start_us);
   s_frame_sequence++;
 
   lock.unlock();
