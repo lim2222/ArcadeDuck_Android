@@ -2801,12 +2801,19 @@ void VulkanDevice::CaptureRemotePlayFrame(VkCommandBuffer cmdbuf)
 
   if (RemotePlay::IsVulkanCaptureActive())
   {
-    // The buffer handed out for this command buffer three frames ago is GPU-complete now:
-    // BeginCommandBuffer() has already waited for its fence before the slot was reused.
-    if (rp.pending_slots[frame_index] >= 0)
+    // Hand finished buffers to the capture thread as soon as their GPU work is done, instead
+    // of always waiting NUM_COMMAND_BUFFERS frames. The fence for the current index has just
+    // been reset, and BeginCommandBuffer() already waited for its previous submission.
+    for (u32 i = 0; i < NUM_COMMAND_BUFFERS; i++)
     {
-      RemotePlay::SubmitVulkanCaptureBuffer(rp.pending_slots[frame_index], rp.pending_timestamps[frame_index]);
-      rp.pending_slots[frame_index] = -1;
+      if (rp.pending_slots[i] < 0)
+        continue;
+
+      if (i == frame_index || vkGetFenceStatus(m_device, m_frame_resources[i].fence) == VK_SUCCESS)
+      {
+        RemotePlay::SubmitVulkanCaptureBuffer(rp.pending_slots[i], rp.pending_timestamps[i]);
+        rp.pending_slots[i] = -1;
+      }
     }
 
     CaptureVulkanRemotePlayFrame(cmdbuf);

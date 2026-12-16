@@ -186,13 +186,16 @@ Hardware buffer handoff (preferred, used when the device supports it):
   blit and copy did not), while the 3D engine path works.
 - The buffer pool lives for the process lifetime, so cached `VkImage`s can never outlive
   their buffers.
+- A buffer is handed to the capture thread as soon as its Vulkan fence signals (queried
+  every frame) instead of after a fixed three-frame delay, which keeps the end-to-end
+  latency low.
 
 Measured on the NX809J host with the M2007J3SG viewer over Wi-Fi, 720 stream size:
 
 ```text
 OpenGL renderer (shared GL capture):  cap = 2.3 ms, 60 fps, ~4.7 Mbps, viewer 0% loss
 Vulkan renderer (AHB handoff):        draw+swap+fence ~2.5 ms, 60 fps, ~4.7 Mbps,
-                                     viewer ~60 fps, 0% loss, RTT 6-10 ms, dec ~60 ms
+                                     viewer ~60 fps, 0% loss, RTT 6-10 ms, dec ~17 ms
 ```
 
 The host picture stayed correct in both cases, and rotation recreated the capture target
