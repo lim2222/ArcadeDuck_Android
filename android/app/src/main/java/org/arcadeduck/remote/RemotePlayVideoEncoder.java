@@ -47,25 +47,19 @@ public final class RemotePlayVideoEncoder {
         stop();
 
         try {
-            final MediaFormat format = MediaFormat.createVideoFormat(MIME_TYPE, width, height);
-            format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
-                              MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
-            format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
-            format.setInteger(MediaFormat.KEY_FRAME_RATE, frameRate);
-            format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
-            format.setInteger(MediaFormat.KEY_BITRATE_MODE,
-                              MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR);
-            format.setInteger(MediaFormat.KEY_LATENCY, 1);
-            format.setInteger(MediaFormat.KEY_PRIORITY, 0);
-            format.setInteger(MediaFormat.KEY_OPERATING_RATE, frameRate);
-            format.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q)
-                format.setInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES, 1);
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R)
-                format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
+            MediaFormat format = buildFormat(width, height, bitrate, frameRate, true);
 
             mCodec = MediaCodec.createEncoderByType(MIME_TYPE);
-            mCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            try {
+                mCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            } catch (MediaCodec.CodecException e) {
+                // Some encoders reject optional tuning keys (Error 0x80001001).
+                Log.w(TAG, "Encoder rejected the tuned format, retrying with defaults", e);
+                mCodec.release();
+                format = buildFormat(width, height, bitrate, frameRate, false);
+                mCodec = MediaCodec.createEncoderByType(MIME_TYPE);
+                mCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            }
             mCodec.start();
 
             mWidth = width;
@@ -85,6 +79,27 @@ public final class RemotePlayVideoEncoder {
             stop();
             return false;
         }
+    }
+
+    private static MediaFormat buildFormat(int width, int height, int bitrate, int frameRate, boolean tuned) {
+        final MediaFormat format = MediaFormat.createVideoFormat(MIME_TYPE, width, height);
+        format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
+                          MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
+        format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
+        format.setInteger(MediaFormat.KEY_FRAME_RATE, frameRate);
+        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
+        format.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR);
+        format.setInteger(MediaFormat.KEY_LATENCY, 1);
+        format.setInteger(MediaFormat.KEY_PRIORITY, 0);
+        if (tuned) {
+            format.setInteger(MediaFormat.KEY_OPERATING_RATE, frameRate);
+            format.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q)
+                format.setInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES, 1);
+        }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R)
+            format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
+        return format;
     }
 
     public void requestKeyFrame() {
