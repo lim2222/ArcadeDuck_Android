@@ -122,8 +122,11 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
     private LinearLayout mMenuPanel;
     private TextView mTouchSizeLabel;
     private TextView mHapticsButton;
+    private View mEdgeSwipeZone;
     private final java.util.List<TextView> mPresetButtons = new java.util.ArrayList<>();
     private boolean mPresetOverridden;
+    private float mEdgeSwipeStartX;
+    private float mEdgeSwipeStartY;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -133,6 +136,8 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(20), dp(24), dp(20), dp(20));
         root.setBackgroundColor(0xFF101217);
+
+        final FrameLayout outer = new FrameLayout(this);
 
         root.addView(text("Remote Play Viewer", 24.0f, 0xFFFFFFFF));
         mStatus = text("Scanning for hosts…", 14.0f, 0xFFB8C4D8);
@@ -175,19 +180,27 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
             new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                                          FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // Small overlay button so the controls menu stays reachable during play.
-        final Button controls = button("Controls");
-        controls.setOnClickListener(v -> openControlMenu());
-        final FrameLayout.LayoutParams controlsParams =
-            new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
-                                         FrameLayout.LayoutParams.WRAP_CONTENT,
-                                         Gravity.TOP | Gravity.END);
-        controlsParams.topMargin = dp(8);
-        controlsParams.rightMargin = dp(8);
-        mVideoContainer.addView(controls, controlsParams);
-
         root.addView(mVideoContainer,
                      new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
+
+        // Swiping in from the left edge opens the controls menu, like the host's in-game menu.
+        // It lives on the outer frame so the gesture starts at the screen edge, and it is only
+        // shown while the video is.
+        mEdgeSwipeZone = new View(this);
+        mEdgeSwipeZone.setVisibility(View.GONE);
+        mEdgeSwipeZone.setOnTouchListener(this::handleEdgeSwipe);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // Without this the system back gesture takes the left edge on gesture navigation.
+            mEdgeSwipeZone.addOnLayoutChangeListener(
+                (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+                    if (right > 0 && bottom > 0)
+                        v.setSystemGestureExclusionRects(java.util.Collections.singletonList(
+                            new android.graphics.Rect(0, 0, right, bottom)));
+                });
+        }
+        outer.addView(mEdgeSwipeZone,
+                       new FrameLayout.LayoutParams(dp(24), FrameLayout.LayoutParams.MATCH_PARENT,
+                                                    Gravity.START | Gravity.TOP));
 
         mListScroll = new ScrollView(this);
         mHostList = new LinearLayout(this);
@@ -196,7 +209,6 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         mListScroll.addView(mHostList);
         root.addView(mListScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
-        final FrameLayout outer = new FrameLayout(this);
         outer.addView(root, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                                                          FrameLayout.LayoutParams.MATCH_PARENT));
         buildControlMenu(outer);
@@ -481,7 +493,7 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
                         Log.i(TAG, "Host play-as-P2=" + hostP2 + ", viewer play-as-P2=" + viewerP2);
                         runOnUiThread(() -> {
                             mStatus.setText(viewerP2 ? "Connected as player 2" : "Connected as player 1");
-                            mVideoContainer.setVisibility(View.VISIBLE);
+                            setVideoVisible(true);
                             mListScroll.setVisibility(View.GONE);
                         });
                     } else if (RemotePlayProtocol.MSG_PONG.equals(type)) {
@@ -515,7 +527,7 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
                         stopVideo();
                         runOnUiThread(() -> {
                             mStatus.setText(describeBye(reason));
-                            mVideoContainer.setVisibility(View.GONE);
+                            setVideoVisible(false);
                             mListScroll.setVisibility(View.VISIBLE);
                             mStreamWidth = 0;
                             mStreamHeight = 0;
@@ -830,12 +842,11 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         TouchControlsView.CONTROLLER_TWIN_STICK, TouchControlsView.CONTROLLER_DPAD,
         TouchControlsView.CONTROLLER_DANCE_PAD,  TouchControlsView.CONTROLLER_LIGHTGUN,
         TouchControlsView.CONTROLLER_WHEEL,      TouchControlsView.CONTROLLER_DUALSHOCK,
-        TouchControlsView.CONTROLLER_CUSTOM,
     };
     private static final int[] CONTROLLER_PRESET_NAMES = {
-        R.string.controller_drum,       R.string.controller_stick, R.string.controller_twin_stick,
-        R.string.controller_dpad,       R.string.controller_dance_pad, R.string.controller_lightgun,
-        R.string.controller_wheel,      R.string.controller_ds, R.string.controller_custom,
+        R.string.controller_drum,  R.string.controller_stick, R.string.controller_twin_stick,
+        R.string.controller_dpad,  R.string.controller_dance_pad, R.string.controller_lightgun,
+        R.string.controller_wheel, R.string.controller_ds,
     };
 
     private LinearLayout.LayoutParams menuParams() {
@@ -930,6 +941,12 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
                                                                  FrameLayout.LayoutParams.MATCH_PARENT));
     }
 
+    private void setVideoVisible(boolean visible) {
+        mVideoContainer.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (mEdgeSwipeZone != null)
+            mEdgeSwipeZone.setVisibility(visible ? View.VISIBLE : View.GONE);
+    }
+
     private void openControlMenu() {
         if (mMenuOverlay == null || mMenuOverlay.getVisibility() == View.VISIBLE)
             return;
@@ -938,6 +955,25 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         final int panelWidth = mMenuPanel.getWidth() > 0 ? mMenuPanel.getWidth() : dp(300);
         mMenuPanel.setTranslationX(-panelWidth);
         mMenuPanel.animate().translationX(0.0f).setDuration(200).start();
+    }
+
+    /** Opens the controls menu when the touch starts at the left edge and moves right. */
+    private boolean handleEdgeSwipe(View view, MotionEvent event) {
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                mEdgeSwipeStartX = event.getX();
+                mEdgeSwipeStartY = event.getY();
+                return true;
+            case MotionEvent.ACTION_UP: {
+                final float dx = event.getX() - mEdgeSwipeStartX;
+                final float dy = event.getY() - mEdgeSwipeStartY;
+                if (dx > dp(40) && Math.abs(dy) < dp(80))
+                    openControlMenu();
+                return true;
+            }
+            default:
+                return true;
+        }
     }
 
     private void closeControlMenu() {
