@@ -29,13 +29,14 @@ public final class RemotePlayVideoEncoder {
     }
 
     private MediaCodec mCodec;
-    private Thread mThread;
+    private Thread mInputThread;
+    private Thread mOutputThread;
     private volatile boolean mRunning;
     private int mWidth;
     private int mHeight;
     private ByteBuffer mFrameBuffer;
     private final long[] mFrameInfo = new long[4];
-    private final Map<Long, long[]> mPendingFrames = new HashMap<>();
+    private final Map<Long, long[]> mPendingFrames = new java.util.concurrent.ConcurrentHashMap<>();
     private long mStatsStartNs;
     private long mStatsBytes;
     private long mStatsEncodeNs;
@@ -69,8 +70,10 @@ public final class RemotePlayVideoEncoder {
 
             NativeBridge.setRemotePlayCaptureEnabled(true, width, height);
             mRunning = true;
-            mThread = new Thread(() -> run(listener), "RemotePlayEncode");
-            mThread.start();
+            mInputThread = new Thread(this::runInput, "RemotePlayEncodeIn");
+            mOutputThread = new Thread(() -> runOutput(listener), "RemotePlayEncodeOut");
+            mInputThread.start();
+            mOutputThread.start();
             Log.i(TAG, "Encoder " + mCodec.getName() + " started: " + width + "x" + height + " @" + frameRate + " " +
                            bitrate + "bps");
             return true;
@@ -119,20 +122,24 @@ public final class RemotePlayVideoEncoder {
         mRunning = false;
         NativeBridge.setRemotePlayCaptureEnabled(false, mWidth, mHeight);
 
-        if (mThread != null) {
+        for (Thread thread : new Thread[]{mInputThread, mOutputThread}) {
+            if (thread == null)
+                continue;
             try {
-                mThread.join(2000);
+                thread.join(2000);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-            if (mThread.isAlive()) {
+            if (thread.isAlive()) {
                 // Do not release the codec under a thread that is still using it.
                 Log.e(TAG, "Encoder thread did not stop; leaving the codec allocated");
-                mThread = null;
+                mInputThread = null;
+                mOutputThread = null;
                 return;
             }
-            mThread = null;
         }
+        mInputThread = null;
+        mOutputThread = null;
 
         if (mCodec != null) {
             try {
@@ -146,7 +153,8 @@ public final class RemotePlayVideoEncoder {
         mFrameBuffer = null;
     }
 
-    private void run(Listener listener) {
+    /** Input thread: pull captured frames and feed the encoder. */
+    private void runInput() {
         final MediaCodec codec = mCodec;
         if (codec == null)
             return;
@@ -155,9 +163,17 @@ public final class RemotePlayVideoEncoder {
             final int size = NativeBridge.pollRemoteVideo(mFrameBuffer, mFrameInfo, 100);
             if (size > 0)
                 queueFrame(codec, size, mFrameInfo[2], mFrameInfo[3]);
-
-            drainOnce(codec, listener);
         }
+    }
+
+    /** Output thread: never let encoder output wait behind an input dequeue. */
+    private void runOutput(Listener listener) {
+        final MediaCodec codec = mCodec;
+        if (codec == null)
+            return;
+
+        while (mRunning)
+            drainOnce(codec, listener, 10000);
     }
 
     private void queueFrame(MediaCodec codec, int size, long presentationTimeUs, long captureUs) {
@@ -215,11 +231,11 @@ public final class RemotePlayVideoEncoder {
         }
     }
 
-    private void drainOnce(MediaCodec codec, Listener listener) {
+    private void drainOnce(MediaCodec codec, Listener listener, int timeoutUs) {
         final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         final int index;
         try {
-            index = codec.dequeueOutputBuffer(info, 0);
+            index = codec.dequeueOutputBuffer(info, timeoutUs);
         } catch (RuntimeException e) {
             Log.w(TAG, "dequeueOutputBuffer failed", e);
             return;
