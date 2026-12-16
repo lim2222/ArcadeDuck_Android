@@ -3173,7 +3173,7 @@ void VulkanDevice::CaptureVulkanRemotePlayFrame(VkCommandBuffer cmdbuf)
   VkRenderPassBeginInfo begin_info = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
   begin_info.renderPass = rp.ahb_render_pass;
   begin_info.framebuffer = ahb->framebuffer;
-  begin_info.renderArea = {{0, 0}, {RemotePlay::MAX_CAPTURE_DIMENSION, RemotePlay::MAX_CAPTURE_DIMENSION}};
+  begin_info.renderArea = {{0, 0}, {target_width, target_height}};
   begin_info.clearValueCount = 1;
   begin_info.pClearValues = &clear_value;
   vkCmdBeginRenderPass(cmdbuf, &begin_info, VK_SUBPASS_CONTENTS_INLINE);

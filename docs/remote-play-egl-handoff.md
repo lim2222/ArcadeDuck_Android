@@ -191,7 +191,8 @@ Measured on the NX809J host with the M2007J3SG viewer over Wi-Fi, 720 stream siz
 
 ```text
 OpenGL renderer (shared GL capture):  cap = 2.3 ms, 60 fps, ~4.7 Mbps, viewer 0% loss
-Vulkan renderer (AHB handoff):        ~45 fps, ~3.5-4.1 Mbps, viewer 0% loss
+Vulkan renderer (AHB handoff):        draw+swap+fence ~2.5 ms, 60 fps, ~4.7 Mbps,
+                                     viewer ~60 fps, 0% loss, RTT 6-10 ms, dec ~60 ms
 ```
 
 The host picture stayed correct in both cases, and rotation recreated the capture target
@@ -199,10 +200,12 @@ The host picture stayed correct in both cases, and rotation recreated the captur
 
 Remaining work:
 
-- The AHB path runs at ~45 fps instead of 60. The capture thread waits for its GL read
-  fence after every swap; deferring that wait to the next use of the slot should recover
-  the difference.
-- `cap` is reported as 0 ms in Java for the Vulkan paths; add timing if the numbers are
-  needed.
+- The GL read fence is still a CPU wait (about 1.8 ms), but it is now overlapped with the
+  next frame, so it does not limit throughput. A native fence FD
+  (`EGL_ANDROID_native_fence_sync` -> `VK_KHR_external_fence_fd`) would remove it entirely.
+- The Vulkan path records two passes (blit into an intermediate image, then a render pass
+  into the AHB). Sampling the swap chain image directly in the render pass would remove
+  the intermediate blit.
+- `cap` is reported as 0 ms in Java for the Vulkan paths; the native stats cover it.
 - Test the readback fallback on a device without AHB support after the
   `RecordSwapChainCapture()` refactor.

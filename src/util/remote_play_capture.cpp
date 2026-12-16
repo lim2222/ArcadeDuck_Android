@@ -710,7 +710,9 @@ bool ProduceSurfaceFrame(u32 source_width, u32 source_height)
 // cached by the renderer can never outlive their buffers.
 // -------------------------------------------------------------------------------------------------
 
-constexpr u32 VULKAN_CAPTURE_SLOT_COUNT = 3;
+// The Vulkan renderer holds a slot for NUM_COMMAND_BUFFERS frames before handing it to the
+// capture thread, which keeps it a little longer; leave headroom so no frame is dropped.
+constexpr u32 VULKAN_CAPTURE_SLOT_COUNT = 5;
 
 struct VulkanCaptureSlot
 {
@@ -885,10 +887,36 @@ void RunVulkanCaptureLoop(OpenGLContext* context)
   const bool program_ok =
     CreateVulkanCaptureProgram(&program, &vbo, &tex_location, &uv_scale_location, &flip_location);
 
+  // The read fence of the previous frame is waited on lazily, at the start of the next
+  // iteration: the GPU then has a whole frame time to finish sampling the buffer.
+  GLsync pending_fence = nullptr;
+  u32 pending_slot = 0;
+
   if (program_ok)
   {
+    u32 window_frames = 0;
+    u64 window_draw_us = 0;
+    u64 window_swap_us = 0;
+    u64 window_fence_us = 0;
+
     for (;;)
     {
+      if (pending_fence)
+      {
+        const u64 fence_start_us = NowMicroseconds();
+        const GLenum result = glClientWaitSync(pending_fence, GL_SYNC_FLUSH_COMMANDS_BIT, 1000000000ull);
+        const bool signaled = (result == GL_ALREADY_SIGNALED || result == GL_CONDITION_SATISFIED);
+        glDeleteSync(pending_fence);
+        pending_fence = nullptr;
+        window_fence_us += NowMicroseconds() - fence_start_us;
+
+        std::lock_guard lock(s_vulkan_mutex);
+        if (signaled)
+          s_vulkan_free_slots.push_back(pending_slot);
+        else
+          WARNING_LOG("Remote Play: GL read fence timed out, leaking a Vulkan capture slot");
+      }
+
       u32 slot;
       u64 timestamp_us;
       {
@@ -926,6 +954,7 @@ void RunVulkanCaptureLoop(OpenGLContext* context)
       const u32 target_width = s_capture_width.load();
       const u32 target_height = s_capture_height.load();
 
+      const u64 draw_start_us = NowMicroseconds();
       glBindFramebuffer(GL_FRAMEBUFFER, 0);
       glViewport(0, 0, static_cast<GLsizei>(target_width), static_cast<GLsizei>(target_height));
       glDisable(GL_SCISSOR_TEST);
@@ -962,28 +991,42 @@ void RunVulkanCaptureLoop(OpenGLContext* context)
       glBindBuffer(GL_ARRAY_BUFFER, 0);
       glBindTexture(GL_TEXTURE_EXTERNAL_OES, 0);
       glUseProgram(0);
+      const u64 draw_us = NowMicroseconds() - draw_start_us;
 
       context->SetPresentationTime(timestamp_us * 1000);
+      const u64 swap_start_us = NowMicroseconds();
       context->SwapBuffers();
+      const u64 swap_us = NowMicroseconds() - swap_start_us;
 
-      // Do not let Vulkan reuse the buffer before the GPU has finished sampling it.
-      const GLsync fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+      // Do not let Vulkan reuse the buffer before the GPU has finished sampling it; the
+      // wait itself is moved to the next iteration.
+      pending_fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
       glFlush();
-      bool releasable = true;
-      if (fence)
-      {
-        const GLenum result = glClientWaitSync(fence, GL_SYNC_FLUSH_COMMANDS_BIT, 1000000000ull);
-        releasable = (result == GL_ALREADY_SIGNALED || result == GL_CONDITION_SATISFIED);
-        glDeleteSync(fence);
-      }
-      if (!releasable)
-        WARNING_LOG("Remote Play: GL read fence timed out, leaking a Vulkan capture slot");
+      pending_slot = slot;
 
+      window_frames++;
+      window_draw_us += draw_us;
+      window_swap_us += swap_us;
+      if (window_frames >= 60)
+      {
+        const double count = static_cast<double>(window_frames);
+        INFO_LOG("Remote Play Vulkan stats: draw={:.2f} ms swap={:.2f} ms fence={:.2f} ms",
+                 static_cast<double>(window_draw_us) / 1000.0 / count,
+                 static_cast<double>(window_swap_us) / 1000.0 / count,
+                 static_cast<double>(window_fence_us) / 1000.0 / count);
+        window_frames = 0;
+        window_draw_us = 0;
+        window_swap_us = 0;
+        window_fence_us = 0;
+      }
+    }
+
+    if (pending_fence)
+    {
+      glClientWaitSync(pending_fence, GL_SYNC_FLUSH_COMMANDS_BIT, 1000000000ull);
+      glDeleteSync(pending_fence);
       std::lock_guard lock(s_vulkan_mutex);
-      if (releasable)
-        s_vulkan_free_slots.push_back(slot);
-      if (s_vulkan_stop)
-        break;
+      s_vulkan_free_slots.push_back(pending_slot);
     }
   }
 
