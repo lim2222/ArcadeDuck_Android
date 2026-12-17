@@ -93,12 +93,13 @@ Plugin. The Gradle wrapper is committed, so no Gradle installation is needed.
 
 ## Building from source (Android)
 
-1. Clone the repository (a short path such as `C:\ArcadeDuck` avoids Windows long-path
-   problems):
+1. Clone the repository:
 
    ```sh
-   git clone <repository> ArcadeDuck
+   git clone -b android-frontend https://github.com/lim2222/ArcadeDuck_Android.git
    ```
+
+   在 Windows 上请克隆到较短的路径（例如 `C:\`），避免长路径问题。
 
 2. Open the `android/` directory in Android Studio, or build from a terminal:
 
