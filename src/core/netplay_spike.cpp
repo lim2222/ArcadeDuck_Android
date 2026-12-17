@@ -69,6 +69,8 @@ bool s_initialized = false;
 
 std::map<u32, InputPollState> s_replay_frames;
 u32 s_replay_first_frame = 0;
+u32 s_replay_last_frame = 0;
+std::string s_replay_game_id;
 InputPollState s_last_replayed_state;
 bool s_replay_started = false;
 bool s_start_state_saved = false;
@@ -199,7 +201,18 @@ bool ParseInputFile(const std::string& path)
     char* p = line;
     while (*p == ' ' || *p == '\t')
       p++;
-    if (*p == '#' || *p == '\n' || *p == '\0')
+    if (*p == '#')
+    {
+      // The header carries the game the recording belongs to.
+      const char* const game = std::strstr(p, "game=");
+      if (game && s_replay_game_id.empty())
+      {
+        const char* const end = std::strchr(game + 5, ' ');
+        s_replay_game_id.assign(game + 5, end ? static_cast<size_t>(end - (game + 5)) : std::strlen(game + 5));
+      }
+      continue;
+    }
+    if (*p == '\n' || *p == '\0')
       continue;
 
     char* end = nullptr;
@@ -251,8 +264,9 @@ bool ParseInputFile(const std::string& path)
   }
 
   s_replay_first_frame = s_replay_frames.begin()->first;
-  INFO_LOG("Loaded {} input frames from '{}' (first frame {})", s_replay_frames.size(), path,
-           s_replay_first_frame);
+  s_replay_last_frame = s_replay_frames.rbegin()->first;
+  INFO_LOG("Loaded {} input frames from '{}' (frames {}-{})", s_replay_frames.size(), path,
+           s_replay_first_frame, s_replay_last_frame);
   return true;
 }
 
@@ -521,12 +535,19 @@ bool OnInputPoll(InputPollState* state)
 
   if (s_config.replay)
   {
-    if (frame < s_replay_first_frame)
+    if (frame < s_replay_first_frame || frame > s_replay_last_frame)
       return false;
 
     if (!s_replay_started)
     {
       s_replay_started = true;
+      if (!s_replay_game_id.empty() && s_replay_game_id != System::GetGameSerial())
+      {
+        ERROR_LOG("Netplay spike: recording is for '{}' but '{}' is running, replay disabled",
+                  s_replay_game_id, System::GetGameSerial());
+        s_config.replay = false;
+        return false;
+      }
       if (s_config.load_start_state)
         LoadStartState();
     }
