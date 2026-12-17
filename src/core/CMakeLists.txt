@@ -377,6 +377,8 @@ add_library(core
   sio0.h
   spu.cpp
   spu.h
+  netplay_session.cpp
+  netplay_session.h
   netplay_spike.cpp
   netplay_spike.h
   system.cpp

@@ -38,6 +38,7 @@ Licensed under the **GNU General Public License v3.0 only**, the same as ArcadeD
 - **Arcade peripherals**: control layouts for drums, guitar, dance pads, fishing reels, steering wheels and pedals, light guns, punch pads, mahjong panels and other cabinet controls.
 - **Audio**: AAudio output, volume/mute, surround expansion, time-stretch mode, buffer and latency targets, fast-forward volume and arcade gain.
 - **In-game menu**: resume, save/load state, controller preset and pad mode, analog toggle, stick as D-pad, Play As P2 for the touch overlay, OSD on/off, haptics, volume/mute and exit.
+- **Netplay (arcade only)**: two players over the local network, each phone running the game locally in lockstep and exchanging only pad input. Both players must use the same MAME ROM set version (identical ROM CRCs), the same core build and the same emulation settings.
 - **OSD**: performance statistics (FPS, speed, CPU/GPU, frame times, resolution, latency), top-left/top-right position and an on/off toggle.
 - **Hotkeys**: the extra in-game-menu button is configurable; the rest of the core hotkey list is not exposed in the Android UI yet.
 - **Other**: per-game settings saved as INI in the application folder, custom Vulkan driver management with crash protection, portrait/landscape layouts, and pause-on-background.
@@ -47,6 +48,26 @@ Licensed under the **GNU General Public License v3.0 only**, the same as ArcadeD
 This is the Android app shell for the native layer in `src/arcadeduck-android`. It hosts a
 `SurfaceView`, drives the JNI entry points in `libarcadeduck.so`, and provides a game library,
 settings and in-game menu backed by the native arcade database.
+
+## Netplay
+
+Netplay keeps two ArcadeDuck instances on the same emulated frame and exchanges only pad
+input, in the spirit of MAME's netplay: lockstep with a start-of-session state handover
+from the host and a periodic state CRC to detect desyncs.
+
+- **Arcade only.** PS1 games cannot netplay: disc images are matched by a whole-image
+  hash, and different dumps of the same game (or different cue sheets) would either be
+  refused or silently desync.
+- **Both players must use the same MAME ROM set version.** Arcade sets are identified by
+  their ROM CRCs, so a set built from a different MAME release usually contains different
+  ROMs even when the game still boots, which desyncs immediately. The session handshake
+  compares a compatibility signature (game id, ROM CRC digest, core build and a hash of
+  every emulation setting) and refuses mismatches with a message instead of desyncing.
+- Both phones need the same game in their library, the same BIOS files and the same
+  emulation settings. The handshake pins the deterministic profile (CPU mode, fastmem,
+  PGXP off, no overclock, no fast boot, default CD-ROM timing) and a fixed RTC.
+- Because both machines run the game, each player sees their own local picture and hears
+  their own local audio; only inputs travel over the network.
 
 ## Requirements
 

@@ -172,6 +172,42 @@ public final class NativeBridge {
     /** Sample rate of the audio currently being captured. */
     public static native int getRemotePlayAudioSampleRate();
 
+    // --- netplay ---
+
+    /** Starts the lockstep input exchange as player 1 or 2. */
+    public static native void netplayStart(int localPlayer);
+
+    public static native void netplayStop();
+
+    public static native boolean netplayIsActive();
+
+    public static native int netplayLocalPlayer();
+
+    /** Hands the peer's pad state for a frame to the emulation thread. */
+    public static native void netplayPushPeerInput(int frame, ByteBuffer data);
+
+    /** Pops the next local pad state to send. Returns its frame, or -1. */
+    public static native int netplayPollOutgoingInput(ByteBuffer data);
+
+    public static native void netplayPushPeerCRC(int frame, int crc);
+
+    /** Pops the next local state CRC. out receives {frame, crc}. */
+    public static native boolean netplayPollOutgoingCRC(int[] out);
+
+    /** Asks the emulation thread to save the current state at the next frame boundary. */
+    public static native boolean netplayRequestStateSave(String path);
+
+    public static native boolean netplayIsStateSaveComplete();
+
+    /** Asks the emulation thread to load a received state and join as player 1 or 2. */
+    public static native void netplayRequestStateLoad(String path, int localPlayer);
+
+    /** Lets a host held at the state-handover boundary continue. */
+    public static native void netplayReleaseStateHold();
+
+    /** Game id of the running arcade set, e.g. "taiko2". */
+    public static native String getRunningGameId();
+
     /** Selects whether the touch overlay acts as player 1 or player 2. */
     public static native void setTouchPlayer(int player);
 

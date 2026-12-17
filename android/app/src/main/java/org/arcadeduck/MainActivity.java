@@ -44,6 +44,7 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.window.OnBackInvokedDispatcher;
 import android.widget.ArrayAdapter;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -56,6 +57,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import org.arcadeduck.remote.LocalNetworkPermission;
+import org.arcadeduck.remote.NetplayPeer;
 import org.arcadeduck.remote.RemotePlayAudioStreamer;
 import org.arcadeduck.remote.RemotePlayHost;
 import org.arcadeduck.remote.RemotePlayVideoEncoder;
@@ -120,6 +122,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView mRemotePlaySizeButton;
     private RemotePlayVideoEncoder mVideoEncoder;
     private RemotePlayAudioStreamer mAudioStreamer;
+    private NetplayPeer mNetplayPeer;
     private final Vibrator[] mGamepadVibrators = new Vibrator[2];
     private final int[] mLastRumbleAmplitude = {-1, -1};
     private final long[] mLastRumbleTime = {0, 0};
@@ -418,6 +421,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void toggleRemotePlay() {
         if (RemotePlayHost.getInstance().isRunning()) {
             stopRemotePlay();
+            stopNetplay();
             return;
         }
 
@@ -601,6 +605,88 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             return;
         mVideoEncoder.stop();
         mVideoEncoder = null;
+    }
+
+    private java.io.File getNetplayStateFile() {
+        return new java.io.File(getCacheDir(), "netplay-state.sav");
+    }
+
+    private TextView addMenuTextAction(LinearLayout parent, String label, View.OnClickListener listener) {
+        final TextView button = makePill(label, false);
+        button.setMinWidth(dp(240));
+        button.setOnClickListener(listener);
+        final LinearLayout.LayoutParams params =
+            new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                                          LinearLayout.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(8);
+        parent.addView(button, params);
+        return button;
+    }
+
+    private NetplayPeer.Listener createNetplayListener() {
+        return new NetplayPeer.Listener() {
+            @Override
+            public void onNetplayStatus(String message) {
+                runOnUiThread(() -> {
+                    Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+                    handleOSDMessage(0, "netplay", message, 6.0f);
+                });
+            }
+
+            @Override
+            public void onNetplayStopped() {
+                runOnUiThread(() -> mNetplayPeer = null);
+            }
+        };
+    }
+
+    private void startNetplayHost() {
+        if (!sBooted) {
+            Toast.makeText(this, "Start a game first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        NativeBridge.setTouchPlayer(1);
+        if (mNetplayPeer == null)
+            mNetplayPeer = new NetplayPeer();
+        mNetplayPeer.startHost(getNetplayStateFile(), createNetplayListener());
+    }
+
+    private void showNetplayJoinDialog() {
+        if (!sBooted) {
+            Toast.makeText(this, "Start the same game first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        final EditText address = new EditText(this);
+        address.setHint("Host address");
+        final EditText code = new EditText(this);
+        code.setHint("Pairing code");
+        final LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.addView(address);
+        layout.addView(code);
+
+        new AlertDialog.Builder(this)
+            .setTitle("Netplay Join")
+            .setView(layout)
+            .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                NativeBridge.setTouchPlayer(2);
+                if (mNetplayPeer == null)
+                    mNetplayPeer = new NetplayPeer();
+                mNetplayPeer.join(address.getText().toString().trim(), code.getText().toString().trim(),
+                                  getNetplayStateFile(), createNetplayListener());
+            })
+            .setNegativeButton(android.R.string.cancel, null)
+            .show();
+    }
+
+    private void stopNetplay() {
+        if (mNetplayPeer != null) {
+            mNetplayPeer.stop();
+            mNetplayPeer = null;
+        }
+        NativeBridge.setTouchPlayer(Prefs.getPlayAsP2(this) ? 2 : 1);
     }
 
     private void updateRemotePlayButton() {
@@ -1101,6 +1187,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void showLibrary() {
         if (RemotePlayHost.getInstance().isRunning())
             stopRemotePlay();
+        stopNetplay();
         mLibraryView.setVisibility(View.VISIBLE);
         if (mSettingsView != null)
             mSettingsView.setVisibility(View.GONE);
@@ -1642,6 +1729,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                                               v -> cycleRemotePlaySize());
         updateRemotePlaySizeButton();
         updateRemotePlayButton();
+
+        addMenuTextAction(content, "Netplay Host", v -> startNetplayHost());
+        addMenuTextAction(content, "Netplay Join", v -> showNetplayJoinDialog());
+        addMenuTextAction(content, "Netplay Stop", v -> stopNetplay());
 
         final TextView controllerTitle = Ui.text(this, getString(R.string.menu_controller), 13.0f, Ui.TEXT_SECONDARY,
                                                  true);

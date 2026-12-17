@@ -10,6 +10,7 @@
 #include "common/log.h"
 #include "common/string_util.h"
 
+#include "core/netplay_session.h"
 #include "core/netplay_spike.h"
 
 #include "util/input_manager.h"
@@ -132,6 +133,65 @@ void PushEvent(bool is_axis, u32 source, u32 index, float value)
 
 NetplaySpike::InputPollState s_last_replayed_state;
 
+/// Copies the live state of a pad source for the netplay input exchange.
+void CaptureNetplaySource(u32 source, u32* buttons, float* axes)
+{
+  *buttons = 0;
+  for (u32 i = 0; i < AndroidInput::NUM_AXES; i++)
+    axes[i] = 0.0f;
+  if (source >= NUM_SOURCES)
+    return;
+
+  std::lock_guard lock(s_event_mutex);
+  for (u32 i = 0; i < AndroidInput::NUM_BUTTONS; i++)
+  {
+    if (s_button_state[source][i])
+      *buttons |= (1u << i);
+  }
+  for (u32 i = 0; i < AndroidInput::NUM_AXES; i++)
+    axes[i] = s_axis_state[source][i];
+}
+
+/// Applies the peer's pad state to a source and forwards the changes to the InputManager.
+void ApplyNetplaySource(u32 source, u32 buttons, const float* axes)
+{
+  if (source >= NUM_SOURCES)
+    return;
+
+  std::array<bool, AndroidInput::NUM_BUTTONS> old_buttons;
+  std::array<float, AndroidInput::NUM_AXES> old_axes;
+  {
+    std::lock_guard lock(s_event_mutex);
+    old_buttons = s_button_state[source];
+    old_axes = s_axis_state[source];
+    for (u32 i = 0; i < AndroidInput::NUM_BUTTONS; i++)
+      s_button_state[source][i] = (buttons & (1u << i)) != 0;
+    for (u32 i = 0; i < AndroidInput::NUM_AXES; i++)
+      s_axis_state[source][i] = axes[i];
+  }
+
+  for (u32 i = 0; i < AndroidInput::NUM_BUTTONS; i++)
+  {
+    const bool pressed = (buttons & (1u << i)) != 0;
+    if (pressed == old_buttons[i])
+      continue;
+
+    const InputBindingKey key =
+      InputSource::MakeGenericControllerButtonKey(InputSourceType::Android, source, static_cast<s32>(i));
+    InputManager::InvokeEvents(key, pressed ? 1.0f : 0.0f, GetGenericBindingForButton(i));
+  }
+
+  for (u32 i = 0; i < AndroidInput::NUM_AXES; i++)
+  {
+    if (axes[i] == old_axes[i])
+      continue;
+
+    const InputBindingKey key =
+      InputSource::MakeGenericControllerAxisKey(InputSourceType::Android, source, static_cast<s32>(i));
+    InputManager::InvokeEvents(key, axes[i], GenericInputBinding::Unknown);
+  }
+}
+
 /// Dispatches the difference between the replayed pad state and the last one, so the
 /// InputManager sees the same transitions as a live poll.
 void DispatchReplayedState(const NetplaySpike::InputPollState& state)
@@ -177,6 +237,7 @@ public:
     s_events.clear();
     s_button_state = {};
     s_axis_state = {};
+    NetplaySession::SetInputCallbacks(&CaptureNetplaySource, &ApplyNetplaySource);
     return true;
   }
 

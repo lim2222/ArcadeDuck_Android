@@ -10,6 +10,8 @@
 #include "android_input_source.h"
 
 #include "util/remote_play_capture.h"
+#include "core/netplay_session.h"
+#include "core/system.h"
 #include <android/native_window_jni.h>
 #include <jni.h>
 
@@ -267,6 +269,116 @@ static jint JNI_getRemotePlayAudioSampleRate(JNIEnv* env, jclass clazz)
   return static_cast<jint>(RemotePlay::GetAudioSampleRate());
 }
 
+// --- netplay ---
+
+static constexpr size_t NETPLAY_SOURCE_SIZE = sizeof(u32) + NetplaySession::AXIS_COUNT * sizeof(float);
+static constexpr size_t NETPLAY_PACKET_SIZE = NetplaySession::SOURCES_PER_PLAYER * NETPLAY_SOURCE_SIZE;
+
+static void JNI_netplayStart(JNIEnv* env, jclass clazz, jint local_player)
+{
+  NetplaySession::Start(static_cast<u32>(local_player));
+}
+
+static void JNI_netplayStop(JNIEnv* env, jclass clazz)
+{
+  NetplaySession::Stop();
+}
+
+static jboolean JNI_netplayIsActive(JNIEnv* env, jclass clazz)
+{
+  return NetplaySession::IsActive() ? JNI_TRUE : JNI_FALSE;
+}
+
+static jint JNI_netplayLocalPlayer(JNIEnv* env, jclass clazz)
+{
+  return static_cast<jint>(NetplaySession::GetLocalPlayer());
+}
+
+static void JNI_netplayPushPeerInput(JNIEnv* env, jclass clazz, jint frame, jobject buffer)
+{
+  const u8* const data = static_cast<const u8*>(env->GetDirectBufferAddress(buffer));
+  const jlong capacity = env->GetDirectBufferCapacity(buffer);
+  if (!data || capacity < static_cast<jlong>(NETPLAY_PACKET_SIZE))
+    return;
+
+  NetplaySession::FramePacket packet;
+  packet.frame = static_cast<u32>(frame);
+  for (u32 i = 0; i < NetplaySession::SOURCES_PER_PLAYER; i++)
+  {
+    const u8* const source_data = data + i * NETPLAY_SOURCE_SIZE;
+    NetplaySession::SourceState& source = packet.sources[i];
+    std::memcpy(&source.buttons, source_data, sizeof(source.buttons));
+    std::memcpy(source.axes.data(), source_data + sizeof(source.buttons),
+                NetplaySession::AXIS_COUNT * sizeof(float));
+  }
+  NetplaySession::PushPeerPacket(packet);
+}
+
+static jint JNI_netplayPollOutgoingInput(JNIEnv* env, jclass clazz, jobject buffer)
+{
+  u8* const data = static_cast<u8*>(env->GetDirectBufferAddress(buffer));
+  const jlong capacity = env->GetDirectBufferCapacity(buffer);
+  if (!data || capacity < static_cast<jlong>(NETPLAY_PACKET_SIZE))
+    return -1;
+
+  NetplaySession::FramePacket packet;
+  if (!NetplaySession::PollOutgoingPacket(&packet))
+    return -1;
+
+  for (u32 i = 0; i < NetplaySession::SOURCES_PER_PLAYER; i++)
+  {
+    u8* const source_data = data + i * NETPLAY_SOURCE_SIZE;
+    const NetplaySession::SourceState& source = packet.sources[i];
+    std::memcpy(source_data, &source.buttons, sizeof(source.buttons));
+    std::memcpy(source_data + sizeof(source.buttons), source.axes.data(),
+                NetplaySession::AXIS_COUNT * sizeof(float));
+  }
+  return static_cast<jint>(packet.frame);
+}
+
+static void JNI_netplayPushPeerCRC(JNIEnv* env, jclass clazz, jint frame, jint crc)
+{
+  NetplaySession::PushPeerCRC(static_cast<u32>(frame), static_cast<u32>(crc));
+}
+
+static jboolean JNI_netplayPollOutgoingCRC(JNIEnv* env, jclass clazz, jintArray out)
+{
+  u32 frame = 0;
+  u32 crc = 0;
+  if (!NetplaySession::PollOutgoingCRC(&frame, &crc))
+    return JNI_FALSE;
+
+  const jint values[2] = {static_cast<jint>(frame), static_cast<jint>(crc)};
+  env->SetIntArrayRegion(out, 0, 2, values);
+  return JNI_TRUE;
+}
+
+static jboolean JNI_netplayRequestStateSave(JNIEnv* env, jclass clazz, jstring path)
+{
+  NetplaySession::RequestStateSave(JStringToStdString(env, path));
+  return JNI_TRUE;
+}
+
+static jboolean JNI_netplayIsStateSaveComplete(JNIEnv* env, jclass clazz)
+{
+  return NetplaySession::IsStateSaveComplete() ? JNI_TRUE : JNI_FALSE;
+}
+
+static void JNI_netplayRequestStateLoad(JNIEnv* env, jclass clazz, jstring path, jint local_player)
+{
+  NetplaySession::RequestStateLoad(JStringToStdString(env, path), static_cast<u32>(local_player));
+}
+
+static void JNI_netplayReleaseStateHold(JNIEnv* env, jclass clazz)
+{
+  NetplaySession::ReleaseStateHold();
+}
+
+static jstring JNI_getRunningGameId(JNIEnv* env, jclass clazz)
+{
+  return StdStringToJString(env, System::GetGameSerial());
+}
+
 static void JNI_setTouchPlayer(JNIEnv* env, jclass clazz, jint player)
 {
   AndroidInput::SetTouchSource((player == 2) ? 3 : 0);
@@ -521,6 +633,29 @@ static const JNINativeMethod s_native_methods[] = {
    reinterpret_cast<void*>(JNI_pollRemoteAudio)},
   {const_cast<char*>("getRemotePlayAudioSampleRate"), const_cast<char*>("()I"),
    reinterpret_cast<void*>(JNI_getRemotePlayAudioSampleRate)},
+  {const_cast<char*>("netplayStart"), const_cast<char*>("(I)V"), reinterpret_cast<void*>(JNI_netplayStart)},
+  {const_cast<char*>("netplayStop"), const_cast<char*>("()V"), reinterpret_cast<void*>(JNI_netplayStop)},
+  {const_cast<char*>("netplayIsActive"), const_cast<char*>("()Z"), reinterpret_cast<void*>(JNI_netplayIsActive)},
+  {const_cast<char*>("netplayLocalPlayer"), const_cast<char*>("()I"),
+   reinterpret_cast<void*>(JNI_netplayLocalPlayer)},
+  {const_cast<char*>("netplayPushPeerInput"), const_cast<char*>("(ILjava/nio/ByteBuffer;)V"),
+   reinterpret_cast<void*>(JNI_netplayPushPeerInput)},
+  {const_cast<char*>("netplayPollOutgoingInput"), const_cast<char*>("(Ljava/nio/ByteBuffer;)I"),
+   reinterpret_cast<void*>(JNI_netplayPollOutgoingInput)},
+  {const_cast<char*>("netplayPushPeerCRC"), const_cast<char*>("(II)V"),
+   reinterpret_cast<void*>(JNI_netplayPushPeerCRC)},
+  {const_cast<char*>("netplayPollOutgoingCRC"), const_cast<char*>("([I)Z"),
+   reinterpret_cast<void*>(JNI_netplayPollOutgoingCRC)},
+  {const_cast<char*>("netplayRequestStateSave"), const_cast<char*>("(Ljava/lang/String;)Z"),
+   reinterpret_cast<void*>(JNI_netplayRequestStateSave)},
+  {const_cast<char*>("netplayIsStateSaveComplete"), const_cast<char*>("()Z"),
+   reinterpret_cast<void*>(JNI_netplayIsStateSaveComplete)},
+  {const_cast<char*>("netplayRequestStateLoad"), const_cast<char*>("(Ljava/lang/String;I)V"),
+   reinterpret_cast<void*>(JNI_netplayRequestStateLoad)},
+  {const_cast<char*>("netplayReleaseStateHold"), const_cast<char*>("()V"),
+   reinterpret_cast<void*>(JNI_netplayReleaseStateHold)},
+  {const_cast<char*>("getRunningGameId"), const_cast<char*>("()Ljava/lang/String;"),
+   reinterpret_cast<void*>(JNI_getRunningGameId)},
   {const_cast<char*>("setTouchPlayer"), const_cast<char*>("(I)V"), reinterpret_cast<void*>(JNI_setTouchPlayer)},
   {const_cast<char*>("setButton"), const_cast<char*>("(IZ)V"), reinterpret_cast<void*>(JNI_setButton)},
   {const_cast<char*>("setAxis"), const_cast<char*>("(IF)V"), reinterpret_cast<void*>(JNI_setAxis)},

@@ -43,6 +43,7 @@
 #include "mdec.h"
 #include "ps1_pad.h"
 #include "netplay_spike.h"
+#include "netplay_session.h"
 #include "save_state_version.h"
 #include "sio.h"
 #include "sio0.h"
@@ -2748,6 +2749,7 @@ void System::RunFrameHostWork()
   ProcessPendingArcadeSave();
   Host::PumpMessagesOnCPUThread();
   InputManager::PollSources();
+  NetplaySession::OnFrameBoundary();
   StepArcadeInputFrame();
   g_gpu->RestoreDeviceContext();
   if (s_system_executing)
