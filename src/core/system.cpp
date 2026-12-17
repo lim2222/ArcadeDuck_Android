@@ -320,6 +320,7 @@ static std::string s_arcade_identity_record;
 static bool s_system_executing = false;
 static bool s_system_interrupted = false;
 static bool s_frame_host_work_after_exit = false;
+static bool s_allow_nvram_mismatch_on_load = false;
 
 namespace {
 struct PendingArcadeSave
@@ -3662,6 +3663,11 @@ bool System::SaveStateToMemory(std::vector<u8>* data, Error* error)
   return true;
 }
 
+void System::SetAllowNVRAMMismatchOnLoad(bool allow)
+{
+  s_allow_nvram_mismatch_on_load = allow;
+}
+
 bool System::SaveStateToBuffer(SaveStateBuffer* buffer, Error* error, u32 screenshot_size /* = 256 */)
 {
   if (!CheckSaveStateSupport(error))
@@ -6335,6 +6341,15 @@ bool System::PreflightArcadeState(const SaveStateBuffer& buffer, const Arcade::S
 
   if (mismatches.empty() && changed_files.empty())
     return true;
+
+  // Netplay loads the peer's state, which is authoritative for the session, so a different
+  // cabinet NVRAM must not block it.
+  if (s_allow_nvram_mismatch_on_load)
+  {
+    WARNING_LOG("Netplay: loading state with different NVRAM ({} mismatches, {} changed files)",
+                mismatches.size(), changed_files.size());
+    return true;
+  }
 
   // When only removable media (memory cards) differ, they are named; anything else is the cabinet's own NVRAM.
   const auto media_name = [](std::string_view id) { return s_arcade_machine_handler->GetRemovableMediaName(id); };

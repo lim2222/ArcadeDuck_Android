@@ -74,16 +74,39 @@ public final class NetplayPeer {
         mRunning = true;
         mAcceptThread = new Thread(this::acceptLoop, "NetplayAccept");
         mAcceptThread.start();
-        listener.onNetplayStatus("Netplay host: port " + DEFAULT_PORT + ", code " + mPairingCode);
+        listener.onNetplayStatus("Netplay host: port " + DEFAULT_PORT + ", code " + mPairingCode + "\nIP " +
+                                 getLocalAddresses());
     }
 
-    public void join(String host, String code, File stateFile, Listener listener) {
+    public void join(String host, int port, String code, File stateFile, Listener listener) {
         stop();
         mListener = listener;
         mStateFile = stateFile;
         mRunning = true;
-        new Thread(() -> joinLoop(host, code), "NetplayJoin").start();
-        listener.onNetplayStatus("Connecting to " + host + "...");
+        new Thread(() -> joinLoop(host, port, code), "NetplayJoin").start();
+        listener.onNetplayStatus("Connecting to " + host + ":" + port + "...");
+    }
+
+    /** IPv4 addresses of this device, so the host can tell the other player where to connect. */
+    public static String getLocalAddresses() {
+        final StringBuilder addresses = new StringBuilder();
+        try {
+            for (java.net.NetworkInterface network : java.util.Collections.list(
+                     java.net.NetworkInterface.getNetworkInterfaces())) {
+                if (!network.isUp() || network.isLoopback())
+                    continue;
+                for (java.net.InetAddress address : java.util.Collections.list(network.getInetAddresses())) {
+                    if (!(address instanceof java.net.Inet4Address) || address.isLoopbackAddress())
+                        continue;
+                    if (addresses.length() > 0)
+                        addresses.append(", ");
+                    addresses.append(address.getHostAddress());
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Could not enumerate addresses", e);
+        }
+        return addresses.length() > 0 ? addresses.toString() : "127.0.0.1";
     }
 
     private void acceptLoop() {
@@ -136,9 +159,9 @@ public final class NetplayPeer {
         }
     }
 
-    private void joinLoop(String host, String code) {
+    private void joinLoop(String host, int port, String code) {
         try {
-            final Socket socket = new Socket(host, DEFAULT_PORT);
+            final Socket socket = new Socket(host, port);
             socket.setTcpNoDelay(true);
             setupStreams(socket);
 
@@ -170,7 +193,8 @@ public final class NetplayPeer {
             sendMessage(new JSONObject().put("t", "ready"));
         } catch (Exception e) {
             Log.w(TAG, "join failed", e);
-            mListener.onNetplayStatus("Netplay failed: " + e.getMessage());
+            mListener.onNetplayStatus("Netplay failed: " + e.getMessage() +
+                                      " (enter the host IP, the port is fixed at " + DEFAULT_PORT + ")");
             stop();
         }
     }

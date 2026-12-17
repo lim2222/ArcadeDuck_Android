@@ -260,7 +260,10 @@ void OnFrameBoundary()
     if (!load_path.empty())
     {
       Error error;
-      if (System::LoadState(load_path.c_str(), &error, false))
+      System::SetAllowNVRAMMismatchOnLoad(true);
+      const bool loaded = System::LoadState(load_path.c_str(), &error, false);
+      System::SetAllowNVRAMMismatchOnLoad(false);
+      if (loaded)
       {
         std::lock_guard lock(s_mutex);
         INFO_LOG("Netplay: state loaded at frame {}", System::GetFrameNumber());

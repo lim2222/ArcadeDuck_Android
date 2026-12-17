@@ -670,23 +670,47 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
 
         final EditText address = new EditText(this);
-        address.setHint("Host address");
+        address.setHint("Host IP address");
+        address.setSingleLine(true);
+        address.setInputType(android.text.InputType.TYPE_CLASS_TEXT |
+                             android.text.InputType.TYPE_TEXT_VARIATION_URI);
         final EditText code = new EditText(this);
         code.setHint("Pairing code");
+        code.setSingleLine(true);
+        code.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+
         final LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.addView(address);
         layout.addView(code);
+        layout.addView(Ui.text(this, "Port is fixed at " + NetplayPeer.DEFAULT_PORT, 12.0f, Ui.TEXT_SECONDARY,
+                               false));
 
         new AlertDialog.Builder(this)
             .setTitle("Netplay Join")
             .setView(layout)
             .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                String host = address.getText().toString().trim();
+                int port = NetplayPeer.DEFAULT_PORT;
+                final int colon = host.indexOf(':');
+                if (colon > 0) {
+                    try {
+                        port = Integer.parseInt(host.substring(colon + 1));
+                    } catch (NumberFormatException ignored) {
+                    }
+                    host = host.substring(0, colon);
+                }
+                if (host.isEmpty()) {
+                    Toast.makeText(this, "Enter the host's IP address (its menu shows it)", Toast.LENGTH_LONG)
+                        .show();
+                    return;
+                }
+
                 NativeBridge.setTouchPlayer(2);
                 if (mNetplayPeer == null)
                     mNetplayPeer = new NetplayPeer();
-                mNetplayPeer.join(address.getText().toString().trim(), code.getText().toString().trim(),
-                                  getNetplayStateFile(), createNetplayListener());
+                mNetplayPeer.join(host, port, code.getText().toString().trim(), getNetplayStateFile(),
+                                  createNetplayListener());
             })
             .setNegativeButton(android.R.string.cancel, null)
             .show();

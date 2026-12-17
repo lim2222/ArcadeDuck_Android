@@ -363,6 +363,9 @@ bool SaveResumeState(Error* error);
 /// determinism experiment to hash the state every frame.
 bool SaveStateToMemory(std::vector<u8>* data, Error* error);
 
+/// Lets a netplay state load proceed even if the cabinet NVRAM differs from the state's.
+void SetAllowNVRAMMismatchOnLoad(bool allow);
+
 /// Runs the VM until the CPU execution is canceled.
 void Execute();
 
