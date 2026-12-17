@@ -67,7 +67,7 @@ void ReleaseStateHold();
 
 /// Loads a received state and joins the session at the loaded frame, atomically at the
 /// next frame boundary.
-void RequestStateLoad(std::string path, u32 local_player);
+void RequestStateLoad(std::string path, u32 local_player, bool reset_first = false);
 
 /// True once a requested state save has been written (the host can then send the file).
 bool IsStateSaveComplete();

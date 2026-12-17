@@ -200,7 +200,7 @@ public final class NativeBridge {
     public static native boolean netplayIsStateSaveComplete();
 
     /** Asks the emulation thread to load a received state and join as player 1 or 2. */
-    public static native void netplayRequestStateLoad(String path, int localPlayer);
+    public static native void netplayRequestStateLoad(String path, int localPlayer, boolean resetFirst);
 
     /** Lets a host held at the state-handover boundary continue. */
     public static native void netplayReleaseStateHold();

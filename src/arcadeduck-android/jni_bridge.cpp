@@ -368,9 +368,11 @@ static jboolean JNI_netplayIsStateSaveComplete(JNIEnv* env, jclass clazz)
   return NetplaySession::IsStateSaveComplete() ? JNI_TRUE : JNI_FALSE;
 }
 
-static void JNI_netplayRequestStateLoad(JNIEnv* env, jclass clazz, jstring path, jint local_player)
+static void JNI_netplayRequestStateLoad(JNIEnv* env, jclass clazz, jstring path, jint local_player,
+                                              jboolean reset_first)
 {
-  NetplaySession::RequestStateLoad(JStringToStdString(env, path), static_cast<u32>(local_player));
+  NetplaySession::RequestStateLoad(JStringToStdString(env, path), static_cast<u32>(local_player),
+                                   reset_first == JNI_TRUE);
 }
 
 static void JNI_netplayReleaseStateHold(JNIEnv* env, jclass clazz)
@@ -676,7 +678,7 @@ static const JNINativeMethod s_native_methods[] = {
    reinterpret_cast<void*>(JNI_netplayRequestStateSave)},
   {const_cast<char*>("netplayIsStateSaveComplete"), const_cast<char*>("()Z"),
    reinterpret_cast<void*>(JNI_netplayIsStateSaveComplete)},
-  {const_cast<char*>("netplayRequestStateLoad"), const_cast<char*>("(Ljava/lang/String;I)V"),
+  {const_cast<char*>("netplayRequestStateLoad"), const_cast<char*>("(Ljava/lang/String;IZ)V"),
    reinterpret_cast<void*>(JNI_netplayRequestStateLoad)},
   {const_cast<char*>("netplayReleaseStateHold"), const_cast<char*>("()V"),
    reinterpret_cast<void*>(JNI_netplayReleaseStateHold)},

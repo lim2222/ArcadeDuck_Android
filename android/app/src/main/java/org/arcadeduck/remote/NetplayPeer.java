@@ -235,7 +235,7 @@ public final class NetplayPeer {
             }
 
             startIoThreads();
-            NativeBridge.netplayRequestStateLoad(mStateFile.getAbsolutePath(), 2);
+            NativeBridge.netplayRequestStateLoad(mStateFile.getAbsolutePath(), 2, true);
             mListener.onNetplayStatus("Netplay syncing...");
             sendMessage(new JSONObject().put("t", "ready"));
         } catch (Exception e) {

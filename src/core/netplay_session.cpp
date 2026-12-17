@@ -48,6 +48,7 @@ std::deque<std::pair<u32, u32>> s_outgoing_crcs;
 std::string s_pending_save_path;
 std::string s_pending_load_path;
 u32 s_pending_load_player = 0;
+bool s_pending_load_reset = false;
 bool s_state_save_complete = false;
 bool s_state_hold = false;
 bool s_state_hold_released = false;
@@ -215,11 +216,12 @@ void ReleaseStateHold()
   s_cv.notify_all();
 }
 
-void RequestStateLoad(std::string path, u32 local_player)
+void RequestStateLoad(std::string path, u32 local_player, bool reset_first)
 {
   std::lock_guard lock(s_mutex);
   s_pending_load_path = std::move(path);
   s_pending_load_player = local_player;
+  s_pending_load_reset = reset_first;
 }
 
 bool IsStateSaveComplete()
@@ -236,12 +238,15 @@ void OnFrameBoundary()
     std::string save_path;
     std::string load_path;
     u32 load_player = 0;
+    bool reset_first = false;
     {
       std::lock_guard lock(s_mutex);
       save_path.swap(s_pending_save_path);
       load_path.swap(s_pending_load_path);
       load_player = s_pending_load_player;
       s_pending_load_player = 0;
+      reset_first = s_pending_load_reset;
+      s_pending_load_reset = false;
     }
 
     if (!save_path.empty())
@@ -259,6 +264,13 @@ void OnFrameBoundary()
 
     if (!load_path.empty())
     {
+      if (reset_first)
+      {
+        // The NVRAM files were just replaced; a reset makes the devices re-read them.
+        INFO_LOG("Netplay: resetting the machine before loading the received state");
+        System::ResetSystem();
+      }
+
       Error error;
       System::SetAllowNVRAMMismatchOnLoad(true);
       const bool loaded = System::LoadState(load_path.c_str(), &error, false);
