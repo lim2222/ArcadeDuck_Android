@@ -123,6 +123,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private RemotePlayVideoEncoder mVideoEncoder;
     private RemotePlayAudioStreamer mAudioStreamer;
     private NetplayPeer mNetplayPeer;
+    private TextView mNetplayInfoView;
     private final Vibrator[] mGamepadVibrators = new Vibrator[2];
     private final int[] mLastRumbleAmplitude = {-1, -1};
     private final long[] mLastRumbleTime = {0, 0};
@@ -628,14 +629,24 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             @Override
             public void onNetplayStatus(String message) {
                 runOnUiThread(() -> {
-                    Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+                    // Keep the last status visible in the menu, like Remote Play's info line.
+                    if (mNetplayInfoView != null) {
+                        mNetplayInfoView.setText(message);
+                        mNetplayInfoView.setVisibility(View.VISIBLE);
+                    }
                     handleOSDMessage(0, "netplay", message, 6.0f);
                 });
             }
 
             @Override
             public void onNetplayStopped() {
-                runOnUiThread(() -> mNetplayPeer = null);
+                runOnUiThread(() -> {
+                    mNetplayPeer = null;
+                    if (mNetplayInfoView != null) {
+                        mNetplayInfoView.setText("");
+                        mNetplayInfoView.setVisibility(View.GONE);
+                    }
+                });
             }
         };
     }
@@ -1730,6 +1741,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         updateRemotePlaySizeButton();
         updateRemotePlayButton();
 
+        mNetplayInfoView = Ui.text(this, "", 12.0f, Ui.TEXT_SECONDARY, false);
+        mNetplayInfoView.setPadding(0, dp(4), 0, dp(4));
+        mNetplayInfoView.setVisibility(View.GONE);
+        content.addView(mNetplayInfoView);
         addMenuTextAction(content, "Netplay Host", v -> startNetplayHost());
         addMenuTextAction(content, "Netplay Join", v -> showNetplayJoinDialog());
         addMenuTextAction(content, "Netplay Stop", v -> stopNetplay());
