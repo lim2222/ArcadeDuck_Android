@@ -81,10 +81,6 @@ public final class NetplayPeer {
     private final ByteBuffer mOutPacket = ByteBuffer.allocateDirect(PACKET_SIZE).order(ByteOrder.LITTLE_ENDIAN);
     private final int[] mCrc = new int[2];
 
-    public String getPairingCode() {
-        return mPairingCode;
-    }
-
     /** Forces the input delay, for testing; -1 (the default) derives it from the round trip. */
     public void setInputDelayOverride(int frames) {
         mInputDelayOverride = frames;
@@ -98,10 +94,6 @@ public final class NetplayPeer {
         if (rttMs >= 50)
             delay++;
         return Math.min(delay, 20);
-    }
-
-    public boolean isRunning() {
-        return mRunning;
     }
 
     public void startHost(File stateFile, Listener listener) {

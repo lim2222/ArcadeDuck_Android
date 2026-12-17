@@ -55,7 +55,7 @@ LAN Play keeps two ArcadeDuck instances on the same emulated frame and exchanges
 input, in the spirit of MAME's netplay: lockstep with a start-of-session state handover
 from the host and a periodic state CRC to detect desyncs.
 
-- **Arcade only.** PS1 games cannot netplay: disc images are matched by a whole-image
+- **Arcade only.** PS1 games cannot use LAN Play: disc images are matched by a whole-image
   hash, and different dumps of the same game (or different cue sheets) would either be
   refused or silently desync.
 - **Both players must use the same MAME ROM set version.** Arcade sets are identified by

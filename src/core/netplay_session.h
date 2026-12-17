@@ -54,13 +54,11 @@ void SetInputSessionCallbacks(InputSessionCallback begin, InputSessionCallback e
 /// Frames of input delay. Both peers must use the same value; the delay absorbs the
 /// network round trip so frames are not stalled waiting for the peer.
 void SetInputDelay(u32 frames);
-u32 GetInputDelay();
 
 /// Starts a lockstep session as player 1 or 2. The peer plays the other slot.
 void Start(u32 local_player);
 void Stop();
 bool IsActive();
-u32 GetLocalPlayer();
 
 // --- called by the network thread ---
 

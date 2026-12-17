@@ -181,8 +181,6 @@ public final class NativeBridge {
 
     public static native boolean netplayIsActive();
 
-    public static native int netplayLocalPlayer();
-
     /** Hands the peer's pad state for a frame to the emulation thread. */
     public static native void netplayPushPeerInput(int frame, ByteBuffer data);
 

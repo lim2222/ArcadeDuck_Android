@@ -293,11 +293,6 @@ static jboolean JNI_netplayIsActive(JNIEnv* env, jclass clazz)
   return NetplaySession::IsActive() ? JNI_TRUE : JNI_FALSE;
 }
 
-static jint JNI_netplayLocalPlayer(JNIEnv* env, jclass clazz)
-{
-  return static_cast<jint>(NetplaySession::GetLocalPlayer());
-}
-
 static void JNI_netplayPushPeerInput(JNIEnv* env, jclass clazz, jint frame, jobject buffer)
 {
   const u8* const data = static_cast<const u8*>(env->GetDirectBufferAddress(buffer));
@@ -676,8 +671,6 @@ static const JNINativeMethod s_native_methods[] = {
   {const_cast<char*>("netplayStart"), const_cast<char*>("(I)V"), reinterpret_cast<void*>(JNI_netplayStart)},
   {const_cast<char*>("netplayStop"), const_cast<char*>("()V"), reinterpret_cast<void*>(JNI_netplayStop)},
   {const_cast<char*>("netplayIsActive"), const_cast<char*>("()Z"), reinterpret_cast<void*>(JNI_netplayIsActive)},
-  {const_cast<char*>("netplayLocalPlayer"), const_cast<char*>("()I"),
-   reinterpret_cast<void*>(JNI_netplayLocalPlayer)},
   {const_cast<char*>("netplayPushPeerInput"), const_cast<char*>("(ILjava/nio/ByteBuffer;)V"),
    reinterpret_cast<void*>(JNI_netplayPushPeerInput)},
   {const_cast<char*>("netplayPollOutgoingInput"), const_cast<char*>("(Ljava/nio/ByteBuffer;)I"),

@@ -227,12 +227,6 @@ void SetInputDelay(u32 frames)
   INFO_LOG("Netplay input delay: {} frames", s_input_delay);
 }
 
-u32 GetInputDelay()
-{
-  std::lock_guard lock(s_mutex);
-  return s_input_delay;
-}
-
 void Start(u32 local_player)
 {
   std::lock_guard lock(s_mutex);
@@ -267,12 +261,6 @@ bool IsActive()
 {
   std::lock_guard lock(s_mutex);
   return s_active;
-}
-
-u32 GetLocalPlayer()
-{
-  std::lock_guard lock(s_mutex);
-  return s_local_player;
 }
 
 void PushPeerPacket(const FramePacket& packet)

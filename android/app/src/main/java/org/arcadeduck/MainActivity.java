@@ -708,7 +708,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             Toast.makeText(this, "LAN Play is arcade only", Toast.LENGTH_SHORT).show();
             return;
         }
-        showNetplayJoinDialog(game.id, game.path, null, null);
+        showNetplayJoinDialog(game.id, game.path);
     }
 
     /** Broadcasts a discovery probe and joins the host it finds, or falls back to the form. */
@@ -729,7 +729,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             runOnUiThread(() -> {
                 if (hosts.isEmpty()) {
                     Toast.makeText(this, "No host found - enter the address manually", Toast.LENGTH_LONG).show();
-                    showNetplayJoinDialog(game.id, game.path, null, null);
+                    showNetplayJoinDialog(game.id, game.path);
                 } else if (hosts.size() == 1) {
                     final NetplayDiscovery.HostInfo host = hosts.get(0);
                     Toast.makeText(this, "Found " + host.address + ", joining...", Toast.LENGTH_SHORT).show();
@@ -751,19 +751,15 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }, "NetplayProbe").start();
     }
 
-    private void showNetplayJoinDialog(String gameId, String romPath, String initialHost, String initialCode) {
+    private void showNetplayJoinDialog(String gameId, String romPath) {
         final EditText address = new EditText(this);
         address.setHint("Host IP address");
         address.setSingleLine(true);
-        if (initialHost != null)
-            address.setText(initialHost);
         address.setInputType(android.text.InputType.TYPE_CLASS_TEXT |
                              android.text.InputType.TYPE_TEXT_VARIATION_URI);
         final EditText code = new EditText(this);
         code.setHint("Pairing code");
         code.setSingleLine(true);
-        if (initialCode != null)
-            code.setText(initialCode);
         code.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
 
         final LinearLayout layout = new LinearLayout(this);
