@@ -1,32 +1,8 @@
-# <App name>
+# ArcadeDuck Android (unofficial)
 
 An unofficial Android port of [ArcadeDuck](https://github.com/StillJC/ArcadeDuck), which is itself based on the final GPL-3.0-era codebase of [DuckStation](https://github.com/stenzek/duckstation).
 
-> **This project is not affiliated with, endorsed by, or supported by StillJC (ArcadeDuck) or the DuckStation authors.** Please do not report problems with this app to them. Use this repository's issue tracker instead.
-
-## What this is
-
-- An Android (ARM64) frontend and native layer for the ArcadeDuck emulation core, with OpenGL ES, Vulkan and software renderers, optional custom Vulkan driver loading, touch and gamepad controls, and a game library.
-- It also **adds PS BIOS loading, DualShock controller support and PS1 game playback**, which the upstream ArcadeDuck desktop build does not provide. PS1 controller and memory card support was re-implemented with reference to the last GPL-era DuckStation sources (GPL-3.0). These additions are specific to this port.
-- The native layer, Android app and build system are new code written for this project. The emulation core comes from ArcadeDuck and DuckStation.
-
-## Development and AI assistance
-
-This project was developed with heavy use of AI coding assistants. It has been tested on real hardware (Adreno), but expect rough edges and review the code before trusting it.
-
-## What is not included
-
-No ROMs, game images, PS BIOS files, or GPU driver packages are bundled or distributed. You must supply your own, from sources you are legally entitled to use.
-
-## License
-
-Licensed under the **GNU General Public License v3.0 only**, the same as ArcadeDuck. Original copyright notices from ArcadeDuck, DuckStation and third-party components are kept in the source files, in `NOTICE` and in `THIRD-PARTY-LICENSES.txt`. Modified files carry modification notices. This repository is the corresponding source for any build of this app; prebuilt binaries are not distributed.
-
-## Credits
-
-- **StillJC** – [ArcadeDuck](https://github.com/StillJC/ArcadeDuck)
-- **Connor McLaughlin (stenzek) and DuckStation contributors** – [DuckStation](https://github.com/stenzek/duckstation)
-- Third-party libraries: SDL2, zstd, libwebp, libpng, libjpeg-turbo, FreeType, cpuinfo, SoundTouch, Shaderc (with glslang, SPIRV-Tools, SPIRV-Headers), SPIRV-Cross, [libadrenotools](https://github.com/bylaws/libadrenotools), and others listed in `THIRD-PARTY-LICENSES.txt`.
+This project is not affiliated with, endorsed by, or supported by StillJC (ArcadeDuck) or the DuckStation authors: please report problems here rather than to them. The [root README](../README.md) covers the project's scope, the AI-assistance disclosure, what is not included, licensing and credits.
 
 ## Features
 
@@ -99,7 +75,7 @@ Plugin. The Gradle wrapper is committed, so no Gradle installation is needed.
    git clone -b android-frontend https://github.com/lim2222/ArcadeDuck_Android.git
    ```
 
-   在 Windows 上请克隆到较短的路径（例如 `C:\`），避免长路径问题。
+   On Windows, clone to a short path (for example `C:\`) to avoid long-path problems.
 
 2. Open the `android/` directory in Android Studio, or build from a terminal:
 
@@ -143,9 +119,9 @@ optional manual/WSL build helpers; they are no longer required to build the APK.
   sourceforge, savannah and codeberg. A proxy or offline machine will fail in
   `FetchContent`.
 
-Then push a ROM folder (for example `adb push roms /sdcard/Download/`), open ArcadeDuck, tap **+**
-and pick the folder. It is scanned in place and its games appear in the library; tap a card to
-boot one. Nothing is copied into app storage.
+Then push a ROM folder (for example `adb push roms /sdcard/Download/`), open ArcadeDuck, choose the
+folder in **Settings → Application setup** (Setup). It is scanned in place and its games appear in
+the library; tap a card to boot one. Nothing is copied into app storage.
 
 ## Changing the applicationId or package name
 
@@ -228,7 +204,7 @@ does not reuse stale caches.
   `src/arcadeduck-android/jni_bridge.cpp`.
 - `app/src/main/java/org/arcadeduck/MainActivity.java` – Surface lifecycle, library/settings
   screens, gamepad events, in-game menu and screen switching.
-- `app/src/main/java/org/arcadeduck/LibraryView.java` – game grid with add-ROM and settings
+- `app/src/main/java/org/arcadeduck/LibraryView.java` – game grid with cover and per-game settings
   actions.
 - `app/src/main/java/org/arcadeduck/GameCoverView.java` – generated gradient covers, or a user
   image from `<application folder>/covers/<game id>.png` (`.jpg`/`.webp` also work).

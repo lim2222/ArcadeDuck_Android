@@ -19,7 +19,7 @@ The Android app's screens, controls, settings, LAN Play and build details are do
 - PS1: PS BIOS, two memory card slots, DualShock touch controller, PGXP
 - Touch controls with layout editing, arcade peripheral mappings, touch "play as P2"
 - Physical gamepads on port 1 and 2, per-game mapping, rumble and haptics
-- LAN Play: two devices running the same arcade game in lockstep over the local network
+- LAN Play (arcade only): two devices run the same game frame-synchronously over the local network, exchanging only pad input; both must use the same MAME ROM set version
 - VSync, frame pacing, on-screen display
 - Remote Play (experimental): stream the running game to a second device
 
