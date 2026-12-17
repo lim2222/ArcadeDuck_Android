@@ -257,6 +257,7 @@ public final class NetplayPeer {
 
             // The host sends its NVRAM components before the game starts, so the client boots
             // with the same persistent devices.
+            mListener.onNetplayStatus("Downloading NVRAM from the host... the game will start automatically");
             for (;;) {
                 final JSONObject message = readMessage();
                 if (message == null) {
@@ -278,6 +279,7 @@ public final class NetplayPeer {
             sendMessage(new JSONObject().put("t", "nvram-ok"));
 
             // Boot the game with the host's NVRAM in place, then announce it.
+            mListener.onNetplayStatus("NVRAM ready, starting the game...");
             mBootLatch = new CountDownLatch(1);
             mBootOk = false;
             if (!launcher.launchGame(hostGame)) {
@@ -294,6 +296,7 @@ public final class NetplayPeer {
             }
             sendMessage(new JSONObject().put("t", "booted"));
 
+            mListener.onNetplayStatus("Downloading the host's save state...");
             final JSONObject stateMessage = readMessage();
             if (stateMessage == null || !"state".equals(stateMessage.optString("t"))) {
                 mListener.onNetplayStatus("Netplay: no state received");

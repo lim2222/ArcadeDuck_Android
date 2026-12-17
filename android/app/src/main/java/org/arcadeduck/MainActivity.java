@@ -639,6 +639,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         return new NetplayPeer.Listener() {
             @Override
             public void onNetplayStatus(String message) {
+                Log.i(TAG, "Netplay status: " + message);
                 runOnUiThread(() -> {
                     if (mNetplayPeer != peer)
                         return;
@@ -647,6 +648,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                         mNetplayInfoView.setText(message);
                         mNetplayInfoView.setVisibility(View.VISIBLE);
                     }
+                    // The OSD is hidden on the library screen, so progress and errors are also
+                    // shown as toasts until the game is running.
+                    if (!sBooted)
+                        Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show();
                     handleOSDMessage(0, "netplay", message, message.startsWith("Netplay host") ? 120.0f : 6.0f);
                 });
             }
@@ -1219,6 +1224,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mLibraryView = new LibraryView(this, new LibraryView.Listener() {
             @Override
             public void onGameSelected(GameInfo game) {
+                // A join in progress boots the game itself; a manual start would race with it.
+                if (mPendingJoinPeer != null) {
+                    Toast.makeText(MainActivity.this, "Netplay is syncing - the game will start automatically",
+                                   Toast.LENGTH_SHORT)
+                        .show();
+                    return;
+                }
                 bootRomFile(new File(game.path));
             }
 
