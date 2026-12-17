@@ -391,15 +391,22 @@ static jboolean JNI_netplayDumpNVRAM(JNIEnv* env, jclass clazz, jstring director
                                                                                                       JNI_FALSE;
 }
 
-static jboolean JNI_netplayInstallNVRAM(JNIEnv* env, jclass clazz, jstring component_id, jobject buffer)
+static jboolean JNI_netplayInstallNVRAM(JNIEnv* env, jclass clazz, jstring game_id, jstring component_id,
+                                        jobject buffer)
 {
   const void* const data = env->GetDirectBufferAddress(buffer);
   const jlong size = env->GetDirectBufferCapacity(buffer);
   if (!data || size < 0)
     return JNI_FALSE;
 
+  // The game id is passed explicitly because the peer installs the host's NVRAM before its own
+  // game is booted, when no running serial is available.
+  const std::string game(JStringToStdString(env, game_id));
+  if (game.empty())
+    return JNI_FALSE;
+
   const std::string path =
-    Path::Combine(Path::Combine(EmuFolders::NVRAM, System::GetGameSerial()), JStringToStdString(env, component_id));
+    Path::Combine(Path::Combine(EmuFolders::NVRAM, game), JStringToStdString(env, component_id));
   const std::string directory(Path::GetDirectory(path));
   if (!FileSystem::CreateDirectory(directory.c_str(), false))
     return JNI_FALSE;
@@ -686,7 +693,8 @@ static const JNINativeMethod s_native_methods[] = {
    reinterpret_cast<void*>(JNI_getRunningGameId)},
   {const_cast<char*>("netplayDumpNVRAM"), const_cast<char*>("(Ljava/lang/String;Ljava/lang/String;)Z"),
    reinterpret_cast<void*>(JNI_netplayDumpNVRAM)},
-  {const_cast<char*>("netplayInstallNVRAM"), const_cast<char*>("(Ljava/lang/String;Ljava/nio/ByteBuffer;)Z"),
+  {const_cast<char*>("netplayInstallNVRAM"),
+   const_cast<char*>("(Ljava/lang/String;Ljava/lang/String;Ljava/nio/ByteBuffer;)Z"),
    reinterpret_cast<void*>(JNI_netplayInstallNVRAM)},
   {const_cast<char*>("setTouchPlayer"), const_cast<char*>("(I)V"), reinterpret_cast<void*>(JNI_setTouchPlayer)},
   {const_cast<char*>("setButton"), const_cast<char*>("(IZ)V"), reinterpret_cast<void*>(JNI_setButton)},

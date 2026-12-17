@@ -388,7 +388,9 @@ public:
     }
 
     *data_out = m_tx[m_step];
-    m_step = (m_step + 1) % m_response_length;
+    // A response length of zero is a legitimate state right after a reset, before the first
+    // command byte; keep the step at zero instead of dividing by it.
+    m_step = (m_response_length != 0) ? ((m_step + 1) % m_response_length) : 0;
     const bool ack = (m_step != 0);
     if (m_step == 0)
     {
@@ -460,13 +462,20 @@ public:
 
     if (sw.IsReading())
     {
-      if (command > static_cast<u32>(Command::Command4D) ||
-          m_step >= std::size(m_tx) || m_response_length == 0 || m_response_length > m_tx.size())
+      // response_length is 0 until the first command byte arrives, which is the normal state
+      // of an unused pad (arcade boards have their own inputs), so it is not an error.
+      if (command > static_cast<u32>(Command::Command4D) || m_step >= std::size(m_tx) ||
+          m_response_length > m_tx.size())
       {
+        ERROR_LOG("PS1Pad port {}: unusable state command={:#04x} step={} response_length={} analog={} config={} "
+                  "locked={}",
+                  m_port, command, m_step, m_response_length, m_analog_mode, m_configuration_mode, m_analog_locked);
         return false;
       }
 
       m_command = static_cast<Command>(command);
+      if (m_command == Command::Idle)
+        m_step = 0;
     }
 
     return true;

@@ -4,16 +4,21 @@
 // Lockstep netplay core. See netplay_session.h.
 
 #include "netplay_session.h"
+#include "spu.h"
 #include "system.h"
 
 #include "common/error.h"
+#include "common/file_system.h"
 #include "common/log.h"
+#include "common/path.h"
+#include "util/state_wrapper.h"
 
 #include "xxhash.h"
 
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <deque>
 #include <map>
 #include <mutex>
@@ -34,14 +39,11 @@ std::condition_variable s_cv;
 bool s_active = false;
 u32 s_local_player = 1;
 u32 s_remote_player = 2;
-u32 s_local_base_source = 0;
-u32 s_remote_base_source = 2;
 
 CaptureCallback s_capture = nullptr;
 ApplyCallback s_apply = nullptr;
 
 std::map<u32, FramePacket> s_peer_packets;
-std::map<u32, u32> s_local_crcs;
 std::map<u32, u32> s_peer_crcs;
 std::deque<FramePacket> s_outgoing_packets;
 std::deque<std::pair<u32, u32>> s_outgoing_crcs;
@@ -53,9 +55,99 @@ bool s_state_save_complete = false;
 bool s_state_hold = false;
 bool s_state_hold_released = false;
 
-u32 BaseSourceForPlayer(u32 player)
+// One hashed section of a save state, for locating a desync.
+struct PartHash
 {
-  return (player == 1) ? 0 : 2;
+  std::string name;
+  u32 hash = 0;
+  size_t size = 0;
+};
+
+struct LocalCRC
+{
+  u32 crc = 0;
+  std::vector<PartHash> parts;
+};
+
+std::map<u32, LocalCRC> s_local_crcs;
+
+// Marker callback target while a state is being hashed (emulation thread only).
+std::vector<std::pair<std::string, size_t>> s_marker_snapshot;
+
+void CollectMarker(void* userdata, const char* marker, size_t position)
+{
+  s_marker_snapshot.emplace_back(marker, position);
+}
+
+u32 HashBytes(const u8* data, size_t size)
+{
+  return static_cast<u32>(XXH3_64bits(data, size));
+}
+
+// Hashes each marker-delimited section of the last serialized state. The marker list segments
+// the stream: each entry owns the bytes up to the next marker.
+void BuildPartHashes(const std::vector<u8>& data, std::vector<PartHash>* parts)
+{
+  parts->clear();
+  if (s_marker_snapshot.empty())
+  {
+    parts->push_back({"all", HashBytes(data.data(), data.size()), data.size()});
+    return;
+  }
+
+  size_t previous = 0;
+  std::map<std::string, u32> seen;
+  for (size_t i = 0; i <= s_marker_snapshot.size(); i++)
+  {
+    const size_t end = (i < s_marker_snapshot.size()) ? s_marker_snapshot[i].second : data.size();
+    if (end < previous || end > data.size())
+      break;
+
+    PartHash part;
+    part.hash = HashBytes(data.data() + previous, end - previous);
+    part.size = end - previous;
+    if (i == 0)
+    {
+      part.name = "head";
+    }
+    else
+    {
+      part.name = s_marker_snapshot[i - 1].first;
+      const u32 index = seen[part.name]++;
+      if (index != 0)
+        part.name += fmt::format("#{}", index);
+    }
+    parts->push_back(std::move(part));
+    previous = end;
+  }
+}
+
+void DumpParts(u32 frame, u32 player, const std::vector<PartHash>& parts)
+{
+  const std::string directory = Path::Combine(EmuFolders::DataRoot, "netplay");
+  if (!FileSystem::CreateDirectory(directory.c_str(), false))
+    return;
+
+  const std::string path = Path::Combine(directory, fmt::format("desync-{}-p{}.parts", frame, player));
+  std::FILE* fp = FileSystem::OpenCFile(path.c_str(), "w");
+  if (!fp)
+    return;
+
+  std::fprintf(fp, "# frame=%u player=%u\n", frame, player);
+  for (const PartHash& part : parts)
+    std::fprintf(fp, "%s=%08x(%zu),", part.name.c_str(), part.hash, part.size);
+  std::fprintf(fp, "\n");
+  std::fclose(fp);
+  WARNING_LOG("Netplay: wrote section hashes to '{}'", path);
+}
+
+// Source indexes of one player, in packet order: touch overlay first, then gamepad. The P2
+// touch overlay is source 3 while gamepad 2 is source 2, so P2's order is reversed.
+constexpr u32 SOURCE_ORDER[3][SOURCES_PER_PLAYER] = {{}, {0, 1}, {3, 2}};
+
+u32 SourceFor(u32 player, u32 index)
+{
+  return SOURCE_ORDER[(player == 2) ? 2 : 1][index];
 }
 
 void CaptureLocalSources(FramePacket* packet)
@@ -65,7 +157,7 @@ void CaptureLocalSources(FramePacket* packet)
     SourceState& source = packet->sources[i];
     if (s_capture)
     {
-      s_capture(s_local_base_source + i, &source.buttons, source.axes.data());
+      s_capture(SourceFor(s_local_player, i), &source.buttons, source.axes.data());
     }
     else
     {
@@ -83,18 +175,27 @@ void ApplyPeerSources(const FramePacket& packet)
   for (u32 i = 0; i < SOURCES_PER_PLAYER; i++)
   {
     const SourceState& source = packet.sources[i];
-    s_apply(s_remote_base_source + i, source.buttons, source.axes.data());
+    s_apply(SourceFor(s_remote_player, i), source.buttons, source.axes.data());
   }
 }
 
-u32 ComputeStateCRC()
+u32 ComputeStateCRC(std::vector<PartHash>* parts)
 {
   std::vector<u8> data;
   Error error;
-  if (!System::SaveStateToMemory(&data, &error))
+  s_marker_snapshot.clear();
+  StateWrapper::SetMarkerCallback(CollectMarker, nullptr);
+  const bool saved = System::SaveStateToMemory(&data, &error);
+  StateWrapper::SetMarkerCallback(nullptr, nullptr);
+  if (!saved)
+  {
+    s_marker_snapshot.clear();
     return 0;
+  }
 
-  return static_cast<u32>(XXH3_64bits(data.data(), data.size()));
+  BuildPartHashes(data, parts);
+  s_marker_snapshot.clear();
+  return HashBytes(data.data(), data.size());
 }
 
 } // namespace
@@ -111,8 +212,6 @@ void Start(u32 local_player)
 
   s_local_player = (local_player == 2) ? 2 : 1;
   s_remote_player = 3 - s_local_player;
-  s_local_base_source = BaseSourceForPlayer(s_local_player);
-  s_remote_base_source = BaseSourceForPlayer(s_remote_player);
   s_peer_packets.clear();
   s_local_crcs.clear();
   s_peer_crcs.clear();
@@ -166,8 +265,11 @@ void PushPeerCRC(u32 frame, u32 crc)
   const auto it = s_local_crcs.find(frame);
   if (it != s_local_crcs.end())
   {
-    if (it->second != crc)
-      WARNING_LOG("Netplay DESYNC at frame {}: local {:08x} peer {:08x}", frame, it->second, crc);
+    if (it->second.crc != crc)
+    {
+      WARNING_LOG("Netplay DESYNC at frame {}: local {:08x} peer {:08x}", frame, it->second.crc, crc);
+      DumpParts(frame, s_local_player, it->second.parts);
+    }
     s_local_crcs.erase(it);
     return;
   }
@@ -251,14 +353,23 @@ void OnFrameBoundary()
 
     if (!save_path.empty())
     {
+      // Normalize the SPU sample event interval first: it depends on the host audio buffer,
+      // which differs between devices, and it is part of the state.
+      SPU::UpdateEventIntervalForNetplay();
+
       Error error;
       const bool saved = System::SaveState(save_path.c_str(), &error, false);
       INFO_LOG("Netplay: state save to '{}' {}", save_path, saved ? "complete" : error.GetDescription());
 
       std::unique_lock lock(s_mutex);
       s_state_save_complete = saved;
-      // Hold the machine here until the peer has loaded the state.
-      s_cv.wait_for(lock, std::chrono::seconds(15), [] { return s_state_hold_released || !s_state_hold; });
+      // Hold the machine here until the peer has loaded the state (or the session ends).
+      // The peer may still be starting its game, so the wait is generous.
+      if (!s_cv.wait_for(lock, std::chrono::seconds(60),
+                         [] { return s_state_hold_released || !s_state_hold || !s_active; }))
+      {
+        WARNING_LOG("Netplay: peer did not acknowledge the state handover; continuing");
+      }
       s_state_hold = false;
     }
 
@@ -283,8 +394,6 @@ void OnFrameBoundary()
         {
           s_local_player = (load_player == 2) ? 2 : 1;
           s_remote_player = 3 - s_local_player;
-          s_local_base_source = BaseSourceForPlayer(s_local_player);
-          s_remote_base_source = BaseSourceForPlayer(s_remote_player);
           s_peer_packets.clear();
           s_local_crcs.clear();
           s_peer_crcs.clear();
@@ -315,8 +424,9 @@ void OnFrameBoundary()
   // the same boundary. This is a full save state, hence the interval.
   const bool want_crc = ((frame % CRC_INTERVAL) == 0);
   u32 crc = 0;
+  std::vector<PartHash> parts;
   if (want_crc)
-    crc = ComputeStateCRC();
+    crc = ComputeStateCRC(&parts);
 
   std::unique_lock lock(s_mutex);
   if (!s_active)
@@ -336,14 +446,17 @@ void OnFrameBoundary()
     if (peer != s_peer_crcs.end())
     {
       if (peer->second != crc)
+      {
         WARNING_LOG("Netplay DESYNC at frame {}: local {:08x} peer {:08x}", frame, crc, peer->second);
+        DumpParts(frame, s_local_player, parts);
+      }
       s_peer_crcs.erase(peer);
     }
     else
     {
       if (s_local_crcs.size() >= MAX_QUEUED_CRCS)
         s_local_crcs.erase(s_local_crcs.begin());
-      s_local_crcs.emplace(frame, crc);
+      s_local_crcs.emplace(frame, LocalCRC{crc, std::move(parts)});
     }
   }
 

@@ -36,6 +36,10 @@ public final class LibraryView extends FrameLayout {
 
         void onGameSettings(GameInfo game);
 
+        void onNetplayHost(GameInfo game);
+
+        void onNetplayJoin(GameInfo game);
+
         void onAddRom();
 
         void onRefresh();
@@ -385,6 +389,21 @@ public final class LibraryView extends FrameLayout {
         view.setSelected(true);
     }
 
+    private void showNetplayMenu(Context context, GameInfo game) {
+        new AlertDialog.Builder(context)
+            .setTitle(game.title + " \u00B7 " + getResources().getString(R.string.netplay))
+            .setItems(new String[]{getResources().getString(R.string.netplay_host),
+                                   getResources().getString(R.string.netplay_join)},
+                      (dialog, which) -> {
+                          if (which == 0)
+                              mListener.onNetplayHost(game);
+                          else
+                              mListener.onNetplayJoin(game);
+                      })
+            .setNegativeButton(android.R.string.cancel, null)
+            .show();
+    }
+
     private View buildCard(GameInfo game) {
         final Context context = getContext();
         final LinearLayout card = new LinearLayout(context);
@@ -399,14 +418,17 @@ public final class LibraryView extends FrameLayout {
                 .setTitle(game.title)
                 .setItems(new String[]{getResources().getString(R.string.custom_game_cover),
                                        getResources().getString(R.string.remove_game_cover),
-                                       getResources().getString(R.string.per_game_settings)},
+                                       getResources().getString(R.string.per_game_settings),
+                                       getResources().getString(R.string.netplay)},
                           (dialog, which) -> {
                               if (which == 0)
                                   mListener.onCustomCover(game);
                               else if (which == 1)
                                   mListener.onRemoveCover(game);
-                              else
+                              else if (which == 2)
                                   mListener.onGameSettings(game);
+                              else
+                                  showNetplayMenu(context, game);
                           })
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();

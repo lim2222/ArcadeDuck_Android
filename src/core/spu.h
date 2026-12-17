@@ -43,6 +43,9 @@ void DrawDebugStateWindow();
 // Executes the SPU, generating any pending samples.
 void GeneratePendingSamples();
 
+/// Re-schedules the sample event with the netplay-stable interval. Must run on the emulation thread.
+void UpdateEventIntervalForNetplay();
+
 /// Access to SPU RAM.
 const std::array<u8, RAM_SIZE>& GetRAM();
 std::array<u8, RAM_SIZE>& GetWritableRAM();

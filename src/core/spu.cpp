@@ -18,6 +18,7 @@
 #include "core/arcade/systems/namco/system10/namco_system10.h"
 #include "core/arcade/systems/namco/system12/namco_system12.h"
 #include "core/arcade/systems/sony/zn/sony_zn.h"
+#include "netplay_session.h"
 #include "system.h"
 #include "timing_event.h"
 
@@ -1765,6 +1766,11 @@ void SPU::GeneratePendingSamples()
   InternalGeneratePendingSamples();
 }
 
+void SPU::UpdateEventIntervalForNetplay()
+{
+  UpdateEventInterval(true);
+}
+
 
 void SPU::InternalGeneratePendingSamples()
 {
@@ -2775,6 +2781,14 @@ void SPU::Execute(void* param, TickCount ticks, TickCount ticks_late)
 
 u32 SPU::GetSampleEventIntervalFrames()
 {
+  if (s_state.SPUCNT.enable && s_state.SPUCNT.irq9_enable)
+    return 1u;
+
+  // Netplay peers must schedule the sample event identically, but the audio buffer sizes
+  // belong to the host, so a fixed slice is used instead of the stream's.
+  if (NetplaySession::IsActive())
+    return 256u;
+
   const u32 buffer_capacity = s_state.audio_stream->GetBufferSize();
   const u32 target_buffer_size = s_state.audio_stream->GetTargetBufferSize();
   const u32 max_slice_frames =
@@ -2782,7 +2796,7 @@ u32 SPU::GetSampleEventIntervalFrames()
       std::max<u32>(target_buffer_size / 2u, AudioStream::CHUNK_SIZE) :
       buffer_capacity;
 
-  return (s_state.SPUCNT.enable && s_state.SPUCNT.irq9_enable) ? 1u : max_slice_frames;
+  return max_slice_frames;
 }
 
 TickCount SPU::GetSampleEventNominalTicks(u32 interval_frames)

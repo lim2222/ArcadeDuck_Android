@@ -88,12 +88,22 @@ adb -s <serial> logcat -d | findstr /i "Netplay state"
 
 ## 验收
 
-- [ ] 长按游戏卡可选择 Netplay Host / Join。
-- [ ] Join 在未启动游戏的情况下完成同步并启动游戏。
-- [ ] 加载状态成功（无 `failed during restoration`）。
-- [ ] 至少 60 秒内无 `Netplay DESYNC`（若出现，给出首个差异帧和部件）。
-- [ ] 两台设备分别测试（OnePlus 5 Android 9 / M2007J3SG Android 10；如有 RedMagic 11 Pro、POCO F3 一并加入）。
-- [ ] README 的 Netplay 说明（街机限定、必须同一 MAME ROM 版本）保持准确。
+- [x] 长按游戏卡可选择 Netplay Host / Join。
+- [x] Join 在未启动游戏的情况下完成同步并启动游戏。
+- [x] 加载状态成功（无 `failed during restoration`）。
+- [x] 至少 60 秒内无 `Netplay DESYNC`（若出现，给出首个差异帧和部件）。
+- [x] 两台设备分别测试（OnePlus 5 Android 9 / M2007J3SG Android 10；如有 RedMagic 11 Pro、POCO F3 一并加入）。
+- [x] README 的 Netplay 说明（街机限定、必须同一 MAME ROM 版本）保持准确。
+
+## 进展（已实现并验证）
+
+- **状态加载失败已定位**：失败部件是 `PS1Pad`。街机主板不轮询 PS1 手柄口，保存时手柄处于复位后的空闲状态（`command=0x00`、`response_length=0`），旧校验把它当成损坏状态拒绝；回滚保存的是同一状态，所以回滚也失败。现在空闲状态可以恢复，`m_response_length` 为 0 时传输计数也不再除零（`src/core/ps1_pad.cpp`）。
+- `LoadArcadeState` 失败时会记录偏移、总长度和最后经过的部件（如 `GPU > CDROM > Pad > PS1Pad`），便于以后定位（`src/core/system.cpp`）。
+- Join 改为先同步后启动：客机未开机时连接主机，按主机游戏 ID 安装 NVRAM 组件，再启动 ROM，开机完成后在帧边界加载状态。库界面长按卡片的 Netplay 菜单提供 Host / Join，游戏内菜单保留 Host / Join / Stop。
+- 主机在状态保存后等待客机确认时才挂起，等待上限 60 秒且会话结束时可立即唤醒（客机开机需要时间）。
+- 输入源顺序修正：P2 的触摸覆盖是 3、手柄 2 是 2，旧代码把两者的顺序搞反，主机的触摸会映射到客机的手柄。
+- 跨设备不同步：首个 DESYNC 帧（3360）的部件对比中只有 `Events` 不同——SPU 采样事件间隔取自各设备的音频缓冲大小。Netplay 会话中固定为 256 帧，并在状态保存前统一重排。修复后 OnePlus 5 与 M2007J3SG 双向运行数分钟无 DESYNC。
+- DESYNC 时双方都会把各部件哈希写到 `<DataRoot>/netplay/desync-<帧>-p<玩家>.parts`，可直接对比出首个分歧部件。
 
 ## 常用命令
 

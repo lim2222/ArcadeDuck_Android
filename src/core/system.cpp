@@ -6392,6 +6392,55 @@ bool System::PreflightArcadeState(const SaveStateBuffer& buffer, const Arcade::S
   return false;
 }
 
+namespace {
+
+// Records the section markers read during an arcade state restore, so a failed load can name
+// the component it stopped in instead of only reporting that restoration failed.
+struct StateLoadTrace
+{
+  static constexpr size_t MAX_ENTRIES = 64;
+  std::array<std::pair<const char*, size_t>, MAX_ENTRIES> entries = {};
+  size_t count = 0;
+
+  void Add(const char* marker, size_t position)
+  {
+    if (count == MAX_ENTRIES)
+    {
+      std::move(entries.begin() + 1, entries.end(), entries.begin());
+      count--;
+    }
+    entries[count++] = std::make_pair(marker, position);
+  }
+
+  std::string Format(size_t failure_position) const
+  {
+    // The marker whose segment contains the failure is the section being read when it failed.
+    size_t last = count;
+    for (size_t i = 0; i < count; i++)
+    {
+      if (entries[i].second <= failure_position)
+        last = i;
+    }
+
+    std::string out;
+    const size_t begin = (last >= 6) ? (last - 6) : 0;
+    for (size_t i = begin; i < count; i++)
+    {
+      if (!out.empty())
+        out += " > ";
+      fmt::format_to(std::back_inserter(out), "{}@{}", entries[i].first, entries[i].second);
+    }
+    return out;
+  }
+};
+
+void StateLoadTraceCallback(void* userdata, const char* marker, size_t position)
+{
+  static_cast<StateLoadTrace*>(userdata)->Add(marker, position);
+}
+
+} // namespace
+
 bool System::LoadArcadeState(const char* path, Error* error)
 {
   CancelPendingArcadeSave(TRANSLATE_SV("System", "a state was loaded"));
@@ -6452,9 +6501,14 @@ bool System::LoadArcadeState(const char* path, Error* error)
   ClearMemorySaveStates();
 
   StateWrapper sw(buffer.state_data.cspan(0, buffer.state_size), StateWrapper::Mode::Read, buffer.version);
-  if (!DoState(sw, nullptr, true, false))
+  StateLoadTrace trace;
+  StateWrapper::SetMarkerCallback(&StateLoadTraceCallback, &trace);
+  const bool restored = DoState(sw, nullptr, true, false);
+  StateWrapper::SetMarkerCallback(nullptr, nullptr);
+  if (!restored)
   {
-    ERROR_LOG("Arcade state '{}' failed during restoration; rolling back.", Path::GetFileName(path));
+    ERROR_LOG("Arcade state '{}' failed during restoration at offset {}/{} (last sections: {}); rolling back.",
+              Path::GetFileName(path), sw.GetPosition(), buffer.state_size, trace.Format(sw.GetPosition()));
     StateWrapper rollback_sw(rollback.state_data.cspan(0, rollback.state_size), StateWrapper::Mode::Read,
                              rollback.version);
     if (!DoState(rollback_sw, nullptr, true, false))

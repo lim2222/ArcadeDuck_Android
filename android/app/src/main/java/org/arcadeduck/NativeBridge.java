@@ -212,7 +212,7 @@ public final class NativeBridge {
     public static native boolean netplayDumpNVRAM(String directory, String prefix);
 
     /** Installs one NVRAM component received from the host. */
-    public static native boolean netplayInstallNVRAM(String componentId, ByteBuffer data);
+    public static native boolean netplayInstallNVRAM(String gameId, String componentId, ByteBuffer data);
 
     /** Selects whether the touch overlay acts as player 1 or player 2. */
     public static native void setTouchPlayer(int player);

@@ -60,14 +60,22 @@ from the host and a periodic state CRC to detect desyncs.
   refused or silently desync.
 - **Both players must use the same MAME ROM set version.** Arcade sets are identified by
   their ROM CRCs, so a set built from a different MAME release usually contains different
-  ROMs even when the game still boots, which desyncs immediately. The session handshake
-  compares a compatibility signature (game id, ROM CRC digest, core build and a hash of
-  every emulation setting) and refuses mismatches with a message instead of desyncing.
+  ROMs even when the game still boots, which desyncs immediately.
 - Both phones need the same game in their library, the same BIOS files and the same
-  emulation settings. The handshake pins the deterministic profile (CPU mode, fastmem,
-  PGXP off, no overclock, no fast boot, default CD-ROM timing) and a fixed RTC.
+  emulation settings. The state handover is refused when the ROM, BIOS, media, machine
+  configuration, CPU execution mode or clock settings differ; matching the remaining
+  settings (renderer options, audio buffer sizes) is up to the players.
+- **Joining syncs before boot.** Long-press a game card and pick Netplay: the host starts
+  the game and shows its IP and pairing code; the guest enters them, receives the host's
+  NVRAM components, boots the same game with them installed and only then loads the host's
+  save state at a frame boundary. Loading a state into a machine that booted with
+  different persistent devices (NAND, EEPROM) fails, which is why NVRAM is installed
+  first.
 - Because both machines run the game, each player sees their own local picture and hears
   their own local audio; only inputs travel over the network.
+- When a desync is detected, each side writes its per-section state hashes to
+  `<DataRoot>/netplay/desync-<frame>-p<player>.parts` so the first diverging component can
+  be identified.
 
 ## Requirements
 

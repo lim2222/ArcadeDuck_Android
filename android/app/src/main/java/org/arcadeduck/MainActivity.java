@@ -89,6 +89,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static final int QUICK_STATE_SLOT = 1;
     /** Developer/automation hook: boot this path (in app storage) at startup. */
     private static final String EXTRA_ROM_PATH = "rom_path";
+    /** Automation hooks: start a netplay role directly, without tapping the UI. */
+    private static final String EXTRA_NETPLAY_HOST = "netplay_host";
+    private static final String EXTRA_NETPLAY_JOIN = "netplay_join";
+    private static final String EXTRA_NETPLAY_CODE = "netplay_code";
+    private static final String EXTRA_NETPLAY_GAME = "netplay_game";
 
     // The native emulator state is process-wide, so the worker thread and flags are shared
     // between activity instances. Serializing every native call on one thread avoids races
@@ -124,6 +129,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private RemotePlayAudioStreamer mAudioStreamer;
     private NetplayPeer mNetplayPeer;
     private TextView mNetplayInfoView;
+    // Pending netplay actions that complete once the game has booted.
+    private volatile NetplayPeer mPendingJoinPeer;
+    private volatile boolean mPendingNetplayHost;
+    private String mPendingNetplayCode;
+    private Runnable mPendingLocalNetworkAction;
+    private File mCurrentRomFile;
     private final Vibrator[] mGamepadVibrators = new Vibrator[2];
     private final int[] mLastRumbleAmplitude = {-1, -1};
     private final long[] mLastRumbleTime = {0, 0};
@@ -624,11 +635,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         return button;
     }
 
-    private NetplayPeer.Listener createNetplayListener() {
+    private NetplayPeer.Listener createNetplayListener(NetplayPeer peer) {
         return new NetplayPeer.Listener() {
             @Override
             public void onNetplayStatus(String message) {
                 runOnUiThread(() -> {
+                    if (mNetplayPeer != peer)
+                        return;
                     // Keep the last status visible in the menu, like Remote Play's info line.
                     if (mNetplayInfoView != null) {
                         mNetplayInfoView.setText(message);
@@ -641,7 +654,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             @Override
             public void onNetplayStopped() {
                 runOnUiThread(() -> {
+                    // A newer peer may already have replaced this one.
+                    if (mNetplayPeer != peer)
+                        return;
                     mNetplayPeer = null;
+                    mPendingJoinPeer = null;
+                    mPendingNetplayHost = false;
                     if (mNetplayInfoView != null) {
                         mNetplayInfoView.setText("");
                         mNetplayInfoView.setVisibility(View.GONE);
@@ -651,24 +669,47 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         };
     }
 
-    private void startNetplayHost() {
+    private void startNetplayHostNow() {
         if (!sBooted) {
             Toast.makeText(this, "Start a game first", Toast.LENGTH_SHORT).show();
             return;
         }
 
+        stopNetplay();
         NativeBridge.setTouchPlayer(1);
-        if (mNetplayPeer == null)
-            mNetplayPeer = new NetplayPeer();
-        mNetplayPeer.startHost(getNetplayStateFile(), createNetplayListener());
+        mNetplayPeer = new NetplayPeer();
+        mNetplayPeer.startHost(getNetplayStateFile(), mPendingNetplayCode,
+                               createNetplayListener(mNetplayPeer));
+        mPendingNetplayCode = null;
     }
 
-    private void showNetplayJoinDialog() {
-        if (!sBooted) {
-            Toast.makeText(this, "Start the same game first", Toast.LENGTH_SHORT).show();
+    /** Hosts from a library card: boots the game first when it is not already running. */
+    private void startNetplayHostFor(GameInfo game) {
+        if (game.isPS1()) {
+            Toast.makeText(this, "Netplay is arcade only", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!ensureLocalNetworkPermission(() -> startNetplayHostFor(game)))
+            return;
+
+        if (sBooted && game.id.equalsIgnoreCase(sCurrentGameId)) {
+            startNetplayHostNow();
             return;
         }
 
+        mPendingNetplayHost = true;
+        bootRomFile(new File(game.path));
+    }
+
+    private void showNetplayJoinDialog(GameInfo game) {
+        if (game.isPS1()) {
+            Toast.makeText(this, "Netplay is arcade only", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        showNetplayJoinDialog(game.id, game.path);
+    }
+
+    private void showNetplayJoinDialog(String gameId, String romPath) {
         final EditText address = new EditText(this);
         address.setHint("Host IP address");
         address.setSingleLine(true);
@@ -706,22 +747,58 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                     return;
                 }
 
-                NativeBridge.setTouchPlayer(2);
-                if (mNetplayPeer == null)
-                    mNetplayPeer = new NetplayPeer();
-                mNetplayPeer.join(host, port, code.getText().toString().trim(), getNetplayStateFile(),
-                                  createNetplayListener());
+                final String joinHost = host;
+                final int joinPort = port;
+                ensureLocalNetworkPermission(
+                    () -> joinNetplay(gameId, romPath, joinHost, joinPort, code.getText().toString().trim()));
             })
             .setNegativeButton(android.R.string.cancel, null)
             .show();
     }
 
-    private void stopNetplay() {
-        if (mNetplayPeer != null) {
-            mNetplayPeer.stop();
-            mNetplayPeer = null;
+    /**
+     * Joins a host. The game is (re)booted with the host's NVRAM before the state is loaded,
+     * which is the only order that makes the restore see the same persistent devices.
+     */
+    private void joinNetplay(String gameId, String romPath, String host, int port, String code) {
+        if (romPath == null) {
+            Toast.makeText(this, "Open the game from the library to join", Toast.LENGTH_LONG).show();
+            return;
         }
+
+        stopNetplay();
+        NativeBridge.setTouchPlayer(2);
+        final NetplayPeer peer = new NetplayPeer();
+        mNetplayPeer = peer;
+        mPendingJoinPeer = peer;
+        peer.join(host, port, code, gameId, getNetplayStateFile(), createNetplayListener(peer),
+                  hostGameId -> {
+                      runOnUiThread(() -> bootRomFile(new File(romPath)));
+                      return true;
+                  });
+    }
+
+    private void stopNetplay() {
+        mPendingNetplayHost = false;
+        final NetplayPeer peer = mNetplayPeer;
+        final NetplayPeer joinPeer = mPendingJoinPeer;
+        mPendingJoinPeer = null;
+        mNetplayPeer = null;
+        if (peer != null)
+            peer.stop();
+        if (joinPeer != null && joinPeer != peer)
+            joinPeer.notifyGameBooted(false);
         NativeBridge.setTouchPlayer(Prefs.getPlayAsP2(this) ? 2 : 1);
+    }
+
+    /** Runs the action once the local-network permission is granted (immediately when it is). */
+    private boolean ensureLocalNetworkPermission(Runnable action) {
+        if (LocalNetworkPermission.has(this))
+            return true;
+
+        mPendingLocalNetworkAction = action;
+        LocalNetworkPermission.request(this, REQUEST_LOCAL_NETWORK_PERMISSION);
+        return false;
     }
 
     private void updateRemotePlayButton() {
@@ -1158,6 +1235,16 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
 
             @Override
+            public void onNetplayHost(GameInfo game) {
+                startNetplayHostFor(game);
+            }
+
+            @Override
+            public void onNetplayJoin(GameInfo game) {
+                showNetplayJoinDialog(game);
+            }
+
+            @Override
             public void onAddRom() {
                 openRomFolderPicker();
             }
@@ -1466,6 +1553,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void bootRomFile(File romFile) {
         // Runs on the UI thread: update the screen first, then boot on the native thread.
         enterGame();
+        mCurrentRomFile = romFile;
         Toast.makeText(this, getString(R.string.status_booting, romFile.getName()), Toast.LENGTH_SHORT).show();
 
         nativeHandler().post(() -> {
@@ -1519,10 +1607,28 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 final String error = NativeBridge.getLastError();
                 Log.w(TAG, "Boot failed: " + error);
                 Prefs.clearOverrides();
+                mPendingNetplayHost = false;
+                final NetplayPeer joinPeer = mPendingJoinPeer;
+                mPendingJoinPeer = null;
                 runOnUiThread(() -> {
                     Toast.makeText(this, getString(R.string.status_boot_failed, error), Toast.LENGTH_LONG).show();
                     showLibrary();
                 });
+                if (joinPeer != null)
+                    joinPeer.notifyGameBooted(false);
+                return;
+            }
+
+            // Netplay actions that were queued until the game was running.
+            Log.i(TAG, "boot finished: netplayHost=" + mPendingNetplayHost + " joinPeer=" + (mPendingJoinPeer != null));
+            if (mPendingNetplayHost) {
+                mPendingNetplayHost = false;
+                runOnUiThread(this::startNetplayHostNow);
+            }
+            final NetplayPeer joinPeer = mPendingJoinPeer;
+            if (joinPeer != null) {
+                mPendingJoinPeer = null;
+                joinPeer.notifyGameBooted(true);
             }
         });
     }
@@ -1769,8 +1875,16 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mNetplayInfoView.setPadding(0, dp(4), 0, dp(4));
         mNetplayInfoView.setVisibility(View.GONE);
         content.addView(mNetplayInfoView);
-        addMenuTextAction(content, "Netplay Host", v -> startNetplayHost());
-        addMenuTextAction(content, "Netplay Join", v -> showNetplayJoinDialog());
+        addMenuTextAction(content, "Netplay Host",
+                          v -> ensureLocalNetworkPermission(this::startNetplayHostNow));
+        addMenuTextAction(content, "Netplay Join", v -> {
+            if (!sBooted || sCurrentGameId == null) {
+                Toast.makeText(this, "Start a game first", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            showNetplayJoinDialog(sCurrentGameId,
+                                  (mCurrentRomFile != null) ? mCurrentRomFile.getAbsolutePath() : null);
+        });
         addMenuTextAction(content, "Netplay Stop", v -> stopNetplay());
 
         final TextView controllerTitle = Ui.text(this, getString(R.string.menu_controller), 13.0f, Ui.TEXT_SECONDARY,
@@ -2431,10 +2545,16 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQUEST_LOCAL_NETWORK_PERMISSION) {
-            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED)
-                startRemotePlay();
-            else
+            final Runnable action = mPendingLocalNetworkAction;
+            mPendingLocalNetworkAction = null;
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                if (action != null)
+                    action.run();
+                else
+                    startRemotePlay();
+            } else {
                 Toast.makeText(this, R.string.remote_play_permission, Toast.LENGTH_LONG).show();
+            }
             return;
         }
 
@@ -2877,6 +2997,33 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             return;
 
         final String romPath = intent.getStringExtra(EXTRA_ROM_PATH);
+
+        // Automation hooks: start a netplay role directly instead of tapping the UI.
+        Log.i(TAG, "handleLaunchIntent: host=" + intent.hasExtra(EXTRA_NETPLAY_HOST) + " join=" +
+                       intent.hasExtra(EXTRA_NETPLAY_JOIN) + " rom=" + romPath);
+        if (intent.hasExtra(EXTRA_NETPLAY_HOST)) {
+            if (romPath == null || romPath.isEmpty())
+                return;
+            final String code = intent.getStringExtra(EXTRA_NETPLAY_CODE);
+            runOnUiThread(() -> {
+                mPendingNetplayCode = code;
+                mPendingNetplayHost = true;
+                bootRomFile(new File(romPath));
+            });
+            return;
+        }
+
+        if (intent.hasExtra(EXTRA_NETPLAY_JOIN)) {
+            final String host = intent.getStringExtra(EXTRA_NETPLAY_JOIN);
+            final String code = intent.getStringExtra(EXTRA_NETPLAY_CODE);
+            final String game = intent.getStringExtra(EXTRA_NETPLAY_GAME);
+            if (romPath == null || romPath.isEmpty() || host == null || host.isEmpty() ||
+                game == null || game.isEmpty())
+                return;
+            nativeHandler().post(() -> joinNetplay(game, romPath, host, NetplayPeer.DEFAULT_PORT, code));
+            return;
+        }
+
         if (romPath == null || romPath.isEmpty())
             return;
 
