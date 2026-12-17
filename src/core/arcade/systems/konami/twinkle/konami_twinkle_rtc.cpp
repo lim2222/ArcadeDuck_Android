@@ -1,10 +1,14 @@
 // SPDX-FileCopyrightText: 2026 StillJC
 // SPDX-License-Identifier: GPL-3.0-only
 
+#include "core/netplay_spike.h"
 #include "core/arcade/systems/konami/twinkle/konami_twinkle_rtc.h"
 
+#include "core/netplay_spike.h"
 #include "core/arcade/arcade_save_state.h"
+#include "core/netplay_spike.h"
 #include "core/settings.h"
+#include "core/netplay_spike.h"
 #include "core/system.h"
 
 #include "common/error.h"
@@ -319,13 +323,8 @@ bool IsUpdateInProgress()
 // The clock kept running on its battery while the cabinet was off, which the host's clock stands in for.
 void SetTimeFromHost()
 {
-  const std::time_t now = std::time(nullptr);
   std::tm local = {};
-#ifdef _WIN32
-  localtime_s(&local, &now);
-#else
-  localtime_r(&now, &local);
-#endif
+  NetplaySpike::GetEffectiveLocalTime(&local);
 
   s_registers[REG_SECOND] = Encode(static_cast<u32>(local.tm_sec % 60));
   s_registers[REG_MINUTE] = Encode(static_cast<u32>(local.tm_min));

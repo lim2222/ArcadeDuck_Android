@@ -178,6 +178,11 @@ public:
 
   bool DoMarker(const char* marker);
 
+  /// Observer for section markers, used by determinism tooling. It receives the marker and the
+  /// stream position just after the marker was written or read.
+  using MarkerCallback = void (*)(void* userdata, const char* marker, size_t position);
+  static void SetMarkerCallback(MarkerCallback callback, void* userdata);
+
   template<typename T>
   void DoEx(T* data, u32 version_introduced, T default_value)
   {

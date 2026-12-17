@@ -10,6 +10,8 @@
 #include "common/log.h"
 #include "common/string_util.h"
 
+#include "core/netplay_spike.h"
+
 #include "util/input_manager.h"
 #include "util/input_source.h"
 
@@ -29,6 +31,10 @@ constexpr u32 NUM_SOURCES = 4;
 constexpr u32 TOUCH_SOURCE_P1 = 0;
 constexpr u32 TOUCH_SOURCE_P2 = 3;
 std::atomic<u32> s_touch_source{TOUCH_SOURCE_P1};
+
+static_assert(NetplaySpike::INPUT_SOURCE_COUNT == NUM_SOURCES);
+static_assert(NetplaySpike::INPUT_BUTTON_COUNT == AndroidInput::NUM_BUTTONS);
+static_assert(NetplaySpike::INPUT_AXIS_COUNT == AndroidInput::NUM_AXES);
 
 struct Event
 {
@@ -124,6 +130,40 @@ void PushEvent(bool is_axis, u32 source, u32 index, float value)
   s_events.push_back(Event{is_axis, source, index, value});
 }
 
+NetplaySpike::InputPollState s_last_replayed_state;
+
+/// Dispatches the difference between the replayed pad state and the last one, so the
+/// InputManager sees the same transitions as a live poll.
+void DispatchReplayedState(const NetplaySpike::InputPollState& state)
+{
+  for (u32 source = 0; source < NUM_SOURCES; source++)
+  {
+    const u32 changed = state.sources[source].buttons ^ s_last_replayed_state.sources[source].buttons;
+    for (u32 button = 0; button < AndroidInput::NUM_BUTTONS; button++)
+    {
+      if ((changed & (1u << button)) == 0)
+        continue;
+
+      const InputBindingKey key = InputSource::MakeGenericControllerButtonKey(
+        InputSourceType::Android, source, static_cast<s32>(button));
+      InputManager::InvokeEvents(key, (state.sources[source].buttons & (1u << button)) ? 1.0f : 0.0f,
+                                 GetGenericBindingForButton(button));
+    }
+
+    for (u32 axis = 0; axis < AndroidInput::NUM_AXES; axis++)
+    {
+      if (state.sources[source].axes[axis] == s_last_replayed_state.sources[source].axes[axis])
+        continue;
+
+      const InputBindingKey key =
+        InputSource::MakeGenericControllerAxisKey(InputSourceType::Android, source, static_cast<s32>(axis));
+      InputManager::InvokeEvents(key, state.sources[source].axes[axis], GenericInputBinding::Unknown);
+    }
+  }
+
+  s_last_replayed_state = state;
+}
+
 class AndroidInputSource final : public InputSource
 {
 public:
@@ -156,11 +196,34 @@ public:
   void PollEvents() override
   {
     std::deque<Event> events;
+    std::array<std::array<bool, AndroidInput::NUM_BUTTONS>, NUM_SOURCES> button_state;
     std::array<std::array<float, AndroidInput::NUM_AXES>, NUM_SOURCES> axis_state;
     {
       std::lock_guard lock(s_event_mutex);
       events.swap(s_events);
+      button_state = s_button_state;
       axis_state = s_axis_state;
+    }
+
+    if (NetplaySpike::IsEnabled())
+    {
+      NetplaySpike::InputPollState spike_state;
+      for (u32 source = 0; source < NUM_SOURCES; source++)
+      {
+        for (u32 button = 0; button < AndroidInput::NUM_BUTTONS; button++)
+        {
+          if (button_state[source][button])
+            spike_state.sources[source].buttons |= (1u << button);
+        }
+        for (u32 axis = 0; axis < AndroidInput::NUM_AXES; axis++)
+          spike_state.sources[source].axes[axis] = axis_state[source][axis];
+      }
+
+      if (NetplaySpike::OnInputPoll(&spike_state))
+      {
+        DispatchReplayedState(spike_state);
+        return;
+      }
     }
 
     for (const Event& ev : events)

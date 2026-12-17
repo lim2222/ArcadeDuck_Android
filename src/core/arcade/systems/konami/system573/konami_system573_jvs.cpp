@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 StillJC
 // SPDX-License-Identifier: GPL-3.0-only
 
+#include "core/netplay_spike.h"
 #include "core/arcade/systems/konami/system573/konami_system573_jvs.h"
 
 #include "util/state_wrapper.h"
@@ -452,13 +453,8 @@ JVSBus::CommandResult JVSBus::ExecuteCalendarCommand(Node& node, std::span<const
     case CMD_CALENDAR_CLOCK:
     {
       // The host's local date and time: year, month, day, weekday (Sunday 0), hour, minute, second.
-      const std::time_t now = std::time(nullptr);
       std::tm local = {};
-#ifdef _MSC_VER
-      localtime_s(&local, &now);
-#else
-      localtime_r(&now, &local);
-#endif
+      NetplaySpike::GetEffectiveLocalTime(&local);
       const std::array<u8, 8> clock = {REPORT_NORMAL,
                                        static_cast<u8>(local.tm_year % 100),
                                        static_cast<u8>(local.tm_mon + 1),

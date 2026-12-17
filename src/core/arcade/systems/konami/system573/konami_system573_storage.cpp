@@ -5,8 +5,10 @@
 // FormatMemoryCardImage() is adapted from MemoryCardImage::Format() of DuckStation's src/core/memory_card_image.cpp
 // at commit 25bc8a64803df7e702db66e0f11d7b7d0fdc99f2, used under GPL-3.0.
 
+#include "core/netplay_spike.h"
 #include "core/arcade/systems/konami/system573/konami_system573_storage.h"
 
+#include "core/netplay_spike.h"
 #include "core/arcade/arcade_save_state.h"
 
 #include "util/state_wrapper.h"
@@ -84,13 +86,8 @@ bool FromBCD(u8 value, u32* result)
 // arcade clock is a plain calendar clock.
 s64 GetHostCalendarSeconds()
 {
-  const std::time_t now = std::time(nullptr);
   std::tm local = {};
-#ifdef _MSC_VER
-  localtime_s(&local, &now);
-#else
-  localtime_r(&now, &local);
-#endif
+  NetplaySpike::GetEffectiveLocalTime(&local);
 
   return DaysFromCivil(local.tm_year + 1900, static_cast<u32>(local.tm_mon + 1), static_cast<u32>(local.tm_mday)) *
            86400 +

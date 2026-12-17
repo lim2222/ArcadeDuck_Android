@@ -19,6 +19,7 @@
 #include "core/game_list.h"
 #include "core/gpu.h"
 #include "core/host.h"
+#include "core/netplay_spike.h"
 #include "custom_driver_android.h"
 #include "core/memory_card.h"
 #include "core/ps1_pad.h"
@@ -667,12 +668,17 @@ bool BootArcade(const std::string& rom_path)
   Error boot_error;
   RunTask(
     [&booted, &boot_error, rom_path]() {
+      // The determinism experiment pins settings before the machine is created.
+      NetplaySpike::ApplyFixedSettings();
+
       SystemBootParameters params;
       params.filename = rom_path;
       // Disc images boot as regular PlayStation games; archives use the arcade database.
       if (!IsDiscImagePath(rom_path))
         params.boot_intent = SystemBootIntent::PublicArcade;
       booted = System::BootSystem(std::move(params), &boot_error);
+      if (booted)
+        NetplaySpike::LogCompatibilitySignature();
     },
     true);
 

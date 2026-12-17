@@ -8,6 +8,17 @@
 #include <cstring>
 Log_SetChannel(StateWrapper);
 
+namespace {
+StateWrapper::MarkerCallback s_marker_callback = nullptr;
+void* s_marker_userdata = nullptr;
+} // namespace
+
+void StateWrapper::SetMarkerCallback(MarkerCallback callback, void* userdata)
+{
+  s_marker_callback = callback;
+  s_marker_userdata = userdata;
+}
+
 StateWrapper::StateWrapper(std::span<u8> data, Mode mode, u32 version)
   : m_data(data.data()), m_size(data.size()), m_mode(mode), m_version(version)
 {
@@ -103,6 +114,9 @@ bool StateWrapper::DoMarker(const char* marker)
   Do(&file_value);
   if (m_error)
     return false;
+
+  if (s_marker_callback)
+    s_marker_callback(s_marker_userdata, marker, m_pos);
 
   if (m_mode == Mode::Write || file_value.equals(marker))
     return true;

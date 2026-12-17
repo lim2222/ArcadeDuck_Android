@@ -359,6 +359,10 @@ bool LoadState(const char* path, Error* error, bool save_undo_state);
 bool SaveState(const char* path, Error* error, bool backup_existing_save);
 bool SaveResumeState(Error* error);
 
+/// Serializes the machine state into memory, without screenshot or metadata. Used by the
+/// determinism experiment to hash the state every frame.
+bool SaveStateToMemory(std::vector<u8>* data, Error* error);
+
 /// Runs the VM until the CPU execution is canceled.
 void Execute();
 

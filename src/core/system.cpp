@@ -42,6 +42,7 @@
 #include "mame_cheat_runtime.h"
 #include "mdec.h"
 #include "ps1_pad.h"
+#include "netplay_spike.h"
 #include "save_state_version.h"
 #include "sio.h"
 #include "sio0.h"
@@ -2496,6 +2497,9 @@ void System::FrameDone()
   // TODO: when running ahead, we can skip this (and the flush above)
   SPU::GeneratePendingSamples();
 
+  // Determinism experiment: hash the settled machine state at the frame boundary.
+  NetplaySpike::OnFrameComplete();
+
   if (s_mame_cheat_runtime && !Achievements::IsHardcoreModeActive())
     s_mame_cheat_runtime->FrameUpdate();
 
@@ -3640,6 +3644,19 @@ bool System::SaveState(const char* path, Error* error, bool backup_existing_save
                           5.0f);
 
   VERBOSE_LOG("Saving state took {:.2f} msec", save_timer.GetTimeMilliseconds());
+  return true;
+}
+
+bool System::SaveStateToMemory(std::vector<u8>* data, Error* error)
+{
+  if (!CheckSaveStateSupport(error))
+    return false;
+
+  SaveStateBuffer buffer;
+  if (!SaveStateToBuffer(&buffer, error, 0))
+    return false;
+
+  data->assign(buffer.state_data.begin(), buffer.state_data.begin() + buffer.state_size);
   return true;
 }
 

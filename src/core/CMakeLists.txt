@@ -377,6 +377,8 @@ add_library(core
   sio0.h
   spu.cpp
   spu.h
+  netplay_spike.cpp
+  netplay_spike.h
   system.cpp
   system.h
   texture_replacements.cpp

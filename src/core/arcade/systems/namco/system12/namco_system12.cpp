@@ -1,31 +1,56 @@
 // SPDX-FileCopyrightText: 2026 StillJC
 // SPDX-License-Identifier: GPL-3.0-only
 
+#include "core/netplay_spike.h"
 #include "core/arcade/systems/namco/system12/namco_system12.h"
+#include "core/netplay_spike.h"
 #include "core/arcade/devices/cpu/h8_3002_timer16.h"
+#include "core/netplay_spike.h"
 #include "core/arcade/devices/cpu/h8_3002_intc.h"
+#include "core/netplay_spike.h"
 #include "core/arcade/devices/audio/namco_c352.h"
+#include "core/netplay_spike.h"
 #include "core/arcade/devices/cpu/h8_3002_peripherals.h"
+#include "core/netplay_spike.h"
 #include "core/arcade/devices/jvs/jvs_bus.h"
+#include "core/netplay_spike.h"
 #include "core/arcade/devices/jvs/namco_cyberlead.h"
+#include "core/netplay_spike.h"
 #include "core/arcade/devices/jvs/namco_fca10.h"
+#include "core/netplay_spike.h"
 #include "core/arcade/devices/jvs/jvs_chain.h"
+#include "core/netplay_spike.h"
 #include "core/arcade/devices/jvs/namco_emio102.h"
+#include "core/netplay_spike.h"
 #include "core/arcade/devices/jvs/namco_empri101.h"
+#include "core/netplay_spike.h"
 #include "core/arcade/devices/namco/namco_system12_cdxa.h"
+#include "core/netplay_spike.h"
 #include "core/arcade/devices/namco/namco_system12_hsc.h"
 
+#include "core/netplay_spike.h"
 #include "core/arcade/arcade_database.h"
+#include "core/netplay_spike.h"
 #include "core/arcade/arcade_input.h"
+#include "core/netplay_spike.h"
 #include "core/arcade/arcade_output.h"
+#include "core/netplay_spike.h"
 #include "core/arcade/arcade_rom_loader.h"
+#include "core/netplay_spike.h"
 #include "core/bus.h"
+#include "core/netplay_spike.h"
 #include "core/cpu_core.h"
+#include "core/netplay_spike.h"
 #include "core/dma.h"
+#include "core/netplay_spike.h"
 #include "core/host.h"
+#include "core/netplay_spike.h"
 #include "core/save_state_version.h"
+#include "core/netplay_spike.h"
 #include "core/system.h"
+#include "core/netplay_spike.h"
 #include "core/timing_event.h"
+#include "core/netplay_spike.h"
 #include "core/settings.h"
 #include "util/cd_image.h"
 #include "util/image.h"
@@ -34,10 +59,13 @@
 #include "fmt/format.h"
 #include "imgui.h"
 
+#include "core/netplay_spike.h"
 #include "core/arcade/arcade_save_state.h"
+#include "core/netplay_spike.h"
 #include "core/arcade/devices/cpu/h8_300h_state.h"
 
 extern "C" {
+#include "core/netplay_spike.h"
 #include "core/arcade/third_party/h8_300h/system.h"
 }
 
@@ -1587,7 +1615,7 @@ void ResetH8RTC(RuntimeState& runtime)
   runtime.h8_rtc_clk = false;
   runtime.h8_rtc_data = false;
   runtime.h8_rtc_bit = 0;
-  runtime.h8_rtc_time = std::time(nullptr);
+  runtime.h8_rtc_time = NetplaySpike::GetEffectiveTime(std::time(nullptr));
   runtime.h8_rtc_millisecond_accumulator = 0;
   UpdateH8RTCRegisters(runtime);
 }
