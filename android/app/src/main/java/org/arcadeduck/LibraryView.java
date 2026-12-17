@@ -40,6 +40,8 @@ public final class LibraryView extends FrameLayout {
 
         void onNetplayJoin(GameInfo game);
 
+        void onNetplayAutoJoin(GameInfo game);
+
         void onAddRom();
 
         void onRefresh();
@@ -393,12 +395,15 @@ public final class LibraryView extends FrameLayout {
         new AlertDialog.Builder(context)
             .setTitle(game.title + " \u00B7 " + getResources().getString(R.string.netplay))
             .setItems(new String[]{getResources().getString(R.string.netplay_host),
-                                   getResources().getString(R.string.netplay_join)},
+                                   getResources().getString(R.string.netplay_join),
+                                   getResources().getString(R.string.netplay_auto_join)},
                       (dialog, which) -> {
                           if (which == 0)
                               mListener.onNetplayHost(game);
-                          else
+                          else if (which == 1)
                               mListener.onNetplayJoin(game);
+                          else
+                              mListener.onNetplayAutoJoin(game);
                       })
             .setNegativeButton(android.R.string.cancel, null)
             .show();

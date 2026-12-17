@@ -13,6 +13,9 @@ import java.io.BufferedWriter;
 import java.io.File;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.ByteBuffer;
@@ -63,6 +66,9 @@ public final class NetplayPeer {
     private Thread mAcceptThread;
     private Thread mReadThread;
     private Thread mSendThread;
+    private Thread mDiscoveryThread;
+    private volatile boolean mDiscoveryRunning;
+    private DatagramSocket mDiscoverySocket;
     private volatile boolean mRunning;
     private volatile boolean mReleasePending;
     private volatile CountDownLatch mBootLatch;
@@ -96,6 +102,7 @@ public final class NetplayPeer {
         mRunning = true;
         mAcceptThread = new Thread(this::acceptLoop, "NetplayAccept");
         mAcceptThread.start();
+        startDiscovery();
         Log.i(TAG, "Hosting on port " + DEFAULT_PORT + ", pairing code " + mPairingCode);
         listener.onNetplayStatus("Netplay host: port " + DEFAULT_PORT + ", code " + mPairingCode + "\nIP " +
                                  getLocalAddresses());
@@ -329,6 +336,72 @@ public final class NetplayPeer {
         }
     }
 
+    /** Answers UDP broadcast probes so a guest can fill in the address and pairing code. */
+    private void startDiscovery() {
+        if (mDiscoveryRunning)
+            return;
+
+        mDiscoveryRunning = true;
+        mDiscoveryThread = new Thread(this::discoveryLoop, "NetplayDiscovery");
+        mDiscoveryThread.start();
+    }
+
+    private void discoveryLoop() {
+        DatagramSocket socket = null;
+        try {
+            socket = new DatagramSocket(null);
+            socket.setReuseAddress(true);
+            socket.setBroadcast(true);
+            socket.bind(new InetSocketAddress(NetplayDiscovery.UDP_PORT));
+            mDiscoverySocket = socket;
+
+            final byte[] buffer = new byte[64];
+            final DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
+            while (mDiscoveryRunning) {
+                try {
+                    socket.receive(packet);
+                } catch (Exception e) {
+                    break;
+                }
+
+                if (!NetplayDiscovery.isProbe(buffer, packet.getLength()))
+                    continue;
+
+                final String game = NativeBridge.getRunningGameId();
+                final byte[] reply = NetplayDiscovery.encodeReply(DEFAULT_PORT, mPairingCode,
+                                                                  (game != null) ? game : "");
+                try {
+                    socket.send(new DatagramPacket(reply, reply.length, packet.getAddress(), packet.getPort()));
+                } catch (Exception e) {
+                    Log.w(TAG, "Discovery reply failed", e);
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Discovery responder failed", e);
+        } finally {
+            if (socket != null)
+                socket.close();
+            mDiscoverySocket = null;
+        }
+    }
+
+    private void stopDiscovery() {
+        mDiscoveryRunning = false;
+        final DatagramSocket socket = mDiscoverySocket;
+        mDiscoverySocket = null;
+        if (socket != null)
+            socket.close();
+
+        if (mDiscoveryThread != null) {
+            try {
+                mDiscoveryThread.join(500);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            mDiscoveryThread = null;
+        }
+    }
+
     private void setupStreams(Socket socket) throws Exception {
         mSocket = socket;
         mWriter = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
@@ -432,6 +505,7 @@ public final class NetplayPeer {
         mRunning = false;
         NativeBridge.netplayStop();
         notifyGameBooted(false);
+        stopDiscovery();
 
         try {
             if (mSocket != null)

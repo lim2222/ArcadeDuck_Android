@@ -19,7 +19,8 @@
     <string name="per_game_settings">Per-Game Settings</string>
     <string name="netplay">Netplay</string>
     <string name="netplay_host">Host</string>
-    <string name="netplay_join">Join</string>
+    <string name="netplay_join">Manual Join</string>
+    <string name="netplay_auto_join">Auto Join</string>
     <string name="cover_removed">Cover removed.</string>
     <string name="custom_cover_updated">Cover updated.</string>
     <string name="custom_cover_failed">Could not import the cover: %1$s</string>

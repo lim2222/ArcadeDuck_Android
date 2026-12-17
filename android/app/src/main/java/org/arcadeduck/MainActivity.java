@@ -57,6 +57,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import org.arcadeduck.remote.LocalNetworkPermission;
+import org.arcadeduck.remote.NetplayDiscovery;
 import org.arcadeduck.remote.NetplayPeer;
 import org.arcadeduck.remote.RemotePlayAudioStreamer;
 import org.arcadeduck.remote.RemotePlayHost;
@@ -134,7 +135,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private volatile boolean mPendingNetplayHost;
     private String mPendingNetplayCode;
     private Runnable mPendingLocalNetworkAction;
-    private File mCurrentRomFile;
     private final Vibrator[] mGamepadVibrators = new Vibrator[2];
     private final int[] mLastRumbleAmplitude = {-1, -1};
     private final long[] mLastRumbleTime = {0, 0};
@@ -712,18 +712,62 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             Toast.makeText(this, "Netplay is arcade only", Toast.LENGTH_SHORT).show();
             return;
         }
-        showNetplayJoinDialog(game.id, game.path);
+        showNetplayJoinDialog(game.id, game.path, null, null);
     }
 
-    private void showNetplayJoinDialog(String gameId, String romPath) {
+    /** Broadcasts a discovery probe and joins the host it finds, or falls back to the form. */
+    private void autoJoinNetplay(GameInfo game) {
+        if (game.isPS1()) {
+            Toast.makeText(this, "Netplay is arcade only", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        Toast.makeText(this, "Searching for a host...", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            final List<NetplayDiscovery.HostInfo> hosts = new ArrayList<>();
+            for (NetplayDiscovery.HostInfo host : NetplayDiscovery.probe(1500)) {
+                if (host.game.equalsIgnoreCase(game.id))
+                    hosts.add(host);
+            }
+
+            runOnUiThread(() -> {
+                if (hosts.isEmpty()) {
+                    Toast.makeText(this, "No host found - enter the address manually", Toast.LENGTH_LONG).show();
+                    showNetplayJoinDialog(game.id, game.path, null, null);
+                } else if (hosts.size() == 1) {
+                    final NetplayDiscovery.HostInfo host = hosts.get(0);
+                    Toast.makeText(this, "Found " + host.address + ", joining...", Toast.LENGTH_SHORT).show();
+                    joinNetplay(game.id, game.path, host.address, host.port, host.code);
+                } else {
+                    final String[] names = new String[hosts.size()];
+                    for (int i = 0; i < hosts.size(); i++)
+                        names[i] = hosts.get(i).displayName();
+                    new AlertDialog.Builder(this)
+                        .setTitle("Choose a host")
+                        .setItems(names, (dialog, which) -> {
+                            final NetplayDiscovery.HostInfo host = hosts.get(which);
+                            joinNetplay(game.id, game.path, host.address, host.port, host.code);
+                        })
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .show();
+                }
+            });
+        }, "NetplayProbe").start();
+    }
+
+    private void showNetplayJoinDialog(String gameId, String romPath, String initialHost, String initialCode) {
         final EditText address = new EditText(this);
         address.setHint("Host IP address");
         address.setSingleLine(true);
+        if (initialHost != null)
+            address.setText(initialHost);
         address.setInputType(android.text.InputType.TYPE_CLASS_TEXT |
                              android.text.InputType.TYPE_TEXT_VARIATION_URI);
         final EditText code = new EditText(this);
         code.setHint("Pairing code");
         code.setSingleLine(true);
+        if (initialCode != null)
+            code.setText(initialCode);
         code.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
 
         final LinearLayout layout = new LinearLayout(this);
@@ -1260,6 +1304,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
 
             @Override
+            public void onNetplayAutoJoin(GameInfo game) {
+                autoJoinNetplay(game);
+            }
+
+            @Override
             public void onAddRom() {
                 openRomFolderPicker();
             }
@@ -1568,7 +1617,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void bootRomFile(File romFile) {
         // Runs on the UI thread: update the screen first, then boot on the native thread.
         enterGame();
-        mCurrentRomFile = romFile;
         Toast.makeText(this, getString(R.string.status_booting, romFile.getName()), Toast.LENGTH_SHORT).show();
 
         nativeHandler().post(() -> {
@@ -1892,14 +1940,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         content.addView(mNetplayInfoView);
         addMenuTextAction(content, "Netplay Host",
                           v -> runWithLocalNetworkPermission(this::startNetplayHostNow));
-        addMenuTextAction(content, "Netplay Join", v -> {
-            if (!sBooted || sCurrentGameId == null) {
-                Toast.makeText(this, "Start a game first", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            showNetplayJoinDialog(sCurrentGameId,
-                                  (mCurrentRomFile != null) ? mCurrentRomFile.getAbsolutePath() : null);
-        });
         addMenuTextAction(content, "Netplay Stop", v -> stopNetplay());
 
         final TextView controllerTitle = Ui.text(this, getString(R.string.menu_controller), 13.0f, Ui.TEXT_SECONDARY,
