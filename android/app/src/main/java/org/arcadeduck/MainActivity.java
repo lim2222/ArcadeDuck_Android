@@ -647,7 +647,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                         mNetplayInfoView.setText(message);
                         mNetplayInfoView.setVisibility(View.VISIBLE);
                     }
-                    handleOSDMessage(0, "netplay", message, 6.0f);
+                    handleOSDMessage(0, "netplay", message, message.startsWith("Netplay host") ? 120.0f : 6.0f);
                 });
             }
 
@@ -689,9 +689,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             Toast.makeText(this, "Netplay is arcade only", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (!ensureLocalNetworkPermission(() -> startNetplayHostFor(game)))
-            return;
+        runWithLocalNetworkPermission(() -> beginNetplayHostFor(game));
+    }
 
+    private void beginNetplayHostFor(GameInfo game) {
         if (sBooted && game.id.equalsIgnoreCase(sCurrentGameId)) {
             startNetplayHostNow();
             return;
@@ -749,7 +750,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
                 final String joinHost = host;
                 final int joinPort = port;
-                ensureLocalNetworkPermission(
+                runWithLocalNetworkPermission(
                     () -> joinNetplay(gameId, romPath, joinHost, joinPort, code.getText().toString().trim()));
             })
             .setNegativeButton(android.R.string.cancel, null)
@@ -791,10 +792,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         NativeBridge.setTouchPlayer(Prefs.getPlayAsP2(this) ? 2 : 1);
     }
 
-    /** Runs the action once the local-network permission is granted (immediately when it is). */
-    private boolean ensureLocalNetworkPermission(Runnable action) {
-        if (LocalNetworkPermission.has(this))
+    /** Runs the action now, or once the local-network permission is granted. Returns true if it ran now. */
+    private boolean runWithLocalNetworkPermission(Runnable action) {
+        if (LocalNetworkPermission.has(this)) {
+            action.run();
             return true;
+        }
 
         mPendingLocalNetworkAction = action;
         LocalNetworkPermission.request(this, REQUEST_LOCAL_NETWORK_PERMISSION);
@@ -1876,7 +1879,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mNetplayInfoView.setVisibility(View.GONE);
         content.addView(mNetplayInfoView);
         addMenuTextAction(content, "Netplay Host",
-                          v -> ensureLocalNetworkPermission(this::startNetplayHostNow));
+                          v -> runWithLocalNetworkPermission(this::startNetplayHostNow));
         addMenuTextAction(content, "Netplay Join", v -> {
             if (!sBooted || sCurrentGameId == null) {
                 Toast.makeText(this, "Start a game first", Toast.LENGTH_SHORT).show();
