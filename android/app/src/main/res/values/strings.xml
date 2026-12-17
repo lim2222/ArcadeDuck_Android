@@ -17,7 +17,7 @@
     <string name="custom_game_cover">Custom Game Cover</string>
     <string name="remove_game_cover">Remove Game Cover</string>
     <string name="per_game_settings">Per-Game Settings</string>
-    <string name="netplay">Netplay</string>
+    <string name="netplay">LAN Play</string>
     <string name="netplay_host">Host</string>
     <string name="netplay_join">Manual Join</string>
     <string name="netplay_auto_join">Auto Join</string>

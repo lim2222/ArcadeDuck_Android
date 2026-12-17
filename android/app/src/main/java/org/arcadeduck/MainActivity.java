@@ -654,7 +654,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                     // shown as toasts until the game is running.
                     if (!sBooted)
                         Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show();
-                    handleOSDMessage(0, "netplay", message, message.startsWith("Netplay host") ? 120.0f : 6.0f);
+                    handleOSDMessage(0, "netplay", message, message.startsWith("LAN Play host") ? 120.0f : 6.0f);
                 });
             }
 
@@ -693,7 +693,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     /** Hosts from a library card: boots the game first when it is not already running. */
     private void startNetplayHostFor(GameInfo game) {
         if (game.isPS1()) {
-            Toast.makeText(this, "Netplay is arcade only", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "LAN Play is arcade only", Toast.LENGTH_SHORT).show();
             return;
         }
         runWithLocalNetworkPermission(() -> beginNetplayHostFor(game));
@@ -711,7 +711,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void showNetplayJoinDialog(GameInfo game) {
         if (game.isPS1()) {
-            Toast.makeText(this, "Netplay is arcade only", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "LAN Play is arcade only", Toast.LENGTH_SHORT).show();
             return;
         }
         showNetplayJoinDialog(game.id, game.path, null, null);
@@ -720,7 +720,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     /** Broadcasts a discovery probe and joins the host it finds, or falls back to the form. */
     private void autoJoinNetplay(GameInfo game) {
         if (game.isPS1()) {
-            Toast.makeText(this, "Netplay is arcade only", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "LAN Play is arcade only", Toast.LENGTH_SHORT).show();
             return;
         }
 
@@ -780,7 +780,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                                false));
 
         new AlertDialog.Builder(this)
-            .setTitle("Netplay Join")
+            .setTitle("LAN Play Join")
             .setView(layout)
             .setPositiveButton(android.R.string.ok, (dialog, which) -> {
                 String host = address.getText().toString().trim();
@@ -1274,7 +1274,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             public void onGameSelected(GameInfo game) {
                 // A join in progress boots the game itself; a manual start would race with it.
                 if (mPendingJoinPeer != null) {
-                    Toast.makeText(MainActivity.this, "Netplay is syncing - the game will start automatically",
+                    Toast.makeText(MainActivity.this, "LAN Play is syncing - the game will start automatically",
                                    Toast.LENGTH_SHORT)
                         .show();
                     return;
@@ -1942,9 +1942,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mNetplayInfoView.setPadding(0, dp(4), 0, dp(4));
         mNetplayInfoView.setVisibility(View.GONE);
         content.addView(mNetplayInfoView);
-        addMenuTextAction(content, "Netplay Host",
+        addMenuTextAction(content, "LAN Play Host",
                           v -> runWithLocalNetworkPermission(this::startNetplayHostNow));
-        addMenuTextAction(content, "Netplay Stop", v -> stopNetplay());
+        addMenuTextAction(content, "LAN Play Stop", v -> stopNetplay());
 
         final TextView controllerTitle = Ui.text(this, getString(R.string.menu_controller), 13.0f, Ui.TEXT_SECONDARY,
                                                  true);

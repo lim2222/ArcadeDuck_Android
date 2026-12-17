@@ -38,7 +38,7 @@ Licensed under the **GNU General Public License v3.0 only**, the same as ArcadeD
 - **Arcade peripherals**: control layouts for drums, guitar, dance pads, fishing reels, steering wheels and pedals, light guns, punch pads, mahjong panels and other cabinet controls.
 - **Audio**: AAudio output, volume/mute, surround expansion, time-stretch mode, buffer and latency targets, fast-forward volume and arcade gain.
 - **In-game menu**: resume, save/load state, controller preset and pad mode, analog toggle, stick as D-pad, Play As P2 for the touch overlay, OSD on/off, haptics, volume/mute and exit.
-- **Netplay (arcade only)**: two players over the local network, each phone running the game locally in lockstep and exchanging only pad input. Both players must use the same MAME ROM set version (identical ROM CRCs), the same core build and the same emulation settings.
+- **LAN Play (arcade only)**: two players over the local network, each phone running the game locally in lockstep and exchanging only pad input. Both players must use the same MAME ROM set version (identical ROM CRCs), the same core build and the same emulation settings.
 - **OSD**: performance statistics (FPS, speed, CPU/GPU, frame times, resolution, latency), top-left/top-right position and an on/off toggle.
 - **Hotkeys**: the extra in-game-menu button is configurable; the rest of the core hotkey list is not exposed in the Android UI yet.
 - **Other**: per-game settings saved as INI in the application folder, custom Vulkan driver management with crash protection, portrait/landscape layouts, and pause-on-background.
@@ -49,9 +49,9 @@ This is the Android app shell for the native layer in `src/arcadeduck-android`. 
 `SurfaceView`, drives the JNI entry points in `libarcadeduck.so`, and provides a game library,
 settings and in-game menu backed by the native arcade database.
 
-## Netplay
+## LAN Play
 
-Netplay keeps two ArcadeDuck instances on the same emulated frame and exchanges only pad
+LAN Play keeps two ArcadeDuck instances on the same emulated frame and exchanges only pad
 input, in the spirit of MAME's netplay: lockstep with a start-of-session state handover
 from the host and a periodic state CRC to detect desyncs.
 
@@ -65,7 +65,7 @@ from the host and a periodic state CRC to detect desyncs.
   emulation settings. The state handover is refused when the ROM, BIOS, media, machine
   configuration, CPU execution mode or clock settings differ; matching the remaining
   settings (renderer options, audio buffer sizes) is up to the players.
-- **Joining syncs before boot.** Long-press a game card and pick Netplay: the host starts
+- **Joining syncs before boot.** Long-press a game card and pick LAN Play: the host starts
   the game and shows its IP and pairing code; the guest enters them, receives the host's
   NVRAM components, boots the same game with them installed and only then loads the host's
   save state at a frame boundary. Loading a state into a machine that booted with

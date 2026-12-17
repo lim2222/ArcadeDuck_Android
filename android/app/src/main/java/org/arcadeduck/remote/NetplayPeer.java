@@ -120,7 +120,7 @@ public final class NetplayPeer {
         mAcceptThread.start();
         startDiscovery();
         Log.i(TAG, "Hosting on port " + DEFAULT_PORT + ", pairing code " + mPairingCode);
-        listener.onNetplayStatus("Netplay host: port " + DEFAULT_PORT + ", code " + mPairingCode + "\nIP " +
+        listener.onNetplayStatus("LAN Play host: port " + DEFAULT_PORT + ", code " + mPairingCode + "\nIP " +
                                  getLocalAddresses());
     }
 
@@ -275,7 +275,7 @@ public final class NetplayPeer {
             final JSONObject response = readMessage();
             if (response == null || !"accept".equals(response.optString("t"))) {
                 final String reason = (response != null) ? response.optString("reason") : "no answer";
-                mListener.onNetplayStatus("Netplay refused: " + reason);
+                mListener.onNetplayStatus("LAN Play refused: " + reason);
                 stop();
                 return;
             }
@@ -288,7 +288,7 @@ public final class NetplayPeer {
             for (;;) {
                 final JSONObject message = readMessage();
                 if (message == null) {
-                    mListener.onNetplayStatus("Netplay: connection lost while syncing");
+                    mListener.onNetplayStatus("LAN Play: connection lost while syncing");
                     stop();
                     return;
                 }
@@ -328,13 +328,13 @@ public final class NetplayPeer {
             mBootOk = false;
             if (!launcher.launchGame(hostGame)) {
                 sendMessage(new JSONObject().put("t", "bye").put("reason", "the game could not be started"));
-                mListener.onNetplayStatus("Netplay: the game could not be started");
+                mListener.onNetplayStatus("LAN Play: the game could not be started");
                 stop();
                 return;
             }
             if (!mBootLatch.await(180, TimeUnit.SECONDS) || !mBootOk) {
                 sendMessage(new JSONObject().put("t", "bye").put("reason", "the game did not start"));
-                mListener.onNetplayStatus("Netplay: the game did not start");
+                mListener.onNetplayStatus("LAN Play: the game did not start");
                 stop();
                 return;
             }
@@ -344,7 +344,7 @@ public final class NetplayPeer {
             mListener.onNetplayStatus("Downloading the host's save state...");
             final JSONObject stateMessage = readMessage();
             if (stateMessage == null || !"state".equals(stateMessage.optString("t"))) {
-                mListener.onNetplayStatus("Netplay: no state received");
+                mListener.onNetplayStatus("LAN Play: no state received");
                 stop();
                 return;
             }
@@ -353,22 +353,22 @@ public final class NetplayPeer {
             Files.write(mStateFile.toPath(), state);
             Log.i(TAG, "State received: " + state.length + " bytes");
 
-            mListener.onNetplayStatus("Netplay loading state...");
+            mListener.onNetplayStatus("LAN Play loading state...");
             NativeBridge.netplayRequestStateLoad(mStateFile.getAbsolutePath(), 2, false);
             for (int i = 0; i < 1500 && !NativeBridge.netplayIsActive(); i++)
                 Thread.sleep(10);
             if (!NativeBridge.netplayIsActive()) {
                 sendMessage(new JSONObject().put("t", "bye").put("reason", "state load failed"));
-                mListener.onNetplayStatus("Netplay: state load failed (see logcat)");
+                mListener.onNetplayStatus("LAN Play: state load failed (see logcat)");
                 stop();
                 return;
             }
 
             startIoThreads();
-            mListener.onNetplayStatus("Netplay running: you are player 2 (input delay " + inputDelay + ")");
+            mListener.onNetplayStatus("LAN Play running: you are player 2 (input delay " + inputDelay + ")");
         } catch (Exception e) {
             Log.w(TAG, "join failed", e);
-            mListener.onNetplayStatus("Netplay failed: " + e.getMessage() +
+            mListener.onNetplayStatus("LAN Play failed: " + e.getMessage() +
                                       " (enter the host IP, the port is fixed at " + DEFAULT_PORT + ")");
             stop();
         }
@@ -518,7 +518,7 @@ public final class NetplayPeer {
                     NativeBridge.netplayPushPeerCRC(message.optInt("f", 0), message.optInt("c", 0));
                     break;
                 case "bye":
-                    mListener.onNetplayStatus("Netplay ended by the peer: " + message.optString("reason"));
+                    mListener.onNetplayStatus("LAN Play ended by the peer: " + message.optString("reason"));
                     stop();
                     return;
                 default:
