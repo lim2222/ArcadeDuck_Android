@@ -1,135 +1,55 @@
-<p align="center">
-  <a href="https://stilljc.github.io/ArcadeDuck-Site/">
-    <img src="./data/resources/images/duck.png" alt="ArcadeDuck" width="300">
-  </a>
-</p>
+# ArcadeDuck Android (unofficial)
 
-<h1 align="center">ArcadeDuck</h1>
+An unofficial Android port of [ArcadeDuck](https://github.com/StillJC/ArcadeDuck), which is itself based on the final GPL-3.0-era codebase of [DuckStation](https://github.com/stenzek/duckstation).
 
-<p align="center">
-  An arcade-focused emulator for hardware derived from the original PlayStation architecture.
-  <br>
-  Built on the final GPL-era DuckStation codebase and focused on PS1-derived arcade hardware.
-</p>
+> **This project is not affiliated with, endorsed by, or supported by StillJC (ArcadeDuck) or the DuckStation authors.** Please do not report problems with this app to them. Use this repository's issue tracker instead.
 
-<p align="center">
-  <a href="https://github.com/StillJC/ArcadeDuck/releases">
-    <img alt="Stable Release" src="https://img.shields.io/github/v/release/StillJC/ArcadeDuck?style=for-the-badge&logo=github&label=Stable">
-  </a>
-  <a href="https://github.com/StillJC/ArcadeDuck/releases/tag/dev">
-    <img alt="Development Release" src="https://img.shields.io/badge/Dev-Latest%20Build-2f81f7?style=for-the-badge&logo=github">
-  </a>
-  <a href="https://github.com/StillJC/ArcadeDuck/actions/workflows/release-main.yml">
-    <img alt="Stable Build Status" src="https://img.shields.io/github/actions/workflow/status/StillJC/ArcadeDuck/release-main.yml?branch=main&style=for-the-badge&logo=githubactions&label=Stable%20Build">
-  </a>
-  <a href="https://github.com/StillJC/ArcadeDuck/actions/workflows/release-dev.yml">
-    <img alt="Development Build Status" src="https://img.shields.io/github/actions/workflow/status/StillJC/ArcadeDuck/release-dev.yml?branch=dev&style=for-the-badge&logo=githubactions&label=Dev%20Build">
-  </a>
-  <a href="https://discord.gg/e3ADpmY54f">
-    <img alt="Discord" src="https://img.shields.io/discord/1524596045097599099?style=for-the-badge&logo=discord&label=Discord">
-  </a>
-</p>
+## What this is
 
-ArcadeDuck started as an attempt to improve *The Simpsons Bowling* on Windows. That was apparently not enough trouble, so it grew into a broader project for PlayStation-derived arcade hardware and all the extra machinery arcade manufacturers bolted onto it.
+An Android (ARM64) frontend and native layer for the ArcadeDuck emulation core. The Android app, native layer and build system are new code written for this project; the emulation core comes from ArcadeDuck and DuckStation.
 
-ArcadeDuck is not intended to replace DuckStation as a retail PlayStation emulator. It is focused on arcade systems built around related PlayStation hardware.
+It also **adds PS BIOS loading, DualShock controller support and PS1 game playback**, which the upstream ArcadeDuck desktop build does not provide. PS1 controller and memory card support was re-implemented with reference to the last GPL-era DuckStation sources (GPL-3.0).
 
-## Get Started
+The Android app's screens, controls, settings, LAN Play and build details are documented in [android/README.md](android/README.md).
 
-> Please refer to [our website](https://stilljc.github.io/ArcadeDuck-Site/) for setup, supported hardware, compatibility, and documentation.
+## Features
 
-### Linux input permissions
+- Game library with in-place ROM folder scanning (arcade and PS1)
+- Renderers: OpenGL ES, Vulkan, software; optional custom Vulkan driver loading (experimental, verified on Adreno only)
+- PS1: PS BIOS, two memory card slots, DualShock touch controller, PGXP
+- Touch controls with layout editing, arcade peripheral mappings, touch "play as P2"
+- Physical gamepads on port 1 and 2, per-game mapping, rumble and haptics
+- LAN Play: two devices running the same arcade game in lockstep over the local network
+- VSync, frame pacing, on-screen display
+- Remote Play (experimental): stream the running game to a second device
 
-Native mouse, trackball and lightgun input uses evdev and requires read access to the corresponding `/dev/input/event*` devices. If a device is detected but its buttons or movement cannot be bound, check your input device permissions.
+## Requirements
 
-On distributions that grant this access through the `input` group, run the following as your normal user:
+- `arm64-v8a` device, Android 8.0 (API 26) or newer, OpenGL ES 3.1 (Vulkan optional)
+- Your own ROMs and PS BIOS files
 
-```sh
-sudo usermod -aG input "$USER"
-```
+## Building
 
-Log out completely and log back in (or reboot), then restart ArcadeDuck. This applies to AppImage, Flatpak and native builds. Flatpak also requires access to the devices inside its sandbox.
+No prebuilt binaries are distributed; build from source. The first build downloads and compiles all dependencies and takes a while. See [android/README.md](android/README.md) for the full steps.
 
-Membership in `input` can grant access to keyboard events as well as pointing devices. If your distribution already provides appropriate access through device-specific udev rules or ACLs, no group change is necessary. Batocera installations generally do not need this step. Do not run ArcadeDuck as root.
+## Status
 
-## Command-Line Launching
+A personal project, tested on a handful of Adreno devices only. Other GPUs are unverified. Expect rough edges.
 
-ArcadeDuck can launch recognized arcade ZIP archives directly from the command line. This is useful for cabinet frontends, shortcuts, scripts, and other launchers.
+## Development and AI assistance
 
-```powershell
-# Launch a set directly
-ArcadeDuck.exe "D:\Arcade\roms\tekken.zip"
+This project was developed with heavy use of AI coding assistants. It has been tested on real hardware, but review the code before trusting it.
 
-# Launch without the main ArcadeDuck window and enter fullscreen
-ArcadeDuck.exe -nogui -fullscreen "D:\Arcade\roms\tekken.zip"
-```
+## What is not included
 
-### Launching clones from merged ROM sets
-
-For hardware with split/merged-set support, a clone stored inside a merged parent archive is launched by passing the parent ZIP as the boot file and selecting the logical clone with `-arcadegame <id>`.
-
-```powershell
-ArcadeDuck.exe -nogui -fullscreen "D:\Arcade\roms\tekken.zip" -arcadegame tekkenac
-```
-
-In this example, `tekken.zip` is the physical parent archive and `tekkenac` is the ArcadeDuck game ID for the clone to boot. With a normal non-merged set, launch the clone ZIP directly instead.
-
-Run `ArcadeDuck.exe -help` for the built-in option list. See the [Command-Line Launching guide](https://stilljc.github.io/ArcadeDuck-Site/docs/command-line/) for split/merged ROM-set details, supported hardware, and the complete option reference.
-
-## ROM Manager DAT Files
-
-**Tools > Generate DAT File...** writes DAT files for ClrMamePro, RomVault, RomCenter and other ROM managers, with BIOS and device firmware in their own sets. The same files can be written from the command line:
-
-```powershell
-ArcadeDuck.exe -exportdat "D:\DATs\ArcadeDuck-All.dat"
-```
-
-Rebuild into a new, empty folder rather than your existing collection. See the [DAT export guide](docs/dat-export.md) for every option.
-
-## MAME Cheats
-
-ArcadeDuck supports native **MAME XML cheats**. Cheat files are not bundled with ArcadeDuck; supply your own compatible MAME-format files in the `cheats` folder beside ArcadeDuck.
-
-Use either the standard MAME cheat package:
-
-```text
-ArcadeDuck/
-    cheats/
-        cheat.7z
-```
-
-or loose XML files named with the game's **MAME shortname**:
-
-```text
-ArcadeDuck/
-    cheats/
-        cryptklr.xml
-        tekken.xml
-```
-
-With a game running, open **Cheats > Cheat Manager** in the normal Qt interface or **Cheat List** from the fullscreen/pause menu. Clone sets can fall back to their parent's cheat definition when an exact set definition is unavailable.
-
-Legacy `.cht`/GameShark-style cheat files and the old Cheat Code Editor are no longer supported. Memory Scanner and Memory Watch remain separate features.
-
-See the [MAME Cheats guide](https://stilljc.github.io/ArcadeDuck-Site/docs/cheats/) for setup, supported MAME cheat features, lookup behavior, and troubleshooting.
-
-## Building from Source
-
-- [Windows build instructions](docs/BUILDING_WINDOWS.md)
-- [Linux build instructions](docs/BUILDING_LINUX.md)
-
-## Community
-
-Join the ArcadeDuck Discord: [https://discord.gg/e3ADpmY54f](https://discord.gg/e3ADpmY54f)
-
-## Special Thanks to:
-
-- The DuckStation developers and contributors
-- Arcade1Up contributors whose *The Simpsons Bowling* work helped kick this whole thing off
-- [t-dollaz](https://github.com/t-dollaz) for the intermediate *The Simpsons Bowling* / Baby Phoenix work
-- The MAME developers for the hardware research, documentation, and device implementations that provide essential reference material
-- Everyone testing games, reporting bugs, digging through old arcade hardware, and helping us figure out what arcade engineers were doing in the 1990s
+No ROMs, game images, PS BIOS files, or GPU driver packages are bundled or distributed. Supply your own, from sources you are legally entitled to use.
 
 ## License
 
-ArcadeDuck is distributed under the GNU General Public License. See [LICENSE](LICENSE) for details.
+Licensed under the **GNU General Public License v3.0 only**, the same as ArcadeDuck. Original copyright notices from ArcadeDuck, DuckStation and third-party components are kept in the source files, in `NOTICE` and in `THIRD-PARTY-LICENSES.txt`. Modified files carry modification notices.
+
+## Credits
+
+- **StillJC**: [ArcadeDuck](https://github.com/StillJC/ArcadeDuck)
+- **Connor McLaughlin (stenzek) and DuckStation contributors**: [DuckStation](https://github.com/stenzek/duckstation)
+- Third-party libraries: SDL2, zstd, libwebp, libpng, libjpeg-turbo, FreeType, cpuinfo, SoundTouch, Shaderc (with glslang, SPIRV-Tools, SPIRV-Headers), SPIRV-Cross, [libadrenotools](https://github.com/bylaws/libadrenotools), and others listed in `THIRD-PARTY-LICENSES.txt`.

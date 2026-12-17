@@ -71,7 +71,7 @@ The `[Folders]` section of the settings file accepts `NVRAM` and `Prints` to
 move those folders out of the data directory.
 
 Native lightguns, mice and trackballs require host evdev permissions. See
-[Linux input permissions](../README.md#linux-input-permissions) for setup.
+[Linux input permissions](README-upstream.md#linux-input-permissions) for setup.
 Flatpak device access does not override host device permissions.
 
 ## Release packages

@@ -57,7 +57,7 @@ Settings and user data are stored in `~/.local/share/arcadeduck`, or in
 `$XDG_CONFIG_HOME/arcadeduck` when that variable is set.
 
 For native mouse, trackball and lightgun input, see
-[Linux input permissions](../README.md#linux-input-permissions).
+[Linux input permissions](README-upstream.md#linux-input-permissions).
 
 ## WSL2
 
