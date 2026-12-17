@@ -77,7 +77,6 @@ import java.util.Map;
  */
 public final class MainActivity extends Activity implements SurfaceHolder.Callback {
     private static final String TAG = "ArcadeDuck";
-    private static final int REQUEST_OPEN_ROM_FOLDER = 1;
     private static final int REQUEST_STORAGE_PERMISSION = 2;
     private static final int REQUEST_SETUP_APP_FOLDER = 3;
     private static final int REQUEST_SETUP_BIOS_FOLDER = 4;
@@ -175,7 +174,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private int mVolume;
     private boolean mMuted;
     private boolean mPausedForBackground;
-    private boolean mPendingFolderPick;
     private boolean mPendingNativeInit;
     private int mPendingSetupStep = -1;
     private int mSetupStep;
@@ -306,10 +304,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             final int step = mPendingSetupStep;
             mPendingSetupStep = -1;
             launchSetupFolderPicker(step);
-        }
-        if (mPendingFolderPick && hasRomFolderAccess()) {
-            mPendingFolderPick = false;
-            launchRomFolderPicker();
         }
 
         if (mPausedForBackground) {
@@ -1310,11 +1304,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             @Override
             public void onNetplayAutoJoin(GameInfo game) {
                 autoJoinNetplay(game);
-            }
-
-            @Override
-            public void onAddRom() {
-                openRomFolderPicker();
             }
 
             @Override
@@ -2532,22 +2521,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mSurfaceGeneration = 0;
     }
 
-    // --- ROM folder ---
-
-    private void openRomFolderPicker() {
-        if (!hasRomFolderAccess()) {
-            mPendingFolderPick = true;
-            requestRomFolderAccess();
-            return;
-        }
-        launchRomFolderPicker();
-    }
-
-    private boolean hasRomFolderAccess() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
-            return Environment.isExternalStorageManager();
-        return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
-    }
+    // --- Storage access ---
 
     /** Storage access needed to read game folders and write the application folder. */
     private boolean hasStorageAccess() {
@@ -2572,10 +2546,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
     }
 
-    private void requestRomFolderAccess() {
-        requestStorageAccess();
-    }
-
     /** True if the configured application folder is outside app-private storage and is not writable yet. */
     private boolean needsStorageAccessForAppFolder() {
         final String appFolder = Prefs.getApplicationFolder(this);
@@ -2592,12 +2562,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private static boolean isWithinFolder(String path, String folder) {
         return path.equals(folder) || path.startsWith(folder + File.separator);
-    }
-
-    private void launchRomFolderPicker() {
-        final Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        startActivityForResult(intent, REQUEST_OPEN_ROM_FOLDER);
     }
 
     @Override
@@ -2645,14 +2609,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 Toast.makeText(this, R.string.rom_folder_permission, Toast.LENGTH_LONG).show();
             }
             return;
-        }
-
-        if (mPendingFolderPick && granted) {
-            mPendingFolderPick = false;
-            launchRomFolderPicker();
-        } else {
-            mPendingFolderPick = false;
-            Toast.makeText(this, R.string.rom_folder_permission, Toast.LENGTH_LONG).show();
         }
     }
 
@@ -2722,23 +2678,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             importMemoryCardFromUri(slot, data.getData());
             return;
         }
-
-        if (requestCode != REQUEST_OPEN_ROM_FOLDER || resultCode != RESULT_OK || data == null)
-            return;
-
-        final Uri treeUri = data.getData();
-        if (treeUri == null)
-            return;
-
-        final String path = treeUriToPath(treeUri);
-        if (path == null) {
-            Toast.makeText(this, R.string.rom_folder_unsupported, Toast.LENGTH_LONG).show();
-            return;
-        }
-
-        Prefs.setRomFolder(this, path);
-        Toast.makeText(this, getString(R.string.rom_folder_set, path), Toast.LENGTH_LONG).show();
-        refreshLibrary();
     }
 
     /** Maps a SAF tree URI from the external storage provider to a filesystem path. */

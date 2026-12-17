@@ -42,8 +42,6 @@ public final class LibraryView extends FrameLayout {
 
         void onNetplayAutoJoin(GameInfo game);
 
-        void onAddRom();
-
         void onRefresh();
 
         void onOpenSettings();
@@ -225,20 +223,6 @@ public final class LibraryView extends FrameLayout {
         mGrid = content;
         scroll.addView(content);
         root.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
-
-        // Floating add button.
-        final TextView add = Ui.text(context, "+", 26.0f, Ui.ON_PRIMARY, true);
-        add.setGravity(Gravity.CENTER);
-        add.setBackground(Ui.ripple(0x44000000, Ui.rounded(context, Ui.PRIMARY, 28.0f)));
-        add.setElevation(Ui.dp(context, 8));
-        add.setClickable(true);
-        add.setFocusable(true);
-        add.setOnClickListener(v -> mListener.onAddRom());
-        final FrameLayout.LayoutParams addParams =
-            new FrameLayout.LayoutParams(Ui.dp(context, 56), Ui.dp(context, 56));
-        addParams.gravity = Gravity.BOTTOM | Gravity.END;
-        addParams.setMargins(0, 0, Ui.dp(context, 24), Ui.dp(context, 24));
-        addView(add, addParams);
 
         mColumns = computeColumns(getResources().getConfiguration().screenWidthDp);
     }
