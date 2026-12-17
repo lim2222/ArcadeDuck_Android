@@ -153,6 +153,33 @@ public final class NetplayPeer {
             sendMessage(new JSONObject().put("t", "state")
                             .put("data", Base64.getEncoder().encodeToString(state)));
             Log.i(TAG, "State sent: " + state.length + " bytes");
+
+            // Persist the host's cabinet NVRAM on the client too, so the restore finds matching
+            // backing data.
+            final File nvramDir = new File(mStateFile.getParentFile(), "netplay-nvram");
+            if (nvramDir.exists() || nvramDir.mkdirs()) {
+                final File[] oldFiles = nvramDir.listFiles();
+                if (oldFiles != null) {
+                    for (File file : oldFiles)
+                        file.delete();
+                }
+                if (NativeBridge.netplayDumpNVRAM(nvramDir.getAbsolutePath(), "nvram")) {
+                    final File[] files = nvramDir.listFiles();
+                    if (files != null) {
+                        for (File file : files) {
+                            final String name = file.getName();
+                            if (!name.startsWith("nvram.") || !name.endsWith(".bin"))
+                                continue;
+                            final String id = name.substring("nvram.".length(), name.length() - ".bin".length());
+                            final byte[] data = Files.readAllBytes(file.toPath());
+                            sendMessage(new JSONObject().put("t", "nvram").put("id", id)
+                                            .put("data", Base64.getEncoder().encodeToString(data)));
+                            Log.i(TAG, "NVRAM sent: " + id + " (" + data.length + " bytes)");
+                        }
+                    }
+                }
+            }
+            sendMessage(new JSONObject().put("t", "sync"));
         } catch (Exception e) {
             Log.w(TAG, "accept failed", e);
             stop();
@@ -186,6 +213,26 @@ public final class NetplayPeer {
             final byte[] state = Base64.getDecoder().decode(stateMessage.getString("data"));
             Files.write(mStateFile.toPath(), state);
             Log.i(TAG, "State received: " + state.length + " bytes");
+
+            // The host also sends its NVRAM components, then a sync marker.
+            for (;;) {
+                final JSONObject message = readMessage();
+                if (message == null) {
+                    mListener.onNetplayStatus("Netplay: connection lost while syncing");
+                    stop();
+                    return;
+                }
+                if ("nvram".equals(message.optString("t"))) {
+                    final byte[] data = Base64.getDecoder().decode(message.optString("data", ""));
+                    final ByteBuffer buffer = ByteBuffer.allocateDirect(data.length).order(ByteOrder.LITTLE_ENDIAN);
+                    buffer.put(data);
+                    final boolean ok = NativeBridge.netplayInstallNVRAM(message.optString("id"), buffer);
+                    Log.i(TAG, "NVRAM " + message.optString("id") + " installed=" + ok + " (" + data.length +
+                                   " bytes)");
+                } else if ("sync".equals(message.optString("t"))) {
+                    break;
+                }
+            }
 
             startIoThreads();
             NativeBridge.netplayRequestStateLoad(mStateFile.getAbsolutePath(), 2);

@@ -208,6 +208,12 @@ public final class NativeBridge {
     /** Game id of the running arcade set, e.g. "taiko2". */
     public static native String getRunningGameId();
 
+    /** Writes the machine's NVRAM components into a directory as <prefix>.<id>.bin. */
+    public static native boolean netplayDumpNVRAM(String directory, String prefix);
+
+    /** Installs one NVRAM component received from the host. */
+    public static native boolean netplayInstallNVRAM(String componentId, ByteBuffer data);
+
     /** Selects whether the touch overlay acts as player 1 or player 2. */
     public static native void setTouchPlayer(int player);
 

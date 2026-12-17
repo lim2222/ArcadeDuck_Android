@@ -12,6 +12,10 @@
 #include "util/remote_play_capture.h"
 #include "core/netplay_session.h"
 #include "core/system.h"
+
+#include "common/file_system.h"
+#include "common/path.h"
+
 #include <android/native_window_jni.h>
 #include <jni.h>
 
@@ -379,6 +383,28 @@ static jstring JNI_getRunningGameId(JNIEnv* env, jclass clazz)
   return StdStringToJString(env, System::GetGameSerial());
 }
 
+static jboolean JNI_netplayDumpNVRAM(JNIEnv* env, jclass clazz, jstring directory, jstring prefix)
+{
+  return System::DumpArcadeNVRAM(JStringToStdString(env, directory), JStringToStdString(env, prefix)) ? JNI_TRUE :
+                                                                                                      JNI_FALSE;
+}
+
+static jboolean JNI_netplayInstallNVRAM(JNIEnv* env, jclass clazz, jstring component_id, jobject buffer)
+{
+  const void* const data = env->GetDirectBufferAddress(buffer);
+  const jlong size = env->GetDirectBufferCapacity(buffer);
+  if (!data || size < 0)
+    return JNI_FALSE;
+
+  const std::string path =
+    Path::Combine(Path::Combine(EmuFolders::NVRAM, System::GetGameSerial()), JStringToStdString(env, component_id));
+  const std::string directory(Path::GetDirectory(path));
+  if (!FileSystem::CreateDirectory(directory.c_str(), false))
+    return JNI_FALSE;
+
+  return FileSystem::WriteBinaryFile(path.c_str(), data, static_cast<size_t>(size)) ? JNI_TRUE : JNI_FALSE;
+}
+
 static void JNI_setTouchPlayer(JNIEnv* env, jclass clazz, jint player)
 {
   AndroidInput::SetTouchSource((player == 2) ? 3 : 0);
@@ -656,6 +682,10 @@ static const JNINativeMethod s_native_methods[] = {
    reinterpret_cast<void*>(JNI_netplayReleaseStateHold)},
   {const_cast<char*>("getRunningGameId"), const_cast<char*>("()Ljava/lang/String;"),
    reinterpret_cast<void*>(JNI_getRunningGameId)},
+  {const_cast<char*>("netplayDumpNVRAM"), const_cast<char*>("(Ljava/lang/String;Ljava/lang/String;)Z"),
+   reinterpret_cast<void*>(JNI_netplayDumpNVRAM)},
+  {const_cast<char*>("netplayInstallNVRAM"), const_cast<char*>("(Ljava/lang/String;Ljava/nio/ByteBuffer;)Z"),
+   reinterpret_cast<void*>(JNI_netplayInstallNVRAM)},
   {const_cast<char*>("setTouchPlayer"), const_cast<char*>("(I)V"), reinterpret_cast<void*>(JNI_setTouchPlayer)},
   {const_cast<char*>("setButton"), const_cast<char*>("(IZ)V"), reinterpret_cast<void*>(JNI_setButton)},
   {const_cast<char*>("setAxis"), const_cast<char*>("(IF)V"), reinterpret_cast<void*>(JNI_setAxis)},
