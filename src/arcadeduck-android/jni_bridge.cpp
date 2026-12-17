@@ -380,6 +380,11 @@ static void JNI_netplayReleaseStateHold(JNIEnv* env, jclass clazz)
   NetplaySession::ReleaseStateHold();
 }
 
+static void JNI_netplaySetInputDelay(JNIEnv* env, jclass clazz, jint frames)
+{
+  NetplaySession::SetInputDelay(static_cast<u32>(frames));
+}
+
 static jstring JNI_getRunningGameId(JNIEnv* env, jclass clazz)
 {
   return StdStringToJString(env, System::GetGameSerial());
@@ -689,6 +694,8 @@ static const JNINativeMethod s_native_methods[] = {
    reinterpret_cast<void*>(JNI_netplayRequestStateLoad)},
   {const_cast<char*>("netplayReleaseStateHold"), const_cast<char*>("()V"),
    reinterpret_cast<void*>(JNI_netplayReleaseStateHold)},
+  {const_cast<char*>("netplaySetInputDelay"), const_cast<char*>("(I)V"),
+   reinterpret_cast<void*>(JNI_netplaySetInputDelay)},
   {const_cast<char*>("getRunningGameId"), const_cast<char*>("()Ljava/lang/String;"),
    reinterpret_cast<void*>(JNI_getRunningGameId)},
   {const_cast<char*>("netplayDumpNVRAM"), const_cast<char*>("(Ljava/lang/String;Ljava/lang/String;)Z"),

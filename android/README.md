@@ -73,6 +73,9 @@ from the host and a periodic state CRC to detect desyncs.
   first.
 - Because both machines run the game, each player sees their own local picture and hears
   their own local audio; only inputs travel over the network.
+- **Input delay is chosen automatically.** At join time the client measures the round trip
+  with a few probes and both machines delay every pad input by the same number of frames,
+  so frames do not stall waiting for the peer (0 frames on a fast local network).
 - When a desync is detected, each side writes its per-section state hashes to
   `<DataRoot>/netplay/desync-<frame>-p<player>.parts` so the first diverging component can
   be identified.

@@ -205,6 +205,9 @@ public final class NativeBridge {
     /** Lets a host held at the state-handover boundary continue. */
     public static native void netplayReleaseStateHold();
 
+    /** Frames of input delay; absorbs the network round trip instead of stalling every frame. */
+    public static native void netplaySetInputDelay(int frames);
+
     /** Game id of the running arcade set, e.g. "taiko2". */
     public static native String getRunningGameId();
 

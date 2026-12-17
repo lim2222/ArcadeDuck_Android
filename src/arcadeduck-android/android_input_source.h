@@ -79,4 +79,9 @@ void PushGamepadAxisEvent(u32 controller, u32 axis, float value);
 /// Releases every button and re-centers every axis, e.g. when the app loses focus.
 void ReleaseAllEvents();
 
+/// Netplay drives the pads from delayed packets while a lockstep session runs: live events
+/// keep updating the captured state but stop reaching the pad. Both run on the CPU thread.
+void BeginNetplayInput();
+void EndNetplayInput();
+
 } // namespace AndroidInput

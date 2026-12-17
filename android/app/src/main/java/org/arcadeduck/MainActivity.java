@@ -95,6 +95,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static final String EXTRA_NETPLAY_JOIN = "netplay_join";
     private static final String EXTRA_NETPLAY_CODE = "netplay_code";
     private static final String EXTRA_NETPLAY_GAME = "netplay_game";
+    private static final String EXTRA_NETPLAY_DELAY = "netplay_delay";
 
     // The native emulator state is process-wide, so the worker thread and flags are shared
     // between activity instances. Serializing every native call on one thread avoids races
@@ -133,6 +134,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     // Pending netplay actions that complete once the game has booted.
     private volatile NetplayPeer mPendingJoinPeer;
     private volatile boolean mPendingNetplayHost;
+    private volatile int mPendingNetplayDelay = -1;
     private String mPendingNetplayCode;
     private Runnable mPendingLocalNetworkAction;
     private final Vibrator[] mGamepadVibrators = new Vibrator[2];
@@ -819,6 +821,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         stopNetplay();
         NativeBridge.setTouchPlayer(2);
         final NetplayPeer peer = new NetplayPeer();
+        peer.setInputDelayOverride(mPendingNetplayDelay);
+        mPendingNetplayDelay = -1;
         mNetplayPeer = peer;
         mPendingJoinPeer = peer;
         peer.join(host, port, code, gameId, getNetplayStateFile(), createNetplayListener(peer),
@@ -3075,6 +3079,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             if (romPath == null || romPath.isEmpty() || host == null || host.isEmpty() ||
                 game == null || game.isEmpty())
                 return;
+            mPendingNetplayDelay = intent.getIntExtra(EXTRA_NETPLAY_DELAY, -1);
             nativeHandler().post(() -> joinNetplay(game, romPath, host, NetplayPeer.DEFAULT_PORT, code));
             return;
         }

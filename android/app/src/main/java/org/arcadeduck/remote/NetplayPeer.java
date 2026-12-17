@@ -76,12 +76,28 @@ public final class NetplayPeer {
     private Listener mListener;
     private String mPairingCode;
     private File mStateFile;
+    private int mInputDelayOverride = -1;
     private final ByteBuffer mInPacket = ByteBuffer.allocateDirect(PACKET_SIZE).order(ByteOrder.LITTLE_ENDIAN);
     private final ByteBuffer mOutPacket = ByteBuffer.allocateDirect(PACKET_SIZE).order(ByteOrder.LITTLE_ENDIAN);
     private final int[] mCrc = new int[2];
 
     public String getPairingCode() {
         return mPairingCode;
+    }
+
+    /** Forces the input delay, for testing; -1 (the default) derives it from the round trip. */
+    public void setInputDelayOverride(int frames) {
+        mInputDelayOverride = frames;
+    }
+
+    /** Frames of input delay that absorb a round trip of rttMs without stalling frames. */
+    private static int computeInputDelay(long rttMs) {
+        if (rttMs < 20)
+            return 0;
+        int delay = (int) ((rttMs + 8) / 17);
+        if (rttMs >= 50)
+            delay++;
+        return Math.min(delay, 20);
     }
 
     public boolean isRunning() {
@@ -178,19 +194,23 @@ public final class NetplayPeer {
             // the same persistent devices in memory.
             sendNVRAM(hostGame);
 
-            final JSONObject nvramAck = readMessage();
+            final JSONObject nvramAck = readMessageAnsweringPings();
             if (nvramAck == null || !"nvram-ok".equals(nvramAck.optString("t"))) {
                 Log.e(TAG, "client did not install the NVRAM");
                 stop();
                 return;
             }
 
-            final JSONObject booted = readMessage();
+            final JSONObject booted = readMessageAnsweringPings();
             if (booted == null || !"booted".equals(booted.optString("t"))) {
                 Log.e(TAG, "client game did not boot");
                 stop();
                 return;
             }
+
+            // The client measured the round trip; both machines must use the same delay.
+            final int inputDelay = booted.optInt("d", 0);
+            NativeBridge.netplaySetInputDelay(inputDelay);
 
             // Capture the state at a frame boundary and hold the machine until the client has
             // loaded it (the first received packet releases the hold).
@@ -285,6 +305,23 @@ public final class NetplayPeer {
             }
             sendMessage(new JSONObject().put("t", "nvram-ok"));
 
+            // Measure the round trip once the link is warm (the first message after connecting
+            // often pays a WiFi wake-up); the delay both machines use must cover it. A few
+            // probes, taking the minimum, ignore scheduling spikes.
+            long rttMs = Long.MAX_VALUE;
+            for (int i = 0; i < 3; i++) {
+                final long probeStart = android.os.SystemClock.elapsedRealtime();
+                sendMessage(new JSONObject().put("t", "ping").put("s", i));
+                final JSONObject pong = readMessage();
+                if (pong == null || !"pong".equals(pong.optString("t")))
+                    break;
+                rttMs = Math.min(rttMs, android.os.SystemClock.elapsedRealtime() - probeStart);
+            }
+            if (rttMs == Long.MAX_VALUE)
+                rttMs = 0;
+            final int inputDelay = (mInputDelayOverride >= 0) ? mInputDelayOverride : computeInputDelay(rttMs);
+            Log.i(TAG, "Round trip " + rttMs + " ms, input delay " + inputDelay + " frames");
+
             // Boot the game with the host's NVRAM in place, then announce it.
             mListener.onNetplayStatus("NVRAM ready, starting the game...");
             mBootLatch = new CountDownLatch(1);
@@ -301,7 +338,8 @@ public final class NetplayPeer {
                 stop();
                 return;
             }
-            sendMessage(new JSONObject().put("t", "booted"));
+            sendMessage(new JSONObject().put("t", "booted").put("d", inputDelay));
+            NativeBridge.netplaySetInputDelay(inputDelay);
 
             mListener.onNetplayStatus("Downloading the host's save state...");
             final JSONObject stateMessage = readMessage();
@@ -327,7 +365,7 @@ public final class NetplayPeer {
             }
 
             startIoThreads();
-            mListener.onNetplayStatus("Netplay running: you are player 2");
+            mListener.onNetplayStatus("Netplay running: you are player 2 (input delay " + inputDelay + ")");
         } catch (Exception e) {
             Log.w(TAG, "join failed", e);
             mListener.onNetplayStatus("Netplay failed: " + e.getMessage() +
@@ -426,6 +464,24 @@ public final class NetplayPeer {
             return (line != null) ? new JSONObject(line) : null;
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    /** Reads the next message, answering latency probes on the way. */
+    private JSONObject readMessageAnsweringPings() {
+        for (;;) {
+            final JSONObject message = readMessage();
+            if (message == null)
+                return null;
+            if ("ping".equals(message.optString("t"))) {
+                try {
+                    sendMessage(new JSONObject().put("t", "pong").put("s", message.optLong("s", 0)));
+                } catch (org.json.JSONException e) {
+                    Log.w(TAG, "pong encode failed", e);
+                }
+                continue;
+            }
+            return message;
         }
     }
 

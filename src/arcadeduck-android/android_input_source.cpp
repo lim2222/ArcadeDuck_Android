@@ -133,6 +133,27 @@ void PushEvent(bool is_axis, u32 source, u32 index, float value)
 
 NetplaySpike::InputPollState s_last_replayed_state;
 
+// While a netplay session is active the pads are driven from the delayed input packets
+// (see NetplaySession); live events are still recorded for capture but not delivered, so
+// there is exactly one writer of the pad state.
+bool s_netplay_input_active = false;
+std::array<std::array<bool, AndroidInput::NUM_BUTTONS>, NUM_SOURCES> s_applied_button_state = {};
+std::array<std::array<float, AndroidInput::NUM_AXES>, NUM_SOURCES> s_applied_axis_state = {};
+
+void InvokeButtonEvent(u32 source, u32 button, bool pressed)
+{
+  const InputBindingKey key =
+    InputSource::MakeGenericControllerButtonKey(InputSourceType::Android, source, static_cast<s32>(button));
+  InputManager::InvokeEvents(key, pressed ? 1.0f : 0.0f, GetGenericBindingForButton(button));
+}
+
+void InvokeAxisEvent(u32 source, u32 axis, float value)
+{
+  const InputBindingKey key =
+    InputSource::MakeGenericControllerAxisKey(InputSourceType::Android, source, static_cast<s32>(axis));
+  InputManager::InvokeEvents(key, value, GenericInputBinding::Unknown);
+}
+
 /// Copies the live state of a pad source for the netplay input exchange.
 void CaptureNetplaySource(u32 source, u32* buttons, float* axes)
 {
@@ -152,7 +173,8 @@ void CaptureNetplaySource(u32 source, u32* buttons, float* axes)
     axes[i] = s_axis_state[source][i];
 }
 
-/// Applies the peer's pad state to a source and forwards the changes to the InputManager.
+/// Applies a pad state to a source and forwards the changes to the InputManager. During a
+/// netplay session this is the only writer of the pad state, so it tracks what it applied.
 void ApplyNetplaySource(u32 source, u32 buttons, const float* axes)
 {
   if (source >= NUM_SOURCES)
@@ -162,12 +184,24 @@ void ApplyNetplaySource(u32 source, u32 buttons, const float* axes)
   std::array<float, AndroidInput::NUM_AXES> old_axes;
   {
     std::lock_guard lock(s_event_mutex);
-    old_buttons = s_button_state[source];
-    old_axes = s_axis_state[source];
-    for (u32 i = 0; i < AndroidInput::NUM_BUTTONS; i++)
-      s_button_state[source][i] = (buttons & (1u << i)) != 0;
-    for (u32 i = 0; i < AndroidInput::NUM_AXES; i++)
-      s_axis_state[source][i] = axes[i];
+    if (s_netplay_input_active)
+    {
+      old_buttons = s_applied_button_state[source];
+      old_axes = s_applied_axis_state[source];
+      for (u32 i = 0; i < AndroidInput::NUM_BUTTONS; i++)
+        s_applied_button_state[source][i] = (buttons & (1u << i)) != 0;
+      for (u32 i = 0; i < AndroidInput::NUM_AXES; i++)
+        s_applied_axis_state[source][i] = axes[i];
+    }
+    else
+    {
+      old_buttons = s_button_state[source];
+      old_axes = s_axis_state[source];
+      for (u32 i = 0; i < AndroidInput::NUM_BUTTONS; i++)
+        s_button_state[source][i] = (buttons & (1u << i)) != 0;
+      for (u32 i = 0; i < AndroidInput::NUM_AXES; i++)
+        s_axis_state[source][i] = axes[i];
+    }
   }
 
   for (u32 i = 0; i < AndroidInput::NUM_BUTTONS; i++)
@@ -176,9 +210,7 @@ void ApplyNetplaySource(u32 source, u32 buttons, const float* axes)
     if (pressed == old_buttons[i])
       continue;
 
-    const InputBindingKey key =
-      InputSource::MakeGenericControllerButtonKey(InputSourceType::Android, source, static_cast<s32>(i));
-    InputManager::InvokeEvents(key, pressed ? 1.0f : 0.0f, GetGenericBindingForButton(i));
+    InvokeButtonEvent(source, i, pressed);
   }
 
   for (u32 i = 0; i < AndroidInput::NUM_AXES; i++)
@@ -186,9 +218,7 @@ void ApplyNetplaySource(u32 source, u32 buttons, const float* axes)
     if (axes[i] == old_axes[i])
       continue;
 
-    const InputBindingKey key =
-      InputSource::MakeGenericControllerAxisKey(InputSourceType::Android, source, static_cast<s32>(i));
-    InputManager::InvokeEvents(key, axes[i], GenericInputBinding::Unknown);
+    InvokeAxisEvent(source, i, axes[i]);
   }
 }
 
@@ -238,6 +268,7 @@ public:
     s_button_state = {};
     s_axis_state = {};
     NetplaySession::SetInputCallbacks(&CaptureNetplaySource, &ApplyNetplaySource);
+    NetplaySession::SetInputSessionCallbacks(&AndroidInput::BeginNetplayInput, &AndroidInput::EndNetplayInput);
     return true;
   }
 
@@ -264,6 +295,13 @@ public:
       events.swap(s_events);
       button_state = s_button_state;
       axis_state = s_axis_state;
+    }
+
+    if (s_netplay_input_active)
+    {
+      // A netplay session drives the pads from its delayed packets (see BeginNetplayInput);
+      // the live events were still recorded above, so capture keeps seeing them.
+      return;
     }
 
     if (NetplaySpike::IsEnabled())
@@ -449,6 +487,51 @@ void AndroidInput::PushGamepadButtonEvent(u32 controller, u32 button, bool press
 void AndroidInput::PushGamepadAxisEvent(u32 controller, u32 axis, float value)
 {
   PushEvent(true, controller, axis, value);
+}
+
+void AndroidInput::BeginNetplayInput()
+{
+  std::lock_guard lock(s_event_mutex);
+  s_netplay_input_active = true;
+  for (u32 source = 0; source < NUM_SOURCES; source++)
+  {
+    s_applied_button_state[source] = s_button_state[source];
+    s_applied_axis_state[source] = s_axis_state[source];
+  }
+}
+
+void AndroidInput::EndNetplayInput()
+{
+  decltype(s_applied_button_state) applied_buttons;
+  decltype(s_applied_axis_state) applied_axes;
+  decltype(s_button_state) live_buttons;
+  decltype(s_axis_state) live_axes;
+  {
+    std::lock_guard lock(s_event_mutex);
+    if (!s_netplay_input_active)
+      return;
+
+    s_netplay_input_active = false;
+    applied_buttons = s_applied_button_state;
+    applied_axes = s_applied_axis_state;
+    live_buttons = s_button_state;
+    live_axes = s_axis_state;
+  }
+
+  // Bring the pad back to the live state the delayed packets were hiding.
+  for (u32 source = 0; source < NUM_SOURCES; source++)
+  {
+    for (u32 i = 0; i < AndroidInput::NUM_BUTTONS; i++)
+    {
+      if (live_buttons[source][i] != applied_buttons[source][i])
+        InvokeButtonEvent(source, i, live_buttons[source][i]);
+    }
+    for (u32 i = 0; i < AndroidInput::NUM_AXES; i++)
+    {
+      if (live_axes[source][i] != applied_axes[source][i])
+        InvokeAxisEvent(source, i, live_axes[source][i]);
+    }
+  }
 }
 
 void AndroidInput::ReleaseAllEvents()

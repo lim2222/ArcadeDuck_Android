@@ -42,8 +42,16 @@ u32 s_remote_player = 2;
 
 CaptureCallback s_capture = nullptr;
 ApplyCallback s_apply = nullptr;
+InputSessionCallback s_input_begin = nullptr;
+InputSessionCallback s_input_end = nullptr;
+bool s_input_session_begun = false;
+
+u32 s_input_delay = 0;
+u32 s_first_frame = 0;
+bool s_first_frame_valid = false;
 
 std::map<u32, FramePacket> s_peer_packets;
+std::map<u32, FramePacket> s_local_history;
 std::map<u32, u32> s_peer_crcs;
 std::deque<FramePacket> s_outgoing_packets;
 std::deque<std::pair<u32, u32>> s_outgoing_crcs;
@@ -167,7 +175,7 @@ void CaptureLocalSources(FramePacket* packet)
   }
 }
 
-void ApplyPeerSources(const FramePacket& packet)
+void ApplySources(u32 player, const FramePacket& packet)
 {
   if (!s_apply)
     return;
@@ -175,7 +183,7 @@ void ApplyPeerSources(const FramePacket& packet)
   for (u32 i = 0; i < SOURCES_PER_PLAYER; i++)
   {
     const SourceState& source = packet.sources[i];
-    s_apply(SourceFor(s_remote_player, i), source.buttons, source.axes.data());
+    s_apply(SourceFor(player, i), source.buttons, source.axes.data());
   }
 }
 
@@ -206,6 +214,25 @@ void SetInputCallbacks(CaptureCallback capture, ApplyCallback apply)
   s_apply = apply;
 }
 
+void SetInputSessionCallbacks(InputSessionCallback begin, InputSessionCallback end)
+{
+  s_input_begin = begin;
+  s_input_end = end;
+}
+
+void SetInputDelay(u32 frames)
+{
+  std::lock_guard lock(s_mutex);
+  s_input_delay = std::min(frames, MAX_INPUT_DELAY);
+  INFO_LOG("Netplay input delay: {} frames", s_input_delay);
+}
+
+u32 GetInputDelay()
+{
+  std::lock_guard lock(s_mutex);
+  return s_input_delay;
+}
+
 void Start(u32 local_player)
 {
   std::lock_guard lock(s_mutex);
@@ -213,6 +240,8 @@ void Start(u32 local_player)
   s_local_player = (local_player == 2) ? 2 : 1;
   s_remote_player = 3 - s_local_player;
   s_peer_packets.clear();
+  s_local_history.clear();
+  s_first_frame_valid = false;
   s_local_crcs.clear();
   s_peer_crcs.clear();
   s_outgoing_packets.clear();
@@ -334,6 +363,22 @@ bool IsStateSaveComplete()
 
 void OnFrameBoundary()
 {
+  // A stopped session gives the pads back to the live input path. This runs on the
+  // emulation thread, like the begin below.
+  {
+    bool end_input = false;
+    {
+      std::lock_guard lock(s_mutex);
+      if (!s_active && s_input_session_begun)
+      {
+        s_input_session_begun = false;
+        end_input = true;
+      }
+    }
+    if (end_input && s_input_end)
+      s_input_end();
+  }
+
   // State handover requests are serviced at the boundary even before the session is active:
   // the client joins by loading the host's state.
   {
@@ -356,6 +401,15 @@ void OnFrameBoundary()
       // Normalize the SPU sample event interval first: it depends on the host audio buffer,
       // which differs between devices, and it is part of the state.
       SPU::UpdateEventIntervalForNetplay();
+
+      // The peer starts exchanging input from this frame, so the input delay timeline
+      // starts here as well.
+      {
+        std::lock_guard lock(s_mutex);
+        s_first_frame = System::GetFrameNumber();
+        s_first_frame_valid = true;
+        s_local_history.clear();
+      }
 
       Error error;
       const bool saved = System::SaveState(save_path.c_str(), &error, false);
@@ -395,6 +449,9 @@ void OnFrameBoundary()
           s_local_player = (load_player == 2) ? 2 : 1;
           s_remote_player = 3 - s_local_player;
           s_peer_packets.clear();
+          s_local_history.clear();
+          s_first_frame = System::GetFrameNumber();
+          s_first_frame_valid = true;
           s_local_crcs.clear();
           s_peer_crcs.clear();
           s_outgoing_packets.clear();
@@ -432,9 +489,35 @@ void OnFrameBoundary()
   if (!s_active)
     return;
 
+  // The pads are driven by the delayed packets for the whole session, so the live event
+  // path is held back (the frontend switches it on here, on the emulation thread).
+  if (!s_input_session_begun)
+  {
+    s_input_session_begun = true;
+    lock.unlock();
+    if (s_input_begin)
+      s_input_begin();
+    lock.lock();
+  }
+
   s_outgoing_packets.push_back(local);
   while (s_outgoing_packets.size() > MAX_QUEUED_PACKETS)
     s_outgoing_packets.pop_front();
+
+  s_local_history.emplace(frame, local);
+
+  // Apply the input from `delay` frames ago: by then the peer's packet has had a round trip
+  // to arrive, so the frame normally runs without waiting. Both pads use the same delayed
+  // frame, which keeps the two machines on identical input pairs.
+  const u32 elapsed = (s_first_frame_valid && frame >= s_first_frame) ? (frame - s_first_frame) : 0;
+  const u32 delay = std::min(s_input_delay, elapsed);
+  const u32 apply_frame = frame - delay;
+
+  if ((frame % 600) == 0)
+  {
+    INFO_LOG("Netplay frame {}: input delay {}, peer queue {}, local queue {}", frame, delay,
+             s_peer_packets.size(), s_local_history.size());
+  }
 
   if (want_crc)
   {
@@ -461,9 +544,10 @@ void OnFrameBoundary()
   }
 
   if (!s_cv.wait_for(lock, std::chrono::milliseconds(FRAME_TIMEOUT_MS),
-                     [frame]() { return !s_active || s_peer_packets.count(frame) != 0; }))
+                     [apply_frame]() { return !s_active || s_peer_packets.count(apply_frame) != 0; }))
   {
-    WARNING_LOG("Netplay: peer input timed out at frame {}, ending the session", frame);
+    WARNING_LOG("Netplay: peer input timed out at frame {} (waiting for {}), ending the session", frame,
+                apply_frame);
     s_active = false;
     s_cv.notify_all();
     return;
@@ -471,15 +555,20 @@ void OnFrameBoundary()
   if (!s_active)
     return;
 
-  const FramePacket peer = s_peer_packets[frame];
-  s_peer_packets.erase(frame);
+  const FramePacket peer = s_peer_packets[apply_frame];
+  const auto local_it = s_local_history.find(apply_frame);
+  const FramePacket delayed_local = (local_it != s_local_history.end()) ? local_it->second : local;
 
-  // Drop anything clearly in the past.
-  while (!s_peer_packets.empty() && s_peer_packets.begin()->first < frame)
+  // Keep the applied frame itself: the first frames of a session repeat it until the delay
+  // has built up. Anything older is never needed again.
+  while (!s_peer_packets.empty() && s_peer_packets.begin()->first < apply_frame)
     s_peer_packets.erase(s_peer_packets.begin());
+  while (!s_local_history.empty() && s_local_history.begin()->first < apply_frame)
+    s_local_history.erase(s_local_history.begin());
 
   lock.unlock();
-  ApplyPeerSources(peer);
+  ApplySources(s_local_player, delayed_local);
+  ApplySources(s_remote_player, peer);
 }
 
 } // namespace NetplaySession
