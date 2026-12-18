@@ -34,6 +34,7 @@ import android.widget.Toast;
 import org.arcadeduck.Prefs;
 import org.arcadeduck.R;
 import org.arcadeduck.TouchControlsView;
+import org.arcadeduck.VirtualPad;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -118,6 +119,7 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         new java.util.concurrent.LinkedBlockingQueue<>();
     private Thread mControlSenderThread;
     private volatile boolean mControlSenderRunning;
+    private final boolean[] mHatState = new boolean[4];
 
     // Controls side menu.
     private FrameLayout mMenuOverlay;
@@ -1197,7 +1199,14 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (mConnected && KeyEvent.isGamepadButton(event.getKeyCode())) {
+        // The D-pad is not a "gamepad button" to Android, but the host maps it to the pad's
+        // directions, so it is forwarded too - except while the side menu is open, where it
+        // still navigates the menu.
+        final boolean menuOpen = mMenuOverlay != null && mMenuOverlay.getVisibility() == View.VISIBLE;
+        final boolean forward = mConnected &&
+                                (KeyEvent.isGamepadButton(event.getKeyCode()) ||
+                                 (!menuOpen && isDirectionKey(event.getKeyCode())));
+        if (forward) {
             if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
                 sendKey(event.getKeyCode(), true);
             else if (event.getAction() == KeyEvent.ACTION_UP)
@@ -1205,6 +1214,18 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
             return true;
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    private static boolean isDirectionKey(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_DPAD_UP:
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                return true;
+            default:
+                return false;
+        }
     }
 
     @Override
@@ -1219,9 +1240,29 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
             } catch (JSONException e) {
                 Log.w(TAG, "axis event encode failed", e);
             }
+
+            // Some pads report the D-pad as a hat axis instead of key events.
+            sendHat(event.getAxisValue(MotionEvent.AXIS_HAT_X), event.getAxisValue(MotionEvent.AXIS_HAT_Y));
             return true;
         }
         return super.onGenericMotionEvent(event);
+    }
+
+    private void sendHat(float hatX, float hatY) {
+        final boolean[] state = {hatY < -0.5f, hatY > 0.5f, hatX < -0.5f, hatX > 0.5f};
+        final int[] buttons = {VirtualPad.UP, VirtualPad.DOWN, VirtualPad.LEFT, VirtualPad.RIGHT};
+        for (int i = 0; i < state.length; i++) {
+            if (state[i] == mHatState[i])
+                continue;
+            mHatState[i] = state[i];
+            try {
+                sendControl(new JSONObject().put("t", RemotePlayProtocol.MSG_PAD)
+                                    .put("c", getViewerController()).put("b", buttons[i])
+                                    .put("down", state[i]));
+            } catch (JSONException e) {
+                Log.w(TAG, "hat event encode failed", e);
+            }
+        }
     }
 
     private int dp(int value) {
