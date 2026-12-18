@@ -379,6 +379,7 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         final String label = name + "\n" + host + ":" + port;
         final TextView entry = text(label, 15.0f, 0xFFFFFFFF);
         entry.setPadding(dp(12), dp(12), dp(12), dp(12));
+        entry.setFocusable(true);
         entry.setOnClickListener(v -> showPairingDialog(host, port));
         mHostList.addView(entry);
         if (!mConnected)
@@ -929,6 +930,8 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         view.setGravity(Gravity.CENTER);
         view.setPadding(dp(16), dp(10), dp(16), dp(10));
         view.setBackgroundColor(0xFF232836);
+        // Focusable so a gamepad's D-pad can reach the entries.
+        view.setFocusable(true);
         return view;
     }
 
@@ -1231,14 +1234,12 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        // The D-pad is not a "gamepad button" to Android, but the host maps it to the pad's
-        // directions, so it is forwarded too - except while the side menu is open, where it
-        // still navigates the menu.
+        // While the side menu is open the keys navigate it; the host gets them only while
+        // the game picture has the focus. The D-pad is not a "gamepad button" to Android but
+        // the host maps it to the pad directions, so it is forwarded too.
         final boolean menuOpen = mMenuOverlay != null && mMenuOverlay.getVisibility() == View.VISIBLE;
-        final boolean forward = mConnected &&
-                                (KeyEvent.isGamepadButton(event.getKeyCode()) ||
-                                 (!menuOpen && isDirectionKey(event.getKeyCode())));
-        if (forward) {
+        if (mConnected && !menuOpen &&
+            (KeyEvent.isGamepadButton(event.getKeyCode()) || isDirectionKey(event.getKeyCode()))) {
             if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
                 sendKey(event.getKeyCode(), true);
             else if (event.getAction() == KeyEvent.ACTION_UP)
