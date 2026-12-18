@@ -653,6 +653,15 @@ public final class Prefs {
             }
         }
 
+        final String default_key = layoutKey(null, landscape);
+        final String default_override = getOverride(default_key);
+        if (default_override != null)
+            return default_override.isEmpty() ? null : default_override;
+
+        final String default_value = prefs.getString(default_key, null);
+        if (default_value != null)
+            return default_value;
+
         final String fallback_key = landscape ? "touch_layout_landscape" : "touch_layout";
         final String override = getOverride(fallback_key);
         return (override != null) ? (override.isEmpty() ? null : override) : prefs.getString(fallback_key, null);

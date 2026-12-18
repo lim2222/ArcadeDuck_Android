@@ -356,10 +356,11 @@ public final class RemotePlayHost {
                         }
                     }
                     // The host plays player 1 while a viewer is connected, so the viewer is
-                    // always player 2.
+                    // always player 2. The game id lets the viewer use the same touch layout.
                     send(writer, new JSONObject().put("t", RemotePlayProtocol.MSG_ACCEPT)
                                      .put("v", RemotePlayProtocol.VERSION)
-                                     .put("p2", false));
+                                     .put("p2", false)
+                                     .put("game", org.arcadeduck.NativeBridge.getRunningGameId()));
                     notifyViewerConnected(true);
                     continue;
                 }

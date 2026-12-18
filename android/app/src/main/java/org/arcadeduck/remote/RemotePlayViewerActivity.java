@@ -129,6 +129,8 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
     private TextView mEditSizeLabel;
     private TextView mEditVisibilityButton;
     private int mVideoContainerBeforeEdit = View.GONE;
+    /** Game whose touch layout is used, once the host reported it; null = the global one. */
+    private volatile String mTouchGameId;
     private final Handler mTouchHideHandler = new Handler(Looper.getMainLooper());
     private final Runnable mHideTouchControls = () -> {
         if (mTouchControls != null) {
@@ -309,7 +311,7 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
     public void onConfigurationChanged(android.content.res.Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         if (mTouchControls != null) {
-            mTouchControls.setLayout(Prefs.getTouchLayout(this, null, isLandscape()));
+            mTouchControls.setLayout(Prefs.getTouchLayout(this, mTouchGameId, isLandscape()));
             if (mControllerPreset >= 0)
                 mTouchControls.applyControllerPreset(mControllerPreset);
         }
@@ -626,7 +628,18 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
                         final boolean viewerP2 = !hostP2;
                         Prefs.setPlayAsP2(RemotePlayViewerActivity.this, viewerP2);
                         Log.i(TAG, "Host play-as-P2=" + hostP2 + ", viewer play-as-P2=" + viewerP2);
+                        // Use the streamed game's touch layout, like the in-game menu does.
+                        mTouchGameId = message.optString("game", "");
+                        Log.i(TAG, "Using the touch layout of '" + mTouchGameId + "'");
                         runOnUiThread(() -> {
+                            if (mTouchGameId != null && !mTouchGameId.isEmpty()) {
+                                mControllerPreset = Prefs.getControllerPreset(RemotePlayViewerActivity.this,
+                                                                              mTouchGameId);
+                                mTouchControls.setLayout(
+                                    Prefs.getTouchLayout(RemotePlayViewerActivity.this, mTouchGameId,
+                                                         isLandscape()));
+                                updatePresetButtons();
+                            }
                             mStatus.setText(viewerP2 ? "Connected as player 2" : "Connected as player 1");
                             setVideoVisible(true);
                             closeControlMenu();
@@ -1238,7 +1251,7 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
     }
 
     private void finishEditingControls() {
-        Prefs.setTouchLayout(this, null, isLandscape(), mTouchControls.serializeLayout());
+        Prefs.setTouchLayout(this, mTouchGameId, isLandscape(), mTouchControls.serializeLayout());
         mTouchControls.setEditMode(false);
         mEditBar.setVisibility(View.GONE);
         mVideoContainer.setVisibility(mVideoContainerBeforeEdit);
