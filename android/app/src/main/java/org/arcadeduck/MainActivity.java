@@ -1748,6 +1748,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 mPendingJoinPeer = null;
                 joinPeer.notifyGameBooted(true);
             }
+
+            // The game is running now; start the touch auto-hide timer even if nothing is touched.
+            runOnUiThread(this::restartTouchAutoHide);
         });
     }
 
