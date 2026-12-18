@@ -207,6 +207,20 @@ public final class Prefs {
         get(context).edit().putInt("touch_alpha", value).apply();
     }
 
+    /** Seconds without input before the touch overlay hides; 0 keeps it visible. */
+    public static int getTouchAutoHideSeconds(Context context) {
+        final Integer override = getOverrideInt("touch_auto_hide");
+        return (override != null) ? override : get(context).getInt("touch_auto_hide", 0);
+    }
+
+    public static void setTouchAutoHideSeconds(Context context, int value) {
+        if (sEditingOverrides) {
+            sOverrides.put("touch_auto_hide", Integer.toString(value));
+            return;
+        }
+        get(context).edit().putInt("touch_auto_hide", value).apply();
+    }
+
     public static boolean getPauseOnBackground(Context context) {
         final Boolean override = getOverrideBool("pause_on_background");
         return (override != null) ? override : get(context).getBoolean("pause_on_background", true);

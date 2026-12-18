@@ -195,6 +195,8 @@
     <string name="audio_arcade_gain">Arcade gain</string>
     <string name="touch_scale">Touch control size</string>
     <string name="touch_alpha">Touch control opacity</string>
+    <string name="touch_auto_hide">Auto hide touch controls</string>
+    <string name="never">Never</string>
     <string name="aspect_ratio">Aspect ratio</string>
     <string name="aspect_4_3">4:3</string>
     <string name="aspect_16_9">16:9</string>

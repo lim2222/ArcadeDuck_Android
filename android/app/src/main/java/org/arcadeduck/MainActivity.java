@@ -113,6 +113,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView mPerformanceView;
     private final Map<String, TextView> mOsdViews = new HashMap<>();
     private final Handler mOsdHandler = new Handler(Looper.getMainLooper());
+    private final Handler mTouchHideHandler = new Handler(Looper.getMainLooper());
+    private final Runnable mHideTouchControls = () -> {
+        if (mTouchControls != null) {
+            Log.i(TAG, "Touch controls auto-hidden");
+            mTouchControls.setVisibility(View.INVISIBLE);
+        }
+    };
     private int mStreamWidth;
     private int mStreamHeight;
     private final Runnable mRestartRemoteVideo = this::restartRemoteVideoIfNeeded;
@@ -267,6 +274,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     @Override
     protected void onPause() {
+        cancelTouchAutoHide();
         // Do not leave buttons held while the app is in the background.
         if (mTouchControls != null)
             mTouchControls.releaseAll();
@@ -297,6 +305,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     protected void onResume() {
         super.onResume();
         applyTouchSettings();
+        restartTouchAutoHide();
 
         // The user may have just granted storage access in the system settings.
         if (mPendingNativeInit && hasStorageAccess()) {
@@ -1385,6 +1394,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void showLibrary() {
+        cancelTouchAutoHide();
         if (RemotePlayHost.getInstance().isRunning())
             stopRemotePlay();
         stopNetplay();
@@ -1590,6 +1600,37 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mEdgeSwipeZone.setVisibility(View.VISIBLE);
         mMenuOverlay.setVisibility(View.GONE);
         applyTouchSettings();
+        restartTouchAutoHide();
+    }
+
+    /**
+     * (Re)starts the idle timer that hides the touch overlay. The overlay comes back on the
+     * next touch. A setting of 0 (Never), the menu and the control editor keep it visible.
+     */
+    private void restartTouchAutoHide() {
+        mTouchHideHandler.removeCallbacks(mHideTouchControls);
+        final int seconds = Prefs.getTouchAutoHideSeconds(this);
+        if (seconds <= 0 || !sBooted || mMenuOverlay == null ||
+            mMenuOverlay.getVisibility() == View.VISIBLE ||
+            (mEditBar != null && mEditBar.getVisibility() == View.VISIBLE))
+            return;
+        mTouchHideHandler.postDelayed(mHideTouchControls, seconds * 1000L);
+    }
+
+    private void cancelTouchAutoHide() {
+        mTouchHideHandler.removeCallbacks(mHideTouchControls);
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            if (mTouchControls != null && mTouchControls.getVisibility() != View.VISIBLE) {
+                Log.i(TAG, "Touch controls shown on touch");
+                mTouchControls.setVisibility(View.VISIBLE);
+            }
+            restartTouchAutoHide();
+        }
+        return super.dispatchTouchEvent(event);
     }
 
     private void applyTouchSettings() {
@@ -2044,6 +2085,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (mMenuOverlay.getVisibility() == View.VISIBLE)
             return;
 
+        cancelTouchAutoHide();
         mTouchControls.releaseAll();
         NativeBridge.releaseAllInputs();
         mVolume = Prefs.getVolume(this);
@@ -2063,6 +2105,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (sBooted)
             mEdgeSwipeZone.setVisibility(View.VISIBLE);
         nativeHandler().post(() -> NativeBridge.setPaused(false));
+        restartTouchAutoHide();
     }
 
     /** Slides the menu drawer in from the left, or out again. */
@@ -2273,6 +2316,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void startEditingControls() {
+        cancelTouchAutoHide();
         mMenuOverlay.setVisibility(View.GONE);
         mTouchControls.setVisibility(View.VISIBLE);
         // Only the controls of the current controller preset are editable.

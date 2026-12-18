@@ -143,6 +143,20 @@ public final class SettingsView extends FrameLayout {
         addSeekRow(displayCard, getResources().getString(R.string.touch_alpha), 20, 100,
                    Prefs.getTouchAlpha(context), "%", value -> Prefs.setTouchAlpha(context, value));
         addDivider(displayCard);
+        {
+            final int[] autoHideValues = {5, 10, 20, 30, 60, 0};
+            final String[] autoHideOptions = new String[autoHideValues.length];
+            int autoHideIndex = autoHideValues.length - 1;
+            for (int i = 0; i < autoHideValues.length; i++) {
+                autoHideOptions[i] = (autoHideValues[i] == 0) ? getResources().getString(R.string.never) :
+                                                               autoHideValues[i] + " s";
+                if (autoHideValues[i] == Prefs.getTouchAutoHideSeconds(context))
+                    autoHideIndex = i;
+            }
+            addChoiceRow(displayCard, getResources().getString(R.string.touch_auto_hide), autoHideOptions,
+                         autoHideIndex, index -> Prefs.setTouchAutoHideSeconds(context, autoHideValues[index]));
+        }
+        addDivider(displayCard);
         addChoiceRow(displayCard, getResources().getString(R.string.aspect_ratio),
                      new String[]{getResources().getString(R.string.aspect_4_3),
                                   getResources().getString(R.string.aspect_16_9),
