@@ -380,6 +380,7 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         final TextView entry = text(label, 15.0f, 0xFFFFFFFF);
         entry.setPadding(dp(12), dp(12), dp(12), dp(12));
         entry.setFocusable(true);
+        entry.setFocusableInTouchMode(true);
         entry.setOnClickListener(v -> showPairingDialog(host, port));
         mHostList.addView(entry);
         if (!mConnected)
@@ -930,8 +931,9 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         view.setGravity(Gravity.CENTER);
         view.setPadding(dp(16), dp(10), dp(16), dp(10));
         view.setBackgroundColor(0xFF232836);
-        // Focusable so a gamepad's D-pad can reach the entries.
+        // Focusable (also in touch mode) so a gamepad's D-pad can reach the entries.
         view.setFocusable(true);
+        view.setFocusableInTouchMode(true);
         return view;
     }
 
@@ -1234,16 +1236,20 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        // While the side menu is open the keys navigate it; the host gets them only while
-        // the game picture has the focus. The D-pad is not a "gamepad button" to Android but
-        // the host maps it to the pad directions, so it is forwarded too.
-        final boolean menuOpen = mMenuOverlay != null && mMenuOverlay.getVisibility() == View.VISIBLE;
-        if (mConnected && !menuOpen &&
-            (KeyEvent.isGamepadButton(event.getKeyCode()) || isDirectionKey(event.getKeyCode()))) {
+        final int keyCode = event.getKeyCode();
+        final boolean forwardable = KeyEvent.isGamepadButton(keyCode) || isDirectionKey(keyCode);
+
+        // The viewer's own UI (host list, side menu, dialogs) gets the keys first.
+        if (isUiGamepadMode() &&
+            (forwardable || keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_DPAD_CENTER))
+            return dispatchUiGamepadKey(event);
+
+        // Otherwise they belong to the game running on the host.
+        if (mConnected && forwardable) {
             if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
-                sendKey(event.getKeyCode(), true);
+                sendKey(keyCode, true);
             else if (event.getAction() == KeyEvent.ACTION_UP)
-                sendKey(event.getKeyCode(), false);
+                sendKey(keyCode, false);
             return true;
         }
         return super.dispatchKeyEvent(event);
@@ -1300,6 +1306,102 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    // --- Gamepad UI navigation ---
+
+    /** True while the viewer's own UI should receive the gamepad keys. */
+    private boolean isUiGamepadMode() {
+        if (!mConnected)
+            return true;
+        return mMenuOverlay != null && mMenuOverlay.getVisibility() == View.VISIBLE;
+    }
+
+    private void ensureUiFocus() {
+        final View current = getCurrentFocus();
+        if (current != null && current.isShown())
+            return;
+        if (current != null)
+            current.clearFocus();
+
+        if (mMenuOverlay != null && mMenuOverlay.getVisibility() == View.VISIBLE)
+            focusFirst(mMenuPanel);
+        else
+            focusFirst(getWindow().getDecorView());
+    }
+
+    private static boolean focusFirst(View view) {
+        if (view == null || view.getVisibility() != View.VISIBLE)
+            return false;
+        if (view.isFocusable() && view.requestFocus())
+            return true;
+        if (view instanceof android.view.ViewGroup) {
+            final android.view.ViewGroup group = (android.view.ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                if (focusFirst(group.getChildAt(i)))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean moveUiFocus(int direction) {
+        final View focused = getCurrentFocus();
+        if (focused != null) {
+            final View next = focused.focusSearch(direction);
+            if (next != null && next != focused && next.requestFocus())
+                return true;
+        }
+
+        // Nothing in that direction (the focus can sit on a full-screen scrim): enter the
+        // open menu from its first entry.
+        if (mMenuOverlay != null && mMenuOverlay.getVisibility() == View.VISIBLE)
+            return focusFirst(mMenuPanel);
+        return focusFirst(getWindow().getDecorView());
+    }
+
+    private boolean dispatchUiGamepadKey(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN)
+            ensureUiFocus();
+
+        switch (event.getKeyCode()) {
+            case KeyEvent.KEYCODE_BUTTON_A:
+            case KeyEvent.KEYCODE_BUTTON_START:
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+            {
+                // Drop auto-repeat so holding the button does not confirm multiple items.
+                if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() > 0)
+                    return true;
+
+                // Let the focused Android view handle it as a normal confirm key.
+                final KeyEvent confirm =
+                    new KeyEvent(event.getDownTime(), event.getEventTime(), event.getAction(),
+                                 KeyEvent.KEYCODE_DPAD_CENTER, event.getRepeatCount());
+                return super.dispatchKeyEvent(confirm);
+            }
+
+            case KeyEvent.KEYCODE_BUTTON_B:
+                if (event.getAction() == KeyEvent.ACTION_UP)
+                    onBackPressed();
+                return true;
+
+            default:
+            {
+                final int direction = (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP) ? View.FOCUS_UP :
+                                      (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_DOWN) ? View.FOCUS_DOWN :
+                                      (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_LEFT) ? View.FOCUS_LEFT :
+                                      (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_RIGHT) ? View.FOCUS_RIGHT :
+                                                                                            -1;
+                if (direction >= 0) {
+                    // One move per press, not one per auto-repeat event.
+                    if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
+                        moveUiFocus(direction);
+                    return true;
+                }
+                return super.dispatchKeyEvent(event);
+            }
+        }
     }
 
     /** Letterboxes the stream instead of stretching it to the screen. */
