@@ -734,14 +734,20 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         Toast.makeText(this, "Searching for a host...", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             final List<NetplayDiscovery.HostInfo> hosts = new ArrayList<>();
-            for (NetplayDiscovery.HostInfo host : NetplayDiscovery.probe(1500)) {
-                if (host.game.equalsIgnoreCase(game.id))
-                    hosts.add(host);
+            // A single broadcast can be lost (WiFi power save, or the host still booting),
+            // so probe a few times before falling back to the manual form.
+            for (int attempt = 0; attempt < 3 && hosts.isEmpty(); attempt++) {
+                for (NetplayDiscovery.HostInfo host : NetplayDiscovery.probe(1500)) {
+                    if (host.game.equalsIgnoreCase(game.id))
+                        hosts.add(host);
+                }
             }
 
             runOnUiThread(() -> {
                 if (hosts.isEmpty()) {
-                    Toast.makeText(this, "No host found - enter the address manually", Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, "No host found - start LAN Play Host there, or enter the address manually",
+                                   Toast.LENGTH_LONG)
+                        .show();
                     showNetplayJoinDialog(game.id, game.path);
                 } else if (hosts.size() == 1) {
                     final NetplayDiscovery.HostInfo host = hosts.get(0);
