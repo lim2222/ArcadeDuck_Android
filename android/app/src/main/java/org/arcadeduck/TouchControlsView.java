@@ -1318,11 +1318,13 @@ public final class TouchControlsView extends View {
             stick.textSize = 0.0f;
         }
 
-        // Taiko drum: a wide oval matching tatacon.png.
+        // Taiko drum: a wide oval matching tatacon.png. It is sized relative to the screen, so
+        // only the touch-size setting scales it (not the screen-size factor of the other
+        // controls); at 100% it keeps the original size.
         final Control tatacon = mControls[TATACON];
         tatacon.circle = false;
         final float tataconScale = mItemScale[TATACON];
-        final float tataconHalfWidth = width * 0.45f * scale * tataconScale;
+        final float tataconHalfWidth = width * 0.45f * mControlScale * tataconScale;
         final float tataconHalfHeight = tataconHalfWidth / TATACON_ASPECT;
         final float tataconCx = mNormX[TATACON] * width;
         final float tataconCy = mNormY[TATACON] * height;
