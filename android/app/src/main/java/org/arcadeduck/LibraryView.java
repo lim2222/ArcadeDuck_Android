@@ -382,17 +382,14 @@ public final class LibraryView extends FrameLayout {
             .setTitle(game.title + " \u00B7 " + getResources().getString(R.string.netplay))
             .setItems(new String[]{getResources().getString(R.string.netplay_host),
                                    getResources().getString(R.string.netplay_join),
-                                   getResources().getString(R.string.netplay_auto_join),
-                                   getResources().getString(R.string.remote_play_host)},
+                                   getResources().getString(R.string.netplay_auto_join)},
                       (dialog, which) -> {
                           if (which == 0)
                               mListener.onNetplayHost(game);
                           else if (which == 1)
                               mListener.onNetplayJoin(game);
-                          else if (which == 2)
-                              mListener.onNetplayAutoJoin(game);
                           else
-                              mListener.onRemotePlayHost(game);
+                              mListener.onNetplayAutoJoin(game);
                       })
             .setNegativeButton(android.R.string.cancel, null)
             .show();
@@ -413,7 +410,8 @@ public final class LibraryView extends FrameLayout {
                 .setItems(new String[]{getResources().getString(R.string.custom_game_cover),
                                        getResources().getString(R.string.remove_game_cover),
                                        getResources().getString(R.string.per_game_settings),
-                                       getResources().getString(R.string.netplay)},
+                                       getResources().getString(R.string.netplay),
+                                       getResources().getString(R.string.remote_play_host)},
                           (dialog, which) -> {
                               if (which == 0)
                                   mListener.onCustomCover(game);
@@ -421,8 +419,10 @@ public final class LibraryView extends FrameLayout {
                                   mListener.onRemoveCover(game);
                               else if (which == 2)
                                   mListener.onGameSettings(game);
-                              else
+                              else if (which == 3)
                                   showNetplayMenu(context, game);
+                              else
+                                  mListener.onRemotePlayHost(game);
                           })
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
