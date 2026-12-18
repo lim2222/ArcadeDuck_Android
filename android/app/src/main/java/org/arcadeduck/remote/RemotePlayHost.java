@@ -12,7 +12,6 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import org.arcadeduck.Prefs;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
@@ -356,9 +355,11 @@ public final class RemotePlayHost {
                             Log.w(TAG, "Could not create video socket", e);
                         }
                     }
+                    // The host plays player 1 while a viewer is connected, so the viewer is
+                    // always player 2.
                     send(writer, new JSONObject().put("t", RemotePlayProtocol.MSG_ACCEPT)
                                      .put("v", RemotePlayProtocol.VERSION)
-                                     .put("p2", Prefs.getPlayAsP2(mAppContext)));
+                                     .put("p2", false));
                     notifyViewerConnected(true);
                     continue;
                 }

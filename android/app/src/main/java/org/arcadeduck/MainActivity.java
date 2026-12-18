@@ -134,8 +134,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private volatile NetplayPeer mPendingJoinPeer;
     private volatile boolean mPendingNetplayHost;
     private volatile int mPendingNetplayDelay = -1;
-    /** Local player slot (0 none, 1 P1, 2 P2): the pads and the touch overlay follow it. */
+    /** Local player slot for the physical pads in LAN Play (0 none, 1 host, 2 guest). */
     private volatile int mLocalPadSlot;
+    /** Slot the touch overlay is pinned to while a session runs (0 = follow the preference). */
+    private volatile int mTouchPadSlot;
     private String mPendingNetplayCode;
     private Runnable mPendingLocalNetworkAction;
     private final Vibrator[] mGamepadVibrators = new Vibrator[2];
@@ -444,8 +446,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (RemotePlayHost.getInstance().isRunning())
             return;
 
-        // All local inputs belong to one player; the viewer takes the other slot.
-        mLocalPadSlot = Prefs.getPlayAsP2(this) ? 2 : 1;
+        // The host plays player 1 and the viewer player 2, whatever the touch overlay
+        // preference says; the physical pads keep their own slots (pad 1 = port 1, pad 2 =
+        // port 2) so a second pad still lands on the second PS1 controller port.
+        mTouchPadSlot = 1;
         applyTouchPlayer();
         Prefs.setRemotePlayEnabled(this, true);
         RemotePlayHost.getInstance().start(this, Prefs.getRemotePlayPort(this), new RemotePlayHost.Listener() {
@@ -536,7 +540,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         Prefs.setRemotePlayEnabled(this, false);
         stopRemoteVideo();
         RemotePlayHost.getInstance().stop();
-        mLocalPadSlot = 0;
+        mTouchPadSlot = 0;
         applyTouchPlayer();
         updateRemotePlayButton();
     }
@@ -685,6 +689,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         stopNetplay();
         mLocalPadSlot = 1;
+        mTouchPadSlot = 1;
         NativeBridge.setTouchPlayer(1);
         mNetplayPeer = new NetplayPeer();
         mNetplayPeer.startHost(getNetplayStateFile(), mPendingNetplayCode,
@@ -818,6 +823,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         stopNetplay();
         mLocalPadSlot = 2;
+        mTouchPadSlot = 2;
         NativeBridge.setTouchPlayer(2);
         final NetplayPeer peer = new NetplayPeer();
         peer.setInputDelayOverride(mPendingNetplayDelay);
@@ -834,6 +840,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void stopNetplay() {
         mPendingNetplayHost = false;
         mLocalPadSlot = 0;
+        mTouchPadSlot = 0;
         final NetplayPeer peer = mNetplayPeer;
         final NetplayPeer joinPeer = mPendingJoinPeer;
         mPendingJoinPeer = null;
@@ -889,8 +896,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void applyTouchPlayer() {
         // A LAN Play session owns the touch overlay: it reports as the local player.
-        final int player = (mLocalPadSlot != 0) ? mLocalPadSlot :
-                                                          (Prefs.getPlayAsP2(this) ? 2 : 1);
+        final int player = (mTouchPadSlot != 0) ? mTouchPadSlot : (Prefs.getPlayAsP2(this) ? 2 : 1);
         NativeBridge.setTouchPlayer(player);
     }
 
