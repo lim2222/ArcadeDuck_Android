@@ -13,6 +13,8 @@ import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.Gravity;
@@ -123,6 +125,13 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
     private Thread mControlSenderThread;
     private volatile boolean mControlSenderRunning;
     private final boolean[] mHatState = new boolean[4];
+    private final Handler mTouchHideHandler = new Handler(Looper.getMainLooper());
+    private final Runnable mHideTouchControls = () -> {
+        if (mTouchControls != null) {
+            Log.i(TAG, "Touch controls auto-hidden");
+            mTouchControls.setVisibility(View.INVISIBLE);
+        }
+    };
 
     // Controls side menu.
     private FrameLayout mMenuOverlay;
@@ -193,6 +202,40 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         hideSystemUi();
         LocalNetworkPermission.request(this, 1);
         restartDiscovery();
+        restartTouchAutoHide();
+    }
+
+    /** Hides the touch overlay after the configured idle time; the next touch brings it back. */
+    private void restartTouchAutoHide() {
+        mTouchHideHandler.removeCallbacks(mHideTouchControls);
+        final int seconds = Prefs.getTouchAutoHideSeconds(this);
+        if (seconds <= 0)
+            return;
+        mTouchHideHandler.postDelayed(mHideTouchControls, seconds * 1000L);
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            if (mTouchControls != null && mTouchControls.getVisibility() != View.VISIBLE) {
+                Log.i(TAG, "Touch controls shown on touch");
+                mTouchControls.setVisibility(View.VISIBLE);
+            }
+            restartTouchAutoHide();
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        restartTouchAutoHide();
+    }
+
+    @Override
+    protected void onPause() {
+        mTouchHideHandler.removeCallbacks(mHideTouchControls);
+        super.onPause();
     }
 
     @Override
