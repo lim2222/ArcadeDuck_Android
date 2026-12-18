@@ -3401,6 +3401,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private boolean moveUiFocus(int focusDirection) {
+        // Hat axes and sticks arrive as motion events, which do not leave touch mode on
+        // their own; until something does, the focus system ignores the views that are not
+        // focusable in touch mode. (A key press such as L3 used to do this by accident.)
+        final View decor = getWindow().getDecorView();
+        if (decor.isInTouchMode())
+            decor.requestFocusFromTouch();
+
         ensureUiFocus();
         final View focused = getCurrentFocus();
         if (focused != null) {

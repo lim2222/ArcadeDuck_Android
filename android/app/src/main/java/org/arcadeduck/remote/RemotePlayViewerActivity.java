@@ -1356,6 +1356,12 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
     }
 
     private boolean moveUiFocus(int direction) {
+        // Hat axes arrive as motion events, which do not leave touch mode on their own;
+        // until something does, the focus system ignores most views.
+        final View decor = getWindow().getDecorView();
+        if (decor.isInTouchMode())
+            decor.requestFocusFromTouch();
+
         final View focused = getCurrentFocus();
         if (focused != null) {
             final View next = focused.focusSearch(direction);
