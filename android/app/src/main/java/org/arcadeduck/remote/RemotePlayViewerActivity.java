@@ -1269,18 +1269,21 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
 
     @Override
     public boolean onGenericMotionEvent(MotionEvent event) {
-        if (mConnected && ((event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK)) {
-            try {
-                final JSONArray values = new JSONArray();
-                for (int axis : FORWARDED_AXES)
-                    values.put((double) event.getAxisValue(axis));
-                sendControl(new JSONObject().put("t", RemotePlayProtocol.MSG_AXES)
-                                    .put("c", getViewerController()).put("v", values));
-            } catch (JSONException e) {
-                Log.w(TAG, "axis event encode failed", e);
+        if ((event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
+            if (mConnected && !isUiGamepadMode()) {
+                try {
+                    final JSONArray values = new JSONArray();
+                    for (int axis : FORWARDED_AXES)
+                        values.put((double) event.getAxisValue(axis));
+                    sendControl(new JSONObject().put("t", RemotePlayProtocol.MSG_AXES)
+                                        .put("c", getViewerController()).put("v", values));
+                } catch (JSONException e) {
+                    Log.w(TAG, "axis event encode failed", e);
+                }
             }
 
-            // Some pads report the D-pad as a hat axis instead of key events.
+            // Some pads report the D-pad as a hat axis instead of key events. It navigates
+            // the viewer's UI while that has the keys, and reaches the host otherwise.
             sendHat(event.getAxisValue(MotionEvent.AXIS_HAT_X), event.getAxisValue(MotionEvent.AXIS_HAT_Y));
             return true;
         }
@@ -1290,10 +1293,17 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
     private void sendHat(float hatX, float hatY) {
         final boolean[] state = {hatY < -0.5f, hatY > 0.5f, hatX < -0.5f, hatX > 0.5f};
         final int[] buttons = {VirtualPad.UP, VirtualPad.DOWN, VirtualPad.LEFT, VirtualPad.RIGHT};
+        final int[] directions = {View.FOCUS_UP, View.FOCUS_DOWN, View.FOCUS_LEFT, View.FOCUS_RIGHT};
+        final boolean uiMode = isUiGamepadMode();
         for (int i = 0; i < state.length; i++) {
             if (state[i] == mHatState[i])
                 continue;
             mHatState[i] = state[i];
+            if (uiMode) {
+                if (state[i])
+                    moveUiFocus(directions[i]);
+                continue;
+            }
             try {
                 sendControl(new JSONObject().put("t", RemotePlayProtocol.MSG_PAD)
                                     .put("c", getViewerController()).put("b", buttons[i])
