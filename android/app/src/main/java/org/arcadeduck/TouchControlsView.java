@@ -1322,7 +1322,7 @@ public final class TouchControlsView extends View {
         final Control tatacon = mControls[TATACON];
         tatacon.circle = false;
         final float tataconScale = mItemScale[TATACON];
-        final float tataconHalfWidth = width * 0.45f * tataconScale;
+        final float tataconHalfWidth = width * 0.45f * scale * tataconScale;
         final float tataconHalfHeight = tataconHalfWidth / TATACON_ASPECT;
         final float tataconCx = mNormX[TATACON] * width;
         final float tataconCy = mNormY[TATACON] * height;
