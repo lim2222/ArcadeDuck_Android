@@ -125,6 +125,10 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
     private Thread mControlSenderThread;
     private volatile boolean mControlSenderRunning;
     private final boolean[] mHatState = new boolean[4];
+    private LinearLayout mEditBar;
+    private TextView mEditSizeLabel;
+    private TextView mEditVisibilityButton;
+    private int mVideoContainerBeforeEdit = View.GONE;
     private final Handler mTouchHideHandler = new Handler(Looper.getMainLooper());
     private final Runnable mHideTouchControls = () -> {
         if (mTouchControls != null) {
@@ -167,6 +171,15 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         mTouchControls.setLayout(Prefs.getTouchLayout(this, null, isLandscape()));
         mTouchControls.setControlScale(Prefs.getTouchScale(this) / 100.0f);
         mTouchControls.setControlAlpha(Prefs.getTouchAlpha(this) / 100.0f);
+        mTouchControls.setEditListener(new TouchControlsView.EditListener() {
+            @Override
+            public void onControlSelected(int button) {
+                updateEditSizeLabel();
+            }
+
+            @Override
+            public void onControlSelectedForMapping(int button) {}
+        });
         mVideoContainer.addView(
             mTouchControls,
             new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
@@ -198,6 +211,11 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
                                                     Gravity.START | Gravity.TOP));
 
         buildControlMenu(outer);
+        mEditBar = buildEditBar();
+        mEditBar.setVisibility(View.GONE);
+        outer.addView(mEditBar, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                                                             FrameLayout.LayoutParams.WRAP_CONTENT,
+                                                             Gravity.BOTTOM));
         setContentView(outer);
         hideSystemUi();
         LocalNetworkPermission.request(this, 1);
@@ -269,6 +287,10 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
+        if (mEditBar != null && mEditBar.getVisibility() == View.VISIBLE) {
+            finishEditingControls();
+            return;
+        }
         if (mMenuOverlay != null && mMenuOverlay.getVisibility() == View.VISIBLE) {
             closeControlMenu();
             return;
@@ -1067,6 +1089,10 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         content.addView(sizeBar);
         updateTouchSizeLabel();
 
+        final TextView editControls = menuAction("Edit Controls");
+        editControls.setOnClickListener(v -> startEditingControls());
+        content.addView(editControls, menuParams());
+
         mHapticsButton = menuAction("");
         mHapticsButton.setOnClickListener(v -> toggleHaptics());
         content.addView(mHapticsButton, menuParams());
@@ -1090,6 +1116,9 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
 
     private void openControlMenu() {
         if (mMenuOverlay == null || mMenuOverlay.getVisibility() == View.VISIBLE)
+            return;
+        // The layout editor owns the screen until it is done.
+        if (mEditBar != null && mEditBar.getVisibility() == View.VISIBLE)
             return;
 
         mMenuOverlay.setVisibility(View.VISIBLE);
@@ -1135,6 +1164,124 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
         if (mTouchControls != null)
             mTouchControls.applyControllerPreset(preset);
         updatePresetButtons();
+    }
+
+    // --- Touch layout editor ---
+
+    private LinearLayout buildEditBar() {
+        final LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.VERTICAL);
+        bar.setBackgroundColor(0xE6171A21);
+        bar.setPadding(dp(12), dp(6), dp(12), dp(6));
+        // Keep touches on the bar from reaching the controls behind it.
+        bar.setClickable(true);
+
+        // Row 1: selected control, hide/show, done.
+        final LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        row1.setGravity(Gravity.CENTER_VERTICAL | Gravity.CENTER_HORIZONTAL);
+        mEditSizeLabel = text("", 13.0f, 0xFFFFFFFF);
+        mEditSizeLabel.setSingleLine(true);
+        mEditSizeLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        row1.addView(mEditSizeLabel, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f));
+        mEditVisibilityButton = editBarButton(getString(R.string.edit_hide), this::toggleEditingVisibility);
+        row1.addView(mEditVisibilityButton, editBarParams());
+        row1.addView(editBarButton(getString(R.string.done), this::finishEditingControls), editBarParams());
+        bar.addView(row1, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                                                       LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        // Row 2: size and reserved margin.
+        final LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        row2.setGravity(Gravity.CENTER_VERTICAL | Gravity.CENTER_HORIZONTAL);
+        row2.addView(text(getString(R.string.edit_size), 12.0f, 0xFFB8C4D8), editBarParams());
+        row2.addView(editBarButton("-", () -> adjustEditingScale(-0.1f)), editBarParams());
+        row2.addView(editBarButton("+", () -> adjustEditingScale(0.1f)), editBarParams());
+        row2.addView(text(getString(R.string.edit_margin), 12.0f, 0xFFB8C4D8), editBarParams());
+        row2.addView(editBarButton("-", () -> adjustEditingMargin(-0.1f)), editBarParams());
+        row2.addView(editBarButton("+", () -> adjustEditingMargin(0.1f)), editBarParams());
+        bar.addView(row2, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                                                       LinearLayout.LayoutParams.WRAP_CONTENT));
+        return bar;
+    }
+
+    private TextView editBarButton(String label, Runnable action) {
+        final TextView button = text(label, 13.0f, 0xFFFFFFFF);
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(dp(14), dp(6), dp(14), dp(6));
+        button.setBackgroundColor(0xFF232836);
+        button.setFocusable(true);
+        button.setOnClickListener(v -> action.run());
+        return button;
+    }
+
+    private LinearLayout.LayoutParams editBarParams() {
+        final LinearLayout.LayoutParams params =
+            new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                                          LinearLayout.LayoutParams.WRAP_CONTENT);
+        params.leftMargin = dp(6);
+        return params;
+    }
+
+    private void startEditingControls() {
+        closeControlMenu();
+        mVideoContainerBeforeEdit = mVideoContainer.getVisibility();
+        mVideoContainer.setVisibility(View.VISIBLE);
+        mHint.setVisibility(View.GONE);
+        mTouchControls.setVisibility(View.VISIBLE);
+        // Only the controls of the currently shown preset are editable.
+        mTouchControls.setEditPreset(mControllerPreset);
+        mTouchControls.setMappingMode(false);
+        mTouchControls.setEditMode(true);
+        mEditBar.setVisibility(View.VISIBLE);
+        updateEditSizeLabel();
+    }
+
+    private void finishEditingControls() {
+        Prefs.setTouchLayout(this, null, isLandscape(), mTouchControls.serializeLayout());
+        mTouchControls.setEditMode(false);
+        mEditBar.setVisibility(View.GONE);
+        mVideoContainer.setVisibility(mVideoContainerBeforeEdit);
+        mHint.setVisibility((mVideoContainerBeforeEdit == View.VISIBLE) ? View.GONE : View.VISIBLE);
+        openControlMenu();
+    }
+
+    private void updateEditSizeLabel() {
+        final int button = (mTouchControls != null) ? mTouchControls.getSelectedButton() : -1;
+        if (button < 0) {
+            mEditSizeLabel.setText(R.string.edit_select_hint);
+            mEditVisibilityButton.setEnabled(false);
+            return;
+        }
+
+        mEditSizeLabel.setText(getString(R.string.edit_size_label, TouchControlsView.controlName(button),
+                                         Math.round(mTouchControls.getSelectedScale() * 100.0f),
+                                         Math.round(mTouchControls.getControlAlpha(button) * 100.0f),
+                                         Math.round(mTouchControls.getControlMargin(button) * 100.0f)));
+        mEditVisibilityButton.setEnabled(true);
+        mEditVisibilityButton.setText(mTouchControls.isControlVisible(button) ? R.string.edit_hide :
+                                                                                R.string.edit_show);
+    }
+
+    private void toggleEditingVisibility() {
+        final int button = mTouchControls.getSelectedButton();
+        if (button < 0)
+            return;
+        mTouchControls.setControlVisible(button, !mTouchControls.isControlVisible(button));
+        updateEditSizeLabel();
+    }
+
+    private void adjustEditingScale(float delta) {
+        mTouchControls.adjustSelectedScale(delta);
+        updateEditSizeLabel();
+    }
+
+    private void adjustEditingMargin(float delta) {
+        final int button = mTouchControls.getSelectedButton();
+        if (button < 0)
+            return;
+        mTouchControls.adjustControlMargin(button, delta);
+        updateEditSizeLabel();
     }
 
     private void updatePresetButtons() {
