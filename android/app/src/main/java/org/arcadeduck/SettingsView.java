@@ -145,16 +145,17 @@ public final class SettingsView extends FrameLayout {
         addDivider(displayCard);
         {
             final int[] autoHideValues = {5, 10, 20, 30, 60, 0};
-            final String[] autoHideOptions = new String[autoHideValues.length];
-            int autoHideIndex = autoHideValues.length - 1;
+            final String[] autoHideLabels = {"5 s", "10 s", "20 s", "30 s", "60 s",
+                                             getResources().getString(R.string.never)};
+            final int autoHide = Prefs.getTouchAutoHideSeconds(context);
+            int autoHideIndex = 0;
             for (int i = 0; i < autoHideValues.length; i++) {
-                autoHideOptions[i] = (autoHideValues[i] == 0) ? getResources().getString(R.string.never) :
-                                                               autoHideValues[i] + " s";
-                if (autoHideValues[i] == Prefs.getTouchAutoHideSeconds(context))
+                if (autoHideValues[i] == autoHide)
                     autoHideIndex = i;
             }
-            addChoiceRow(displayCard, getResources().getString(R.string.touch_auto_hide), autoHideOptions,
-                         autoHideIndex, index -> Prefs.setTouchAutoHideSeconds(context, autoHideValues[index]));
+            addSeekRow(displayCard, getResources().getString(R.string.touch_auto_hide), autoHideValues.length - 1,
+                       autoHideIndex, index -> autoHideLabels[index],
+                       index -> Prefs.setTouchAutoHideSeconds(context, autoHideValues[index]));
         }
         addDivider(displayCard);
         addChoiceRow(displayCard, getResources().getString(R.string.aspect_ratio),
@@ -508,6 +509,13 @@ public final class SettingsView extends FrameLayout {
     @SuppressLint("SetTextI18n")
     private SeekBar addSeekRow(LinearLayout card, String title, int min, int max, int value, String suffix,
                                IntConsumer onChange) {
+        return addSeekRow(card, title, max - min, value - min, progress -> (min + progress) + suffix,
+                          progress -> onChange.accept(min + progress));
+    }
+
+    /** Slider with a caller-supplied label for each step. */
+    private SeekBar addSeekRow(LinearLayout card, String title, int max, int progress,
+                               java.util.function.IntFunction<String> label, IntConsumer onChange) {
         final Context context = getContext();
         final LinearLayout block = new LinearLayout(context);
         block.setOrientation(LinearLayout.VERTICAL);
@@ -518,25 +526,24 @@ public final class SettingsView extends FrameLayout {
         header.setGravity(Gravity.CENTER_VERTICAL);
         final TextView titleView = Ui.text(context, title, 15.0f, Ui.TEXT, false);
         header.addView(titleView, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f));
-        final TextView valueView = Ui.text(context, value + suffix, 15.0f, Ui.PRIMARY, true);
+        final TextView valueView = Ui.text(context, label.apply(progress), 15.0f, Ui.PRIMARY, true);
         header.addView(valueView);
         block.addView(header);
 
         final SeekBar seek = new SeekBar(context);
-        seek.setMax(max - min);
-        seek.setProgress(Math.max(0, Math.min(max - min, value - min)));
+        seek.setMax(max);
+        seek.setProgress(Math.max(0, Math.min(max, progress)));
         seek.setProgressTintList(ColorStateList.valueOf(Ui.PRIMARY));
         seek.setThumbTintList(ColorStateList.valueOf(Ui.PRIMARY));
         seek.setProgressBackgroundTintList(ColorStateList.valueOf(Ui.SURFACE_RAISED));
         seek.setPadding(0, Ui.dp(context, 6), 0, Ui.dp(context, 6));
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+            public void onProgressChanged(SeekBar seekBar, int newProgress, boolean fromUser) {
                 if (!fromUser)
                     return;
-                final int newValue = min + progress;
-                valueView.setText(newValue + suffix);
-                onChange.accept(newValue);
+                valueView.setText(label.apply(newProgress));
+                onChange.accept(newProgress);
             }
 
             @Override
