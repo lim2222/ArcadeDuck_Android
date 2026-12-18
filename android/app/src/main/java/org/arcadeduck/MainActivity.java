@@ -140,6 +140,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     // Pending netplay actions that complete once the game has booted.
     private volatile NetplayPeer mPendingJoinPeer;
     private volatile boolean mPendingNetplayHost;
+    private volatile boolean mPendingRemotePlayHost;
     private volatile int mPendingNetplayDelay = -1;
     /** Local player slot for the physical pads in LAN Play (0 none, 1 host, 2 guest). */
     private volatile int mLocalPadSlot;
@@ -722,6 +723,21 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
 
         mPendingNetplayHost = true;
+        bootRomFile(new File(game.path));
+    }
+
+    /** Hosts Remote Play from a library card, booting the game first when it is not running. */
+    private void startRemotePlayHostFor(GameInfo game) {
+        runWithLocalNetworkPermission(() -> beginRemotePlayHostFor(game));
+    }
+
+    private void beginRemotePlayHostFor(GameInfo game) {
+        if (sBooted && game.id.equalsIgnoreCase(sCurrentGameId)) {
+            startRemotePlay();
+            return;
+        }
+
+        mPendingRemotePlayHost = true;
         bootRomFile(new File(game.path));
     }
 
@@ -1337,6 +1353,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
 
             @Override
+            public void onRemotePlayHost(GameInfo game) {
+                startRemotePlayHostFor(game);
+            }
+
+            @Override
             public void onRefresh() {
                 refreshLibraryFromSource();
             }
@@ -1395,6 +1416,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private void showLibrary() {
         cancelTouchAutoHide();
+        mPendingRemotePlayHost = false;
         if (RemotePlayHost.getInstance().isRunning())
             stopRemotePlay();
         stopNetplay();
@@ -1725,6 +1747,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 Log.w(TAG, "Boot failed: " + error);
                 Prefs.clearOverrides();
                 mPendingNetplayHost = false;
+                mPendingRemotePlayHost = false;
                 final NetplayPeer joinPeer = mPendingJoinPeer;
                 mPendingJoinPeer = null;
                 runOnUiThread(() -> {
@@ -1741,6 +1764,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             if (mPendingNetplayHost) {
                 mPendingNetplayHost = false;
                 runOnUiThread(this::startNetplayHostNow);
+            }
+            if (mPendingRemotePlayHost) {
+                mPendingRemotePlayHost = false;
+                runOnUiThread(this::startRemotePlay);
             }
             final NetplayPeer joinPeer = mPendingJoinPeer;
             if (joinPeer != null) {
