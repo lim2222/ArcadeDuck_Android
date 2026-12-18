@@ -20,7 +20,7 @@ android {
         minSdk 26
         targetSdk 36
         versionCode 1
-        versionName '0.1.0'
+        versionName '1.0'
 
         ndk {
             // The native layer is only supported on arm64-v8a.
@@ -77,6 +77,12 @@ android {
 
     buildFeatures {
         buildConfig false
+    }
+
+    androidResources {
+        // The upstream duck logo is not part of this unofficial build. (aapt2's default
+        // ignores are kept, with duck.png added.)
+        ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:<dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~:duck.png'
     }
 
     packaging {
