@@ -1605,14 +1605,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     /**
      * (Re)starts the idle timer that hides the touch overlay. The overlay comes back on the
-     * next touch. A setting of 0 (Never), the menu and the control editor keep it visible.
+     * next touch; the in-game menu and the editor do not keep it awake, since a gamepad user
+     * never touches the screen. 0 seconds (Never) disables it.
      */
     private void restartTouchAutoHide() {
         mTouchHideHandler.removeCallbacks(mHideTouchControls);
         final int seconds = Prefs.getTouchAutoHideSeconds(this);
-        if (seconds <= 0 || !sBooted || mMenuOverlay == null ||
-            mMenuOverlay.getVisibility() == View.VISIBLE ||
-            (mEditBar != null && mEditBar.getVisibility() == View.VISIBLE))
+        if (seconds <= 0 || !sBooted)
             return;
         mTouchHideHandler.postDelayed(mHideTouchControls, seconds * 1000L);
     }
@@ -2088,7 +2087,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (mMenuOverlay.getVisibility() == View.VISIBLE)
             return;
 
-        cancelTouchAutoHide();
         mTouchControls.releaseAll();
         NativeBridge.releaseAllInputs();
         mVolume = Prefs.getVolume(this);
@@ -2319,7 +2317,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void startEditingControls() {
-        cancelTouchAutoHide();
         mMenuOverlay.setVisibility(View.GONE);
         mTouchControls.setVisibility(View.VISIBLE);
         // Only the controls of the current controller preset are editable.
