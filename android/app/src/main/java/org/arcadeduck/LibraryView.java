@@ -108,7 +108,7 @@ public final class LibraryView extends FrameLayout {
         refreshParams.rightMargin = Ui.dp(context, 8);
         bar.addView(refresh, refreshParams);
 
-        final TextView settings = Ui.text(context, getResources().getString(R.string.settings), 13.0f, Ui.PRIMARY,
+        final TextView settings = Ui.text(context, getResources().getString(R.string.settings), 13.0f, Ui.TEXT,
                                          true);
         settings.setPadding(Ui.dp(context, 16), Ui.dp(context, 8), Ui.dp(context, 16), Ui.dp(context, 8));
         settings.setBackground(Ui.ripple(Ui.RIPPLE,
@@ -156,7 +156,7 @@ public final class LibraryView extends FrameLayout {
         }
 
         final TextView remotePlay =
-            Ui.text(context, getResources().getString(R.string.remote_play), 13.0f, Ui.PRIMARY, true);
+            Ui.text(context, getResources().getString(R.string.remote_play), 13.0f, Ui.TEXT, true);
         remotePlay.setGravity(Gravity.CENTER);
         remotePlay.setPadding(Ui.dp(context, 16), Ui.dp(context, 6), Ui.dp(context, 16), Ui.dp(context, 6));
         remotePlay.setBackground(Ui.ripple(Ui.RIPPLE,
