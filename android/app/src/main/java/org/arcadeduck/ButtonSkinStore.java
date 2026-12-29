@@ -35,7 +35,13 @@ import java.util.zip.ZipInputStream;
 public final class ButtonSkinStore {
     private static final String TAG = "ButtonSkinStore";
 
-    private static final int MAX_IMAGE_DIMENSION = 256;
+    private static final int MAX_IMAGE_DIMENSION = 512;
+
+    /**
+     * Controls drawn over a large part of the screen keep a near-screen-resolution
+     * image, so the drum and wheel artwork does not look pixelated when stretched.
+     */
+    private static final int MAX_LARGE_IMAGE_DIMENSION = 1920;
 
     private ButtonSkinStore() {}
 
@@ -186,7 +192,9 @@ public final class ButtonSkinStore {
             return null;
 
         int sample = 1;
-        while (Math.max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= MAX_IMAGE_DIMENSION)
+        final int maxDimension = isLargeControl(fileKey(file.getName())) ? MAX_LARGE_IMAGE_DIMENSION :
+                                  MAX_IMAGE_DIMENSION;
+        while (Math.max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxDimension)
             sample *= 2;
 
         final BitmapFactory.Options options = new BitmapFactory.Options();
@@ -197,6 +205,16 @@ public final class ButtonSkinStore {
             Log.w(TAG, "Skin image too large: " + file, e);
             return null;
         }
+    }
+
+    /** True for the drum and steering wheel images, which cover a large area of the screen. */
+    private static boolean isLargeControl(String key) {
+        if (key == null)
+            return false;
+        if (key.endsWith("_pressed"))
+            key = key.substring(0, key.length() - "_pressed".length());
+        return key.equals("tatacon") || key.equals("steering") || key.equals("steering_wheel") ||
+               key.equals("wheel");
     }
 
     private static String displayNameOf(Context context, Uri uri) {
