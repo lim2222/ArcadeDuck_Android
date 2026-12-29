@@ -741,6 +741,53 @@ public final class Prefs {
         recordGameSetting(context, gameId, key, value);
     }
 
+    private static String screenRectKey(String gameId, boolean landscape) {
+        final String sanitized = (gameId == null || gameId.isEmpty()) ? "default" : sanitizeKey(gameId);
+        return "screen_rect_" + sanitized + (landscape ? "_landscape" : "_portrait");
+    }
+
+    /**
+     * Custom game-screen rectangle for a game and orientation, normalized to the window
+     * as {left, top, width, height}, or null when the default fitted rectangle applies.
+     */
+    public static float[] getScreenRect(Context context, String gameId, boolean landscape) {
+        final String key = screenRectKey(gameId, landscape);
+        final String override = getOverride(key);
+        final String value = (override != null) ? override : get(context).getString(key, null);
+        if (value == null || value.isEmpty())
+            return null;
+
+        try {
+            final String[] fields = value.split(",");
+            if (fields.length != 4)
+                return null;
+            final float[] rect = new float[4];
+            for (int i = 0; i < 4; i++)
+                rect[i] = Float.parseFloat(fields[i].trim());
+            if (!(rect[2] > 0.0f) || !(rect[3] > 0.0f))
+                return null;
+            return rect;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /** Stores (or clears, with null) the custom screen rectangle for a game/orientation. */
+    public static void setScreenRect(Context context, String gameId, boolean landscape, float[] rect) {
+        final String key = screenRectKey(gameId, landscape);
+        final String value = (rect == null) ? "" :
+                             String.format(java.util.Locale.ROOT, "%.5f,%.5f,%.5f,%.5f",
+                                           rect[0], rect[1], rect[2], rect[3]);
+        if (sEditingOverrides) {
+            sOverrides.put(key, value);
+            return;
+        }
+        get(context).edit().putString(key, value).apply();
+        if (sOverrides != null)
+            sOverrides.put(key, value);
+        recordGameSetting(context, gameId, key, value);
+    }
+
     /** Controller preset for a game (TouchControlsView.CONTROLLER_*), or -1 for a custom layout. */
     public static int getControllerPreset(Context context, String gameId) {
         if (gameId == null || gameId.isEmpty())

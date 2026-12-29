@@ -21,6 +21,8 @@ public final class BackgroundView extends View {
     private Bitmap mBitmap;
     private float mGameAspect;
     private boolean mCentered = true;
+    private final RectF mCustomRect = new RectF();
+    private boolean mHasCustomRect;
     private final Paint mBitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Rect mFullRect = new Rect();
     private final RectF mGameRect = new RectF();
@@ -42,6 +44,17 @@ public final class BackgroundView extends View {
         invalidate();
     }
 
+    /** Custom game rectangle in view pixels (from Edit Screen), or null for the fitted one. */
+    public void setGameRect(RectF rect) {
+        if (rect == null) {
+            mHasCustomRect = false;
+        } else {
+            mHasCustomRect = true;
+            mCustomRect.set(rect);
+        }
+        invalidate();
+    }
+
     /** Aspect ratio of the game image, or 0 when it fills the window (nothing is cut out). */
     public void setGameAspectRatio(float aspectRatio) {
         if (mGameAspect == aspectRatio)
@@ -57,7 +70,7 @@ public final class BackgroundView extends View {
             return;
 
         mFullRect.set(0, 0, getWidth(), getHeight());
-        if (mGameAspect <= 0.0f || !computeGameRect(mGameRect)) {
+        if (!computeGameRect(mGameRect)) {
             canvas.drawBitmap(mBitmap, null, mFullRect, mBitmapPaint);
             return;
         }
@@ -86,6 +99,14 @@ public final class BackgroundView extends View {
     private boolean computeGameRect(RectF out) {
         final float width = getWidth();
         final float height = getHeight();
+        if (mHasCustomRect) {
+            out.set(Math.max(0.0f, mCustomRect.left), Math.max(0.0f, mCustomRect.top),
+                    Math.min(width, mCustomRect.right), Math.min(height, mCustomRect.bottom));
+            return out.width() > 0.0f && out.height() > 0.0f &&
+                   (out.left > 0.0f || out.top > 0.0f || out.right < width || out.bottom < height);
+        }
+        if (mGameAspect <= 0.0f)
+            return false;
         final float viewAspect = width / height;
         final float gameWidth = (viewAspect > mGameAspect) ? height * mGameAspect : width;
         final float gameHeight = (viewAspect > mGameAspect) ? height : width / mGameAspect;

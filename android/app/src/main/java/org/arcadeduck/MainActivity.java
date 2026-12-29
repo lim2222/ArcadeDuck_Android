@@ -15,6 +15,7 @@ import android.content.res.Configuration;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -165,6 +166,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private SettingsView mSettingsView;
     private SetupView mSetupView;
     private LinearLayout mEditBar;
+    private ScreenEditView mScreenEditor;
+    private LinearLayout mScreenEditBar;
+    private TextView mScreenMoveButton;
+    private TextView mScreenSizeButton;
+    private boolean mScreenEditDirty;
+    private boolean mScreenEditCleared;
+    private int mScreenRectAppliedWidth;
+    private int mScreenRectAppliedHeight;
     private TextView mEditSizeLabel;
     private TextView mEditVisibilityButton;
     private TextView mEditMapButton;
@@ -343,7 +352,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         // Each orientation has its own layout. Ignore the change while editing, since the
         // edit session belongs to the orientation it started in.
-        if (mEditBar.getVisibility() != View.VISIBLE)
+        if (mEditBar.getVisibility() != View.VISIBLE &&
+            (mScreenEditor == null || mScreenEditor.getVisibility() != View.VISIBLE))
             applyTouchLayout();
         applyTouchSettings();
         applyDisplayAlignment();
@@ -364,7 +374,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     /** Aspect ratio choice applies to landscape only; portrait always uses 4:3. */
     private void applyDisplayAspectRatio() {
-        final int index = isLandscape() ? Prefs.getAspectRatio(this) : 0;
+        // A custom screen rectangle is filled by stretching, whatever the aspect choice.
+        final boolean custom = (mScreenEditor != null && mScreenEditor.getVisibility() == View.VISIBLE) ||
+                               Prefs.getScreenRect(this, sCurrentGameId, isLandscape()) != null;
+        final int index = custom ? 2 : (isLandscape() ? Prefs.getAspectRatio(this) : 0);
         nativeHandler().post(() -> NativeBridge.setDisplayAspectRatio(index));
     }
 
@@ -373,6 +386,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mTouchControls.setStickAsDPad(Prefs.getStickAsDPad(this));
         mTouchControls.setButtonSkinFolder(Prefs.getButtonSkinFolder(this));
         applyBackgroundImage();
+        applyCustomScreenRect();
         mTouchControls.setLayout(Prefs.getTouchLayout(this, sCurrentGameId, isLandscape()));
         final int preset = Prefs.getControllerPreset(this, sCurrentGameId);
         if (preset >= 0)
@@ -1245,6 +1259,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void buildLayout() {
         final FrameLayout root = new FrameLayout(this);
         mRoot = root;
+        // A rotation resizes the root only after onConfigurationChanged ran, so recompute
+        // any custom screen rectangle once the new size is actually applied.
+        root.addOnLayoutChangeListener(
+            (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> reapplyScreenRectIfNeeded());
 
         mSurfaceView = new SurfaceView(this);
         mSurfaceView.getHolder().addCallback(this);
@@ -1314,6 +1332,25 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                                          FrameLayout.LayoutParams.WRAP_CONTENT);
         editBarParams.gravity = Gravity.BOTTOM;
         root.addView(mEditBar, editBarParams);
+
+        mScreenEditor = new ScreenEditView(this);
+        mScreenEditor.setVisibility(View.GONE);
+        mScreenEditor.setRectListener(() -> {
+            mScreenEditDirty = true;
+            mScreenEditCleared = false;
+            applyScreenRectNow(mScreenEditor.getRect());
+        });
+        root.addView(mScreenEditor, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                                                                 FrameLayout.LayoutParams.MATCH_PARENT));
+
+        mScreenEditBar = buildScreenEditBar();
+        mScreenEditBar.setVisibility(View.GONE);
+        final FrameLayout.LayoutParams screenEditBarParams =
+            new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
+                                         FrameLayout.LayoutParams.WRAP_CONTENT);
+        screenEditBarParams.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        screenEditBarParams.topMargin = dp(12);
+        root.addView(mScreenEditBar, screenEditBarParams);
 
         // Swiping in from the left edge opens the in-game menu.
         mEdgeSwipeZone = new View(this);
@@ -1698,7 +1735,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @Override
     public boolean dispatchTouchEvent(MotionEvent event) {
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-            if (mTouchControls != null && mTouchControls.getVisibility() != View.VISIBLE) {
+            if (mTouchControls != null && mTouchControls.getVisibility() != View.VISIBLE &&
+                (mScreenEditor == null || mScreenEditor.getVisibility() != View.VISIBLE)) {
                 Log.i(TAG, "Touch controls shown on touch");
                 mTouchControls.setVisibility(View.VISIBLE);
             }
@@ -2166,6 +2204,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         addMenuAction(content, R.string.menu_save_state, false, v -> saveState());
         addMenuAction(content, R.string.menu_load_state, false, v -> loadState());
         addMenuAction(content, R.string.menu_edit_controls, false, v -> startEditingControls());
+        addMenuAction(content, R.string.menu_edit_screen, false, v -> startEditingScreen());
         mHapticsButton = addMenuAction(content, R.string.menu_haptics_on, false, v -> toggleHaptics());
         updateHapticsButton();
         mOsdButton = addMenuAction(content, R.string.menu_osd_on, false, v -> toggleOsd());
@@ -2557,6 +2596,241 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (preset >= 0)
             mTouchControls.applyControllerPreset(preset);
         updateEditSizeLabel();
+    }
+
+    // --- Screen layout editor ---
+
+    @SuppressLint("ClickableViewAccessibility")
+    private LinearLayout buildScreenEditBar() {
+        final LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackground(Ui.rounded(this, 0xE6171A21, 16.0f));
+        bar.setPadding(dp(10), dp(6), dp(10), dp(6));
+
+        final View.OnTouchListener dragListener = createScreenEditBarDragListener();
+        final TextView handle = Ui.text(this, "\u2261", 16.0f, Ui.TEXT_SECONDARY, true);
+        handle.setPadding(dp(8), dp(4), dp(8), dp(4));
+        handle.setOnTouchListener(dragListener);
+        bar.setOnTouchListener(dragListener);
+        bar.addView(handle);
+
+        mScreenMoveButton = editBarButton(getString(R.string.edit_screen_move), false, v -> {
+            mScreenEditor.setMode(ScreenEditView.MODE_MOVE);
+            updateScreenEditModeButtons();
+        });
+        bar.addView(mScreenMoveButton, editBarParams());
+        mScreenSizeButton = editBarButton(getString(R.string.edit_screen_size), false, v -> {
+            mScreenEditor.setMode(ScreenEditView.MODE_SIZE);
+            updateScreenEditModeButtons();
+        });
+        bar.addView(mScreenSizeButton, editBarParams());
+        bar.addView(editBarButton(getString(R.string.edit_reset), false, v -> resetEditingScreen()),
+                    editBarParams());
+        bar.addView(editBarButton(getString(R.string.done), true, v -> finishEditingScreen()),
+                    editBarParams());
+        return bar;
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private View.OnTouchListener createScreenEditBarDragListener() {
+        return new View.OnTouchListener() {
+            private float mStartX;
+            private float mStartY;
+            private float mStartTranslationX;
+            private float mStartTranslationY;
+
+            @Override
+            public boolean onTouch(View view, MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        mStartX = event.getRawX();
+                        mStartY = event.getRawY();
+                        mStartTranslationX = mScreenEditBar.getTranslationX();
+                        mStartTranslationY = mScreenEditBar.getTranslationY();
+                        return true;
+
+                    case MotionEvent.ACTION_MOVE: {
+                        final float minX = -mScreenEditBar.getLeft();
+                        final float maxX = Math.max(minX,
+                                                    mRoot.getWidth() - mScreenEditBar.getLeft() -
+                                                        mScreenEditBar.getWidth());
+                        final float minY = -mScreenEditBar.getTop();
+                        final float maxY = Math.max(minY,
+                                                    mRoot.getHeight() - mScreenEditBar.getTop() -
+                                                        mScreenEditBar.getHeight());
+                        mScreenEditBar.setTranslationX(
+                            Math.max(minX, Math.min(maxX, mStartTranslationX + (event.getRawX() - mStartX))));
+                        mScreenEditBar.setTranslationY(
+                            Math.max(minY, Math.min(maxY, mStartTranslationY + (event.getRawY() - mStartY))));
+                        return true;
+                    }
+
+                    default:
+                        return false;
+                }
+            }
+        };
+    }
+
+    private void startEditingScreen() {
+        if (mRoot.getWidth() == 0 || mRoot.getHeight() == 0)
+            return;
+
+        mMenuOverlay.setVisibility(View.GONE);
+        mTouchControls.setVisibility(View.INVISIBLE);
+        mEdgeSwipeZone.setVisibility(View.GONE);
+
+        final float[] saved = Prefs.getScreenRect(this, sCurrentGameId, isLandscape());
+        final RectF start = (saved != null) ? normalizedScreenRect(saved) : fittedScreenRect();
+        mScreenEditDirty = false;
+        mScreenEditCleared = false;
+        mScreenEditor.setMode(ScreenEditView.MODE_MOVE);
+        updateScreenEditModeButtons();
+        mScreenEditor.setRect(start);
+        mScreenEditBar.setTranslationX(0.0f);
+        mScreenEditBar.setTranslationY(0.0f);
+        mScreenEditor.setVisibility(View.VISIBLE);
+        mScreenEditBar.setVisibility(View.VISIBLE);
+        applyScreenRectNow(start);
+    }
+
+    private void finishEditingScreen() {
+        if (mScreenEditCleared) {
+            Prefs.setScreenRect(this, sCurrentGameId, isLandscape(), null);
+            setSurfaceFrame(null);
+            mBackgroundView.setGameRect(null);
+            applyDisplayAspectRatio();
+        } else if (mScreenEditDirty) {
+            Prefs.setScreenRect(this, sCurrentGameId, isLandscape(),
+                                screenRectNormalized(mScreenEditor.getRect()));
+        }
+        mScreenEditor.setVisibility(View.GONE);
+        mScreenEditBar.setVisibility(View.GONE);
+        mTouchControls.setVisibility(View.VISIBLE);
+
+        // Return to the still-paused in-game menu.
+        openMenu();
+    }
+
+    private void resetEditingScreen() {
+        final RectF fitted = fittedScreenRect();
+        mScreenEditor.setRect(fitted);
+        mScreenEditCleared = true;
+        mScreenEditDirty = false;
+        applyScreenRectNow(fitted);
+    }
+
+    private void updateScreenEditModeButtons() {
+        stylePresetButton(mScreenMoveButton, mScreenEditor.getMode() == ScreenEditView.MODE_MOVE);
+        stylePresetButton(mScreenSizeButton, mScreenEditor.getMode() == ScreenEditView.MODE_SIZE);
+    }
+
+    /** Applies a saved custom rectangle for this game/orientation, if there is one. */
+    private void applyCustomScreenRect() {
+        if (mSurfaceView == null)
+            return;
+        final float[] saved = Prefs.getScreenRect(this, sCurrentGameId, isLandscape());
+        if (saved == null) {
+            setSurfaceFrame(null);
+            if (mBackgroundView != null)
+                mBackgroundView.setGameRect(null);
+            applyDisplayAspectRatio();
+        } else if (mRoot.getWidth() > 0 && mRoot.getHeight() > 0) {
+            applyScreenRectNow(normalizedScreenRect(saved));
+        }
+    }
+
+    /** Shows a game rectangle (pixels): sizes the surface to it and stretches to fill it. */
+    private void applyScreenRectNow(RectF pixelRect) {
+        setSurfaceFrame(pixelRect);
+        if (mBackgroundView != null)
+            mBackgroundView.setGameRect(pixelRect);
+        mScreenRectAppliedWidth = mRoot.getWidth();
+        mScreenRectAppliedHeight = mRoot.getHeight();
+        nativeHandler().post(() -> NativeBridge.setDisplayAspectRatio(2));
+    }
+
+    /**
+     * Re-applies the screen rectangle after the window settled at a new size, e.g. after a
+     * rotation: the saved normalized rectangle is relative to the window, so the pixel
+     * rectangle must be recomputed for the new dimensions. Without this, rotating back
+     * would keep a rectangle computed for the other orientation and stretch the image.
+     */
+    private void reapplyScreenRectIfNeeded() {
+        if (mSurfaceView == null || mScreenEditor == null)
+            return;
+        if (mRoot.getWidth() == 0 || mRoot.getHeight() == 0)
+            return;
+        if (mRoot.getWidth() == mScreenRectAppliedWidth && mRoot.getHeight() == mScreenRectAppliedHeight)
+            return;
+
+        if (mScreenEditor.getVisibility() == View.VISIBLE) {
+            // Scale the rectangle being edited along with the window, so an orientation
+            // change mid-session keeps the edited proportions.
+            if (mScreenRectAppliedWidth > 0 && mScreenRectAppliedHeight > 0) {
+                final RectF old = mScreenEditor.getRect();
+                final float scaleX = mRoot.getWidth() / (float) mScreenRectAppliedWidth;
+                final float scaleY = mRoot.getHeight() / (float) mScreenRectAppliedHeight;
+                final RectF scaled = new RectF(old.left * scaleX, old.top * scaleY, old.right * scaleX,
+                                               old.bottom * scaleY);
+                mScreenEditor.setRect(scaled);
+                applyScreenRectNow(scaled);
+            }
+            return;
+        }
+
+        if (Prefs.getScreenRect(this, sCurrentGameId, isLandscape()) != null)
+            applyCustomScreenRect();
+    }
+
+    private void setSurfaceFrame(RectF pixelRect) {
+        final FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) mSurfaceView.getLayoutParams();
+        if (pixelRect == null) {
+            params.width = FrameLayout.LayoutParams.MATCH_PARENT;
+            params.height = FrameLayout.LayoutParams.MATCH_PARENT;
+            params.leftMargin = 0;
+            params.topMargin = 0;
+        } else {
+            params.width = Math.max(1, Math.round(pixelRect.width()));
+            params.height = Math.max(1, Math.round(pixelRect.height()));
+            params.leftMargin = Math.round(pixelRect.left);
+            params.topMargin = Math.round(pixelRect.top);
+        }
+        params.gravity = Gravity.TOP | Gravity.START;
+        mSurfaceView.setLayoutParams(params);
+    }
+
+    /** The default fitted game rectangle in pixels (centred landscape, top in portrait). */
+    private RectF fittedScreenRect() {
+        final float width = mRoot.getWidth();
+        final float height = mRoot.getHeight();
+        final RectF rect = new RectF(0.0f, 0.0f, width, height);
+        final float aspect = currentGameAspectRatio();
+        if (aspect <= 0.0f || width == 0.0f || height == 0.0f)
+            return rect;
+
+        final float viewAspect = width / height;
+        final float gameWidth = (viewAspect > aspect) ? height * aspect : width;
+        final float gameHeight = (viewAspect > aspect) ? height : width / aspect;
+        if (isLandscape()) {
+            rect.set((width - gameWidth) * 0.5f, (height - gameHeight) * 0.5f,
+                     (width + gameWidth) * 0.5f, (height + gameHeight) * 0.5f);
+        } else {
+            rect.set(0.0f, 0.0f, gameWidth, gameHeight);
+        }
+        return rect;
+    }
+
+    private RectF normalizedScreenRect(float[] normalized) {
+        return new RectF(normalized[0] * mRoot.getWidth(), normalized[1] * mRoot.getHeight(),
+                         (normalized[0] + normalized[2]) * mRoot.getWidth(),
+                         (normalized[1] + normalized[3]) * mRoot.getHeight());
+    }
+
+    private float[] screenRectNormalized(RectF pixelRect) {
+        return new float[]{pixelRect.left / mRoot.getWidth(), pixelRect.top / mRoot.getHeight(),
+                           pixelRect.width() / mRoot.getWidth(), pixelRect.height() / mRoot.getHeight()};
     }
 
     private void adjustEditingScale(float delta) {
@@ -3569,6 +3843,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             return true;
         if (mEditBar != null && mEditBar.getVisibility() == View.VISIBLE)
             return true;
+        if (mScreenEditor != null && mScreenEditor.getVisibility() == View.VISIBLE)
+            return true;
         return mSettingsView != null && mSettingsView.getVisibility() == View.VISIBLE;
     }
 
@@ -3977,7 +4253,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void handleBackPressed() {
-        if (mEditBar.getVisibility() == View.VISIBLE) {
+        if (mScreenEditor != null && mScreenEditor.getVisibility() == View.VISIBLE) {
+            finishEditingScreen();
+        } else if (mEditBar.getVisibility() == View.VISIBLE) {
             finishEditingControls();
         } else if (mMenuOverlay.getVisibility() == View.VISIBLE) {
             closeMenu();

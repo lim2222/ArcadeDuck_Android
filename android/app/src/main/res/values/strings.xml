@@ -47,6 +47,9 @@
     <string name="menu_exit_game">Exit Game</string>
     <string name="menu_exit_app">Exit App</string>
     <string name="menu_edit_controls">Edit Controls</string>
+    <string name="menu_edit_screen">Edit Screen</string>
+    <string name="edit_screen_move">Move</string>
+    <string name="edit_screen_size">Size</string>
     <string name="menu_controller">Controller</string>
     <string name="controller_drum">Taiko Drum</string>
     <string name="controller_stick">Arcade Stick</string>
