@@ -368,6 +368,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void applyTouchLayout() {
         mTouchControls.setPadMode(Prefs.getPadMode(this));
         mTouchControls.setStickAsDPad(Prefs.getStickAsDPad(this));
+        mTouchControls.setButtonSkinFolder(Prefs.getButtonSkinFolder(this));
         mTouchControls.setLayout(Prefs.getTouchLayout(this, sCurrentGameId, isLandscape()));
         final int preset = Prefs.getControllerPreset(this, sCurrentGameId);
         if (preset >= 0)

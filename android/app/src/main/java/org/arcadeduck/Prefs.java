@@ -394,12 +394,22 @@ public final class Prefs {
         get(context).edit().putBoolean("lightgun_bottom_reload", value).apply();
     }
 
-    /** Selected touch-button skin folder under button_skins/, or null for the default skin. */
+    /**
+     * Selected touch-button skin folder under button_skins/, or null for the default skin.
+     * A per-game override shadows the global choice; an empty override means this game
+     * explicitly uses the default skin.
+     */
     public static String getButtonSkinFolder(Context context) {
-        return get(context).getString("button_skin_folder", null);
+        final String override = getOverride("button_skin_folder");
+        return (override != null) ? (override.isEmpty() ? null : override) :
+                                    get(context).getString("button_skin_folder", null);
     }
 
     public static void setButtonSkinFolder(Context context, String value) {
+        if (sEditingOverrides) {
+            sOverrides.put("button_skin_folder", (value != null) ? value : "");
+            return;
+        }
         if (value == null || value.isEmpty())
             get(context).edit().remove("button_skin_folder").apply();
         else
