@@ -647,6 +647,32 @@ public final class TouchControlsView extends View {
         invalidate();
     }
 
+    /**
+     * Switches to a controller type as an explicit user choice: the type's default
+     * arrangement and sizes replace whatever layout the previous type left behind.
+     * Unlike {@link #applyControllerPreset}, which preserves a saved layout when a game
+     * loads, this resets positions, scales, opacity and margins to the new type's
+     * defaults. Button mappings are kept. The custom type keeps the current layout.
+     */
+    public void switchControllerPreset(int preset) {
+        if (preset < 0 || preset == CONTROLLER_CUSTOM) {
+            applyControllerPreset(preset);
+            return;
+        }
+
+        mCurrentPreset = preset;
+        mHasCustomLayout = false;
+        for (int i = 0; i < NUM_CONTROLS; i++) {
+            mItemScale[i] = getDefaultItemScale();
+            mItemAlpha[i] = 1.0f;
+            mItemMargin[i] = defaultMarginFor(i);
+        }
+        // With no custom layout, layoutControls applies the new preset's defaults.
+        layoutControls(getWidth(), getHeight());
+        mHasCustomLayout = true;
+        applyControllerPreset(preset);
+    }
+
     private void restoreDefaultLabels() {
         for (int i = 0; i < NUM_CONTROLS; i++)
             mControls[i].label = mDefaultLabels[i];

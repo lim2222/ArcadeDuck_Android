@@ -1172,10 +1172,22 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
     }
 
     private void setControllerPreset(int preset) {
+        final int previous = mControllerPreset;
         mControllerPreset = preset;
         mPresetOverridden = true;
-        if (mTouchControls != null)
-            mTouchControls.applyControllerPreset(preset);
+        if (mTouchControls != null) {
+            if (preset != TouchControlsView.CONTROLLER_CUSTOM && preset != previous) {
+                mTouchControls.switchControllerPreset(preset);
+                if (mTouchGameId != null && !mTouchGameId.isEmpty()) {
+                    Prefs.setTouchLayout(this, mTouchGameId, true, null);
+                    Prefs.setTouchLayout(this, mTouchGameId, false, null);
+                    Prefs.setTouchLayout(this, mTouchGameId, isLandscape(),
+                                         mTouchControls.serializeLayout());
+                }
+            } else {
+                mTouchControls.applyControllerPreset(preset);
+            }
+        }
         updatePresetButtons();
     }
 

@@ -933,8 +933,18 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void setControllerPreset(int preset) {
+        final int previous = Prefs.getControllerPreset(this, sCurrentGameId);
         Prefs.setControllerPreset(this, sCurrentGameId, preset);
-        mTouchControls.applyControllerPreset(preset);
+        if (preset != TouchControlsView.CONTROLLER_CUSTOM && preset != previous) {
+            // Loading the new type's defaults must survive the next game load, so store
+            // them now and clear the other orientation's old layout.
+            mTouchControls.switchControllerPreset(preset);
+            Prefs.setTouchLayout(this, sCurrentGameId, true, null);
+            Prefs.setTouchLayout(this, sCurrentGameId, false, null);
+            Prefs.setTouchLayout(this, sCurrentGameId, isLandscape(), mTouchControls.serializeLayout());
+        } else {
+            mTouchControls.applyControllerPreset(preset);
+        }
         updateControllerButtons();
         updateControllerDependentOptions();
     }
