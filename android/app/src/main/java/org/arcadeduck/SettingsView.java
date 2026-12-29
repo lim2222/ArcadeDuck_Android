@@ -40,6 +40,12 @@ public final class SettingsView extends FrameLayout {
 
         void onDeleteDriver();
 
+        void onSelectButtonSkin();
+
+        void onImportButtonSkin();
+
+        void onDeleteButtonSkin();
+
         void onResetRenderingSettings();
 
         void onMapGamepad();
@@ -163,6 +169,30 @@ public final class SettingsView extends FrameLayout {
                                   getResources().getString(R.string.aspect_16_9),
                                   getResources().getString(R.string.aspect_fullscreen)},
                      Prefs.getAspectRatio(context), index -> Prefs.setAspectRatio(context, index));
+
+        // Button skin replaces the default touch buttons with a zip of images.
+        if (!perGame) {
+            addDivider(displayCard);
+            final String selectedSkin = Prefs.getButtonSkinFolder(context);
+            final TextView skinNote =
+                Ui.text(context, getResources().getString(R.string.button_skin_note), 12.0f, Ui.TEXT_SECONDARY,
+                        false);
+            skinNote.setPadding(0, Ui.dp(context, 8), 0, Ui.dp(context, 2));
+            displayCard.addView(skinNote);
+            addActionRow(displayCard, getResources().getString(R.string.select_button_skin),
+                         selectedSkin != null && !selectedSkin.isEmpty() ? selectedSkin :
+                                                                          getResources().getString(R.string.button_skin_default),
+                         mListener::onSelectButtonSkin);
+            addDivider(displayCard);
+            addActionRow(displayCard, getResources().getString(R.string.import_button_skin),
+                         getResources().getString(R.string.import_button_skin_summary),
+                         mListener::onImportButtonSkin);
+            addDivider(displayCard);
+            addActionRow(displayCard, getResources().getString(R.string.delete_button_skin),
+                         selectedSkin != null && !selectedSkin.isEmpty() ? selectedSkin :
+                                                                          getResources().getString(R.string.button_skin_default),
+                         mListener::onDeleteButtonSkin);
+        }
 
         // Emulation.
         addSection(content, getResources().getString(R.string.section_emulation));

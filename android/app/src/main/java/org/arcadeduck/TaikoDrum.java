@@ -110,6 +110,10 @@ public final class TaikoDrum {
     private Bitmap mDrumImage;
     private boolean mImageResolved;
 
+    // Skin images replacing the built-in drum artwork ("tatacon" / "tatacon_pressed").
+    private Bitmap mSkinImage;
+    private Bitmap mSkinPressedImage;
+
     private final Paint mFallbackFace = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint mFallbackRim = new Paint(Paint.ANTI_ALIAS_FLAG);
     private Paint mGlowPaint;
@@ -136,6 +140,12 @@ public final class TaikoDrum {
 
     public boolean isEnabled() {
         return mEnabled;
+    }
+
+    /** Sets the skin images for the drum; null entries keep the built-in artwork. */
+    public void setSkinImages(java.util.Map<String, Bitmap> images) {
+        mSkinImage = (images != null) ? images.get("tatacon") : null;
+        mSkinPressedImage = (images != null) ? images.get("tatacon_pressed") : null;
     }
 
     public void setAlpha(float alpha) {
@@ -498,7 +508,11 @@ public final class TaikoDrum {
         if (pressed)
             canvas.translate(0.0f, mArea.height() * PRESS_OFFSET);
 
-        if (mDrumImage != null) {
+        final Bitmap skinBitmap = (pressed && mSkinPressedImage != null) ? mSkinPressedImage : mSkinImage;
+        if (skinBitmap != null) {
+            mBitmapPaint.setAlpha(pressed ? Math.min((int) (alpha * 1.15f), 255) : alpha);
+            canvas.drawBitmap(skinBitmap, null, mArea, mBitmapPaint);
+        } else if (mDrumImage != null) {
             mBitmapPaint.setAlpha(pressed ? Math.min((int) (alpha * 1.15f), 255) : alpha);
             canvas.drawBitmap(mDrumImage, null, mArea, mBitmapPaint);
         } else {

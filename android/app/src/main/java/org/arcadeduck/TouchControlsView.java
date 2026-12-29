@@ -21,7 +21,10 @@ import android.os.Looper;
 import android.view.MotionEvent;
 import android.view.View;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -149,6 +152,7 @@ public final class TouchControlsView extends View {
     private final Paint mTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint mMarginPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path mPath = new Path();
+    private final RectF mSkinRect = new RectF();
     private final Control[] mControls = new Control[NUM_CONTROLS];
     private final String[] mDefaultLabels = new String[NUM_CONTROLS];
     // 64-bit: control indices go past 31, and Java's int shifts wrap at 32.
@@ -231,8 +235,15 @@ public final class TouchControlsView extends View {
     private float mControlScale = 1.0f;
     private float mControlAlpha = 1.0f;
 
+    // Images of the selected button skin, keyed by control name ("button1", "start", ...).
+    private Map<String, Bitmap> mSkinImages = Collections.emptyMap();
+    private String mSkinFolder;
+    private final Paint mSkinPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+
     public TouchControlsView(Context context) {
         super(context);
+        mSkinFolder = Prefs.getButtonSkinFolder(context);
+        mSkinImages = ButtonSkinStore.loadSelected(context);
         setWillNotDraw(false);
         setFocusable(false);
         setClickable(false);
@@ -262,6 +273,7 @@ public final class TouchControlsView extends View {
             else
                 releaseControl(button);
         });
+        mTaikoDrum.setSkinImages(mSkinImages);
     }
 
     private static float defaultMarginFor(int index) {
@@ -702,6 +714,164 @@ public final class TouchControlsView extends View {
         mControlAlpha = alpha;
         mTaikoDrum.setAlpha(alpha);
         invalidate();
+    }
+
+    /** Applies a button skin folder (null = default drawing); reloads only on a change. */
+    public void setButtonSkinFolder(String folder) {
+        final String value = (folder == null || folder.isEmpty()) ? null : folder;
+        if (value == null ? mSkinFolder == null : value.equals(mSkinFolder))
+            return;
+        mSkinFolder = value;
+        mSkinImages = (value == null) ? Collections.emptyMap() : ButtonSkinStore.load(getContext(), value);
+        if (mTaikoDrum != null)
+            mTaikoDrum.setSkinImages(mSkinImages);
+        invalidate();
+    }
+
+    /**
+     * Skin image names for a control, in priority order, matching the file names inside a
+     * skin zip. The DualShock preset draws its face buttons on BUTTON_1-4, L1/R1 on
+     * BUTTON_5/6, L2/R2 on buttons 7/8 and START/SELECT on START/COIN, so the ds-prefixed
+     * and shoulder names win there; numbered buttons also fall back to a shared
+     * {@code button} image. Outside that preset those controls keep their plain
+     * button/start/coin names (the separate DS controls of the custom layout use the
+     * ds-prefixed names there).
+     */
+    private String[] skinNamesFor(int button) {
+        final boolean dualShock = (mCurrentPreset == CONTROLLER_DUALSHOCK);
+        if (button >= VirtualPad.BUTTON_1 && button <= VirtualPad.BUTTON_6) {
+            final String numbered = "button" + (button - VirtualPad.BUTTON_1 + 1);
+            if (dualShock) {
+                switch (button) {
+                    case VirtualPad.BUTTON_1: return new String[]{"ds_cross", numbered, "button"};
+                    case VirtualPad.BUTTON_2: return new String[]{"ds_circle", numbered, "button"};
+                    case VirtualPad.BUTTON_3: return new String[]{"ds_square", numbered, "button"};
+                    case VirtualPad.BUTTON_4: return new String[]{"ds_triangle", numbered, "button"};
+                    case VirtualPad.BUTTON_5: return new String[]{"l1", numbered, "button"};
+                    case VirtualPad.BUTTON_6: return new String[]{"r1", numbered, "button"};
+                    default: break;
+                }
+            }
+            return new String[]{numbered, "button"};
+        }
+        switch (button) {
+            case VirtualPad.START: return dualShock ? new String[]{"ds_start", "start"} :
+                                                     new String[]{"start"};
+            case VirtualPad.COIN: return dualShock ? new String[]{"ds_select", "coin"} :
+                                                    new String[]{"coin"};
+            case TEST: return new String[]{"test"};
+            case SERVICE: return new String[]{"service"};
+            case EXTRA_BUTTON_7: return dualShock ? new String[]{"l2", "button7", "button"} :
+                                                   new String[]{"button7", "button"};
+            case EXTRA_BUTTON_8: return dualShock ? new String[]{"r2", "button8", "button"} :
+                                                   new String[]{"button8", "button"};
+            case START2: return new String[]{"start2"};
+            case COIN2: return new String[]{"coin2"};
+            case DANCE_LEFT: return new String[]{"dance_left"};
+            case DANCE_DOWN: return new String[]{"dance_down"};
+            case DANCE_UP: return new String[]{"dance_up"};
+            case DANCE_RIGHT: return new String[]{"dance_right"};
+            case L3_BUTTON: return new String[]{"l3"};
+            case R3_BUTTON: return new String[]{"r3"};
+            case ANALOG_BUTTON: return new String[]{"analog"};
+            case DS_CROSS: return new String[]{"ds_cross"};
+            case DS_CIRCLE: return new String[]{"ds_circle"};
+            case DS_SQUARE: return new String[]{"ds_square"};
+            case DS_TRIANGLE: return new String[]{"ds_triangle"};
+            case DS_START: return new String[]{"ds_start"};
+            case DS_SELECT: return new String[]{"ds_select"};
+            default: return null;
+        }
+    }
+
+    private Bitmap skinBitmap(String name, boolean pressed) {
+        return skinBitmapAny(new String[]{name}, pressed);
+    }
+
+    /** First matching skin image among the names; pressed variants win over idle ones. */
+    private Bitmap skinBitmapAny(String[] names, boolean pressed) {
+        if (names == null)
+            return null;
+        if (pressed) {
+            for (String name : names) {
+                final Bitmap bitmap = mSkinImages.get(name + "_pressed");
+                if (bitmap != null)
+                    return bitmap;
+            }
+        }
+        for (String name : names) {
+            final Bitmap bitmap = mSkinImages.get(name);
+            if (bitmap != null)
+                return bitmap;
+        }
+        return null;
+    }
+
+    /**
+     * D-pad skin image for the currently pressed directions, in priority order: the exact
+     * diagonal (e.g. {@code dpad_up_left_pressed}), then the single directions, then a generic
+     * {@code dpad_pressed}, then the idle {@code dpad}. Opposite directions have no image of
+     * their own and fall back to the single-direction images.
+     */
+    private Bitmap skinBitmapForDPad() {
+        final boolean up = mControls[VirtualPad.UP].pressed;
+        final boolean down = mControls[VirtualPad.DOWN].pressed;
+        final boolean left = mControls[VirtualPad.LEFT].pressed;
+        final boolean right = mControls[VirtualPad.RIGHT].pressed;
+        final int count = (up ? 1 : 0) + (down ? 1 : 0) + (left ? 1 : 0) + (right ? 1 : 0);
+
+        final List<String> candidates = new ArrayList<>();
+        if (count == 0) {
+            candidates.add("dpad");
+        } else {
+            if (up && left)
+                candidates.add("dpad_up_left_pressed");
+            if (up && right)
+                candidates.add("dpad_up_right_pressed");
+            if (down && left)
+                candidates.add("dpad_down_left_pressed");
+            if (down && right)
+                candidates.add("dpad_down_right_pressed");
+            if (up)
+                candidates.add("dpad_up_pressed");
+            if (down)
+                candidates.add("dpad_down_pressed");
+            if (left)
+                candidates.add("dpad_left_pressed");
+            if (right)
+                candidates.add("dpad_right_pressed");
+            candidates.add("dpad_pressed");
+            candidates.add("dpad");
+        }
+
+        for (String name : candidates) {
+            final Bitmap bitmap = mSkinImages.get(name);
+            if (bitmap != null)
+                return bitmap;
+        }
+        return null;
+    }
+
+    /** Draws the skin image for a control into its bounds; false when the skin has none. */
+    private boolean drawSkinBitmap(Canvas canvas, Control control, boolean pressed) {
+        final Bitmap bitmap = skinBitmapAny(skinNamesFor(control.button), pressed);
+        if (bitmap == null)
+            return false;
+        mSkinPaint.setAlpha(Math.round(255.0f * mControlAlpha * getDrawnAlpha(control.button)));
+        canvas.drawBitmap(bitmap, null, control.bounds, mSkinPaint);
+        return true;
+    }
+
+    /** Selection ring over a skinned control while editing. */
+    private void drawSkinSelection(Canvas canvas, Control control) {
+        mStrokePaint.setColor(withItemAlpha(0xFFFFC94A, control.button));
+        mStrokePaint.setStrokeWidth(dp(3));
+        if (control.circle) {
+            canvas.drawCircle(control.bounds.centerX(), control.bounds.centerY(),
+                              control.bounds.width() / 2.0f, mStrokePaint);
+        } else {
+            canvas.drawRoundRect(control.bounds, control.cornerRadius, control.cornerRadius, mStrokePaint);
+        }
     }
 
     public void setEditListener(EditListener listener) {
@@ -1424,6 +1594,12 @@ public final class TouchControlsView extends View {
 
             final Control control = mControls[i];
             final boolean selected = mEditMode && control.button == mSelectedButton;
+            if (drawSkinBitmap(canvas, control, control.pressed)) {
+                if (selected)
+                    drawSkinSelection(canvas, control);
+                drawMarginOutline(canvas, i);
+                continue;
+            }
             final int fillColor = selected ? 0x66FFC94A : (control.pressed ? PRESSED_FILL_COLOR : IDLE_FILL_COLOR);
             final int strokeColor =
                 selected ? 0xFFFFC94A :
@@ -1453,6 +1629,12 @@ public final class TouchControlsView extends View {
 
             final Control control = mControls[i];
             final boolean selected = mEditMode && control.button == mSelectedButton;
+            if (drawSkinBitmap(canvas, control, control.pressed)) {
+                if (selected)
+                    drawSkinSelection(canvas, control);
+                drawMarginOutline(canvas, i);
+                continue;
+            }
             mFillPaint.setColor(
                 withItemAlpha(selected ? 0x66FFC94A : (control.pressed ? PRESSED_FILL_COLOR : IDLE_FILL_COLOR), i));
             mStrokePaint.setColor(
@@ -1549,6 +1731,19 @@ public final class TouchControlsView extends View {
         buildDPadPath(mPath, cx, cy, cell);
 
         final boolean selected = mEditMode && editGroupOf(mSelectedButton) == VirtualPad.UP;
+        final Bitmap dpadBitmap = skinBitmapForDPad();
+        if (dpadBitmap != null) {
+            mSkinPaint.setAlpha(Math.round(255.0f * mControlAlpha * getDrawnAlpha(VirtualPad.UP)));
+            mSkinRect.set(mControls[VirtualPad.LEFT].bounds.left, up.bounds.top,
+                          mControls[VirtualPad.RIGHT].bounds.right, mControls[VirtualPad.DOWN].bounds.bottom);
+            canvas.drawBitmap(dpadBitmap, null, mSkinRect, mSkinPaint);
+            if (selected) {
+                mStrokePaint.setColor(withItemAlpha(0xFFFFC94A, VirtualPad.UP));
+                mStrokePaint.setStrokeWidth(dp(3));
+                canvas.drawPath(mPath, mStrokePaint);
+            }
+            return;
+        }
         mFillPaint.setColor(withItemAlpha(IDLE_FILL_COLOR, VirtualPad.UP));
         canvas.drawPath(mPath, mFillPaint);
 
@@ -1574,28 +1769,60 @@ public final class TouchControlsView extends View {
         final float cx = control.bounds.centerX();
         final float cy = control.bounds.centerY();
 
-        if (!mSteeringImageLoaded) {
-            mSteeringImageLoaded = true;
-            mSteeringImage = BitmapFactory.decodeResource(getResources(), R.drawable.steering);
+        Bitmap wheelImage = skinBitmapAny(new String[]{"steering", "steering_wheel", "wheel"}, false);
+        if (wheelImage == null) {
+            if (!mSteeringImageLoaded) {
+                mSteeringImageLoaded = true;
+                mSteeringImage = BitmapFactory.decodeResource(getResources(), R.drawable.steering);
+            }
+            wheelImage = mSteeringImage;
         }
-        if (mSteeringImage == null)
+        if (wheelImage == null)
             return;
 
         // Rotate the wheel image with the steering value.
         final float diameter = Math.min(control.bounds.height(), control.bounds.width());
-        final float scale = diameter / mSteeringImage.getWidth();
+        final float scale = diameter / wheelImage.getWidth();
         mSteeringMatrix.reset();
-        mSteeringMatrix.postTranslate(-mSteeringImage.getWidth() * 0.5f, -mSteeringImage.getHeight() * 0.5f);
+        mSteeringMatrix.postTranslate(-wheelImage.getWidth() * 0.5f, -wheelImage.getHeight() * 0.5f);
         mSteeringMatrix.postRotate(mSteerValue * STEER_MAX_ROTATION_DEGREES);
         mSteeringMatrix.postScale(scale, scale);
         mSteeringMatrix.postTranslate(cx, cy);
         mSteeringPaint.setAlpha(Math.round(255.0f * mControlAlpha * getDrawnAlpha(DRIVE_STEER)));
-        canvas.drawBitmap(mSteeringImage, mSteeringMatrix, mSteeringPaint);
+        canvas.drawBitmap(wheelImage, mSteeringMatrix, mSteeringPaint);
     }
 
     private void drawPedal(Canvas canvas, int index) {
         final Control control = mControls[index];
         final float level = mPedalValue[index - PEDAL_BRAKE];
+
+        final String[] pedalNames = (index == PEDAL_BRAKE) ? new String[]{"brake", "pedal_brake"} :
+                                                           new String[]{"gas", "pedal_accel", "throttle"};
+        final Bitmap pedalBitmap = skinBitmapAny(pedalNames, level > 0.1f);
+        if (pedalBitmap != null) {
+            boolean hasPressedVariant = false;
+            if (level > 0.1f) {
+                for (String name : pedalNames)
+                    hasPressedVariant |= mSkinImages.containsKey(name + "_pressed");
+            }
+            mSkinPaint.setAlpha(Math.round(255.0f * mControlAlpha * getDrawnAlpha(index)));
+            canvas.drawBitmap(pedalBitmap, null, control.bounds, mSkinPaint);
+            // Without a pressed image, keep the fill showing how far the pedal is pressed.
+            if (level > 0.0f && !hasPressedVariant) {
+                mPath.reset();
+                mPath.addRoundRect(control.bounds, control.cornerRadius, control.cornerRadius, Path.Direction.CW);
+                canvas.save();
+                canvas.clipPath(mPath);
+                mFillPaint.setColor(withItemAlpha(0x59FFD24A, index));
+                final float top = control.bounds.bottom - control.bounds.height() * level;
+                canvas.drawRect(control.bounds.left, top, control.bounds.right, control.bounds.bottom, mFillPaint);
+                canvas.restore();
+            }
+            if (mEditMode && mSelectedButton == index)
+                drawSkinSelection(canvas, control);
+            drawMarginOutline(canvas, index);
+            return;
+        }
 
         mFillPaint.setColor(withItemAlpha(0x40000000, index));
         canvas.drawRoundRect(control.bounds, control.cornerRadius, control.cornerRadius, mFillPaint);
@@ -1721,21 +1948,41 @@ public final class TouchControlsView extends View {
         final float cx = stick.bounds.centerX();
         final float cy = stick.bounds.centerY();
         final float radius = stick.bounds.width() / 2.0f;
-        final float knobRadius = radius * 0.42f;
+        final float knobRadius = radius * 0.63f;
         final boolean selected = mEditMode && mSelectedButton == index;
 
-        mFillPaint.setColor(withItemAlpha(0x40000000, index));
-        canvas.drawCircle(cx, cy, radius, mFillPaint);
-        mStrokePaint.setColor(withItemAlpha(selected ? 0xFFFFC94A : IDLE_STROKE_COLOR, index));
-        mStrokePaint.setStrokeWidth(dp(selected ? 3 : 2));
-        canvas.drawCircle(cx, cy, radius, mStrokePaint);
+        mSkinPaint.setAlpha(Math.round(255.0f * mControlAlpha * getDrawnAlpha(index)));
+        // The fixed outer ring (track) and the movable knob are skinned separately:
+        // track.png replaces the ring, knob.png / stick.png replace the moving knob.
+        final Bitmap stickBase = skinBitmapAny(new String[]{"track", "stick_track", "stick_base"}, false);
+        if (stickBase != null) {
+            canvas.drawBitmap(stickBase, null, stick.bounds, mSkinPaint);
+            if (selected) {
+                mStrokePaint.setColor(withItemAlpha(0xFFFFC94A, index));
+                mStrokePaint.setStrokeWidth(dp(3));
+                canvas.drawCircle(cx, cy, radius, mStrokePaint);
+            }
+        } else {
+            mFillPaint.setColor(withItemAlpha(0x40000000, index));
+            canvas.drawCircle(cx, cy, radius, mFillPaint);
+            mStrokePaint.setColor(withItemAlpha(selected ? 0xFFFFC94A : IDLE_STROKE_COLOR, index));
+            mStrokePaint.setStrokeWidth(dp(selected ? 3 : 2));
+            canvas.drawCircle(cx, cy, radius, mStrokePaint);
+        }
 
         final float knobX = cx + mStickKnobX[slot] * (radius - knobRadius);
         final float knobY = cy + mStickKnobY[slot] * (radius - knobRadius);
-        mFillPaint.setColor(withItemAlpha((mStickPointerId[slot] >= 0) ? 0xCCFFD24A : 0x99FFFFFF, index));
-        canvas.drawCircle(knobX, knobY, knobRadius, mFillPaint);
-        mStrokePaint.setColor(withItemAlpha(0xFFFFFFFF, index));
-        canvas.drawCircle(knobX, knobY, knobRadius, mStrokePaint);
+        final boolean knobPressed = mStickPointerId[slot] >= 0;
+        final Bitmap stickKnob = skinBitmapAny(new String[]{"knob", "stick_knob", "stick"}, knobPressed);
+        if (stickKnob != null) {
+            mSkinRect.set(knobX - knobRadius, knobY - knobRadius, knobX + knobRadius, knobY + knobRadius);
+            canvas.drawBitmap(stickKnob, null, mSkinRect, mSkinPaint);
+        } else {
+            mFillPaint.setColor(withItemAlpha(knobPressed ? 0xCCFFD24A : 0x99FFFFFF, index));
+            canvas.drawCircle(knobX, knobY, knobRadius, mFillPaint);
+            mStrokePaint.setColor(withItemAlpha(0xFFFFFFFF, index));
+            canvas.drawCircle(knobX, knobY, knobRadius, mStrokePaint);
+        }
     }
 
     private static void buildDPadPath(Path path, float cx, float cy, float cell) {

@@ -86,6 +86,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static final int REQUEST_CUSTOM_COVER = 8;
     private static final int REQUEST_IMPORT_DRIVER = 9;
     private static final int REQUEST_LOCAL_NETWORK_PERMISSION = 10;
+    private static final int REQUEST_IMPORT_BUTTON_SKIN = 11;
     private static final int QUICK_STATE_SLOT = 1;
     /** Developer/automation hook: boot this path (in app storage) at startup. */
     private static final String EXTRA_ROM_PATH = "rom_path";
@@ -1492,6 +1493,21 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
 
             @Override
+            public void onSelectButtonSkin() {
+                selectButtonSkin();
+            }
+
+            @Override
+            public void onImportButtonSkin() {
+                importButtonSkin();
+            }
+
+            @Override
+            public void onDeleteButtonSkin() {
+                deleteButtonSkin();
+            }
+
+            @Override
             public void onResetRenderingSettings() {
                 new AlertDialog.Builder(MainActivity.this)
                     .setTitle(R.string.reset_rendering)
@@ -1657,6 +1673,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void applyTouchSettings() {
         mTouchControls.setControlScale(Prefs.getTouchScale(this) / 100.0f);
         mTouchControls.setControlAlpha(Prefs.getTouchAlpha(this) / 100.0f);
+        mTouchControls.setButtonSkinFolder(Prefs.getButtonSkinFolder(this));
     }
 
     private void refreshLibrary() {
@@ -1924,6 +1941,57 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             .setPositiveButton(android.R.string.ok, (dialog, which) -> {
                 DriverStore.delete(this, driver);
                 Toast.makeText(this, R.string.driver_deleted, Toast.LENGTH_SHORT).show();
+                refreshSettingsView();
+            })
+            .setNegativeButton(android.R.string.cancel, null)
+            .show();
+    }
+
+    private void importButtonSkin() {
+        final Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        startActivityForResult(intent, REQUEST_IMPORT_BUTTON_SKIN);
+    }
+
+    private void selectButtonSkin() {
+        final List<String> skins = ButtonSkinStore.list(this);
+        final String[] names = new String[skins.size() + 1];
+        names[0] = getString(R.string.button_skin_default);
+
+        final String selected = Prefs.getButtonSkinFolder(this);
+        int selectedIndex = 0;
+        for (int i = 0; i < skins.size(); i++) {
+            names[i + 1] = skins.get(i);
+            if (skins.get(i).equals(selected))
+                selectedIndex = i + 1;
+        }
+
+        new AlertDialog.Builder(this)
+            .setTitle(R.string.select_button_skin)
+            .setSingleChoiceItems(names, selectedIndex, (dialog, which) -> {
+                final String folder = (which == 0) ? null : skins.get(which - 1);
+                Prefs.setButtonSkinFolder(this, folder);
+                mTouchControls.setButtonSkinFolder(folder);
+                dialog.dismiss();
+                refreshSettingsView();
+            })
+            .setNegativeButton(android.R.string.cancel, null)
+            .show();
+    }
+
+    private void deleteButtonSkin() {
+        final String skin = Prefs.getButtonSkinFolder(this);
+        if (skin == null || skin.isEmpty())
+            return;
+
+        new AlertDialog.Builder(this)
+            .setTitle(R.string.delete_button_skin)
+            .setMessage(skin)
+            .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                ButtonSkinStore.delete(this, skin);
+                mTouchControls.setButtonSkinFolder(null);
+                Toast.makeText(this, R.string.button_skin_deleted, Toast.LENGTH_SHORT).show();
                 refreshSettingsView();
             })
             .setNegativeButton(android.R.string.cancel, null)
@@ -2748,6 +2816,23 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                     Log.w(TAG, "Driver import failed", e);
                     Toast.makeText(this, getString(R.string.driver_import_failed, e.getMessage()), Toast.LENGTH_LONG)
                         .show();
+                }
+            }
+            return;
+        }
+
+        if (requestCode == REQUEST_IMPORT_BUTTON_SKIN) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                try {
+                    final String skin = ButtonSkinStore.importFromUri(this, data.getData());
+                    Prefs.setButtonSkinFolder(this, skin);
+                    mTouchControls.setButtonSkinFolder(skin);
+                    Toast.makeText(this, getString(R.string.button_skin_imported, skin), Toast.LENGTH_LONG).show();
+                    refreshSettingsView();
+                } catch (Exception e) {
+                    Log.w(TAG, "Button skin import failed", e);
+                    Toast.makeText(this, getString(R.string.button_skin_import_failed, e.getMessage()),
+                                   Toast.LENGTH_LONG).show();
                 }
             }
             return;

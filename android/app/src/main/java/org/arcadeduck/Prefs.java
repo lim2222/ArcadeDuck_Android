@@ -394,6 +394,18 @@ public final class Prefs {
         get(context).edit().putBoolean("lightgun_bottom_reload", value).apply();
     }
 
+    /** Selected touch-button skin folder under button_skins/, or null for the default skin. */
+    public static String getButtonSkinFolder(Context context) {
+        return get(context).getString("button_skin_folder", null);
+    }
+
+    public static void setButtonSkinFolder(Context context, String value) {
+        if (value == null || value.isEmpty())
+            get(context).edit().remove("button_skin_folder").apply();
+        else
+            get(context).edit().putString("button_skin_folder", value).apply();
+    }
+
     /** Folder scanned for ROMs, or null if none was chosen yet. */
     public static String getRomFolder(Context context) {
         return get(context).getString("rom_folder", null);

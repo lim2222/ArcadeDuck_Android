@@ -197,6 +197,16 @@
     <string name="touch_scale">Touch control size</string>
     <string name="touch_alpha">Touch control opacity</string>
     <string name="touch_auto_hide">Auto hide touch controls</string>
+    <string name="button_skin">Button skin</string>
+    <string name="button_skin_default">Default</string>
+    <string name="button_skin_note">A skin is a .zip of PNGs named after the controls (button1.png, start.png, dpad.png, track.png, knob.png, l1.png, steering.png, brake.png, gas.png, tatacon.png, …). In the DualShock preset use l1/r1/l2/r2 for buttons 5/6/7/8. Add _pressed (button1_pressed.png) for the pressed image. Controls without an image keep the default drawing.</string>
+    <string name="select_button_skin">Select button skin</string>
+    <string name="import_button_skin">Import button skin</string>
+    <string name="import_button_skin_summary">Choose a .zip of button images</string>
+    <string name="delete_button_skin">Delete button skin</string>
+    <string name="button_skin_imported">Button skin imported: %1$s</string>
+    <string name="button_skin_import_failed">Could not import the button skin: %1$s</string>
+    <string name="button_skin_deleted">Button skin deleted.</string>
     <string name="never">Never</string>
     <string name="aspect_ratio">Aspect ratio</string>
     <string name="aspect_4_3">4:3</string>
