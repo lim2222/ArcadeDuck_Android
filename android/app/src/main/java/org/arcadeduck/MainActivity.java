@@ -87,6 +87,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static final int REQUEST_IMPORT_DRIVER = 9;
     private static final int REQUEST_LOCAL_NETWORK_PERMISSION = 10;
     private static final int REQUEST_IMPORT_BUTTON_SKIN = 11;
+    private static final int REQUEST_IMPORT_BACKGROUND = 12;
     private static final int QUICK_STATE_SLOT = 1;
     /** Developer/automation hook: boot this path (in app storage) at startup. */
     private static final String EXTRA_ROM_PATH = "rom_path";
@@ -108,6 +109,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     private FrameLayout mRoot;
     private SurfaceView mSurfaceView;
+    private BackgroundView mBackgroundView;
+    private String mBackgroundName;
     private TouchControlsView mTouchControls;
     private FrameLayout mMenuOverlay;
     private LinearLayout mOsdContainer;
@@ -369,6 +372,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mTouchControls.setPadMode(Prefs.getPadMode(this));
         mTouchControls.setStickAsDPad(Prefs.getStickAsDPad(this));
         mTouchControls.setButtonSkinFolder(Prefs.getButtonSkinFolder(this));
+        applyBackgroundImage();
         mTouchControls.setLayout(Prefs.getTouchLayout(this, sCurrentGameId, isLandscape()));
         final int preset = Prefs.getControllerPreset(this, sCurrentGameId);
         if (preset >= 0)
@@ -1248,6 +1252,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         root.addView(mSurfaceView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                                                                FrameLayout.LayoutParams.MATCH_PARENT));
 
+        // Bezel background: above the game surface, below the touch overlay.
+        mBackgroundView = new BackgroundView(this);
+        mBackgroundView.setClickable(false);
+        mBackgroundView.setFocusable(false);
+        root.addView(mBackgroundView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                                                                   FrameLayout.LayoutParams.MATCH_PARENT));
+
         mTouchControls = new TouchControlsView(this);
         mTouchControls.setVisibility(View.GONE);
         mTouchControls.setAnalogToggleListener(() -> {
@@ -1519,6 +1530,21 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             }
 
             @Override
+            public void onSelectBackground(boolean landscape) {
+                selectBackground(landscape);
+            }
+
+            @Override
+            public void onImportBackground() {
+                importBackground();
+            }
+
+            @Override
+            public void onDeleteBackground(boolean landscape) {
+                deleteBackground(landscape);
+            }
+
+            @Override
             public void onResetRenderingSettings() {
                 new AlertDialog.Builder(MainActivity.this)
                     .setTitle(R.string.reset_rendering)
@@ -1685,6 +1711,33 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mTouchControls.setControlScale(Prefs.getTouchScale(this) / 100.0f);
         mTouchControls.setControlAlpha(Prefs.getTouchAlpha(this) / 100.0f);
         mTouchControls.setButtonSkinFolder(Prefs.getButtonSkinFolder(this));
+        applyBackgroundImage();
+    }
+
+    /** Shows the selected background behind the touch overlay; reloads only on a change. */
+    private void applyBackgroundImage() {
+        if (mBackgroundView == null)
+            return;
+        mBackgroundView.setGameAspectRatio(currentGameAspectRatio());
+        mBackgroundView.setGameCentered(isLandscape());
+        final String name = Prefs.getBackgroundImage(this, isLandscape());
+        final String cacheKey = (isLandscape() ? "landscape:" : "portrait:") + name;
+        if (cacheKey.equals(mBackgroundName))
+            return;
+        mBackgroundName = cacheKey;
+        mBackgroundView.setBackgroundBitmap(BackgroundStore.load(this, name));
+    }
+
+    /** Aspect the game image is fitted into, mirroring applyDisplayAspectRatio(). */
+    private float currentGameAspectRatio() {
+        final int index = isLandscape() ? Prefs.getAspectRatio(this) : 0;
+        if (index == 2)
+            return 0.0f;
+        if (index == 1)
+            return 16.0f / 9.0f;
+        // The core widens a 4:3 image to 16:9 under the widescreen hack.
+        return Boolean.parseBoolean(Prefs.getCoreSetting(this, "GPU", "WidescreenHack", "false")) ?
+                   16.0f / 9.0f : 4.0f / 3.0f;
     }
 
     private void refreshLibrary() {
@@ -2003,6 +2056,59 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 ButtonSkinStore.delete(this, skin);
                 mTouchControls.setButtonSkinFolder(null);
                 Toast.makeText(this, R.string.button_skin_deleted, Toast.LENGTH_SHORT).show();
+                refreshSettingsView();
+            })
+            .setNegativeButton(android.R.string.cancel, null)
+            .show();
+    }
+
+    private void importBackground() {
+        final Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/*");
+        startActivityForResult(intent, REQUEST_IMPORT_BACKGROUND);
+    }
+
+    private void selectBackground(boolean landscape) {
+        final List<String> backgrounds = BackgroundStore.list(this);
+        final String[] names = new String[backgrounds.size() + 1];
+        names[0] = getString(R.string.background_none);
+
+        final String selected = Prefs.getBackgroundImage(this, landscape);
+        int selectedIndex = 0;
+        for (int i = 0; i < backgrounds.size(); i++) {
+            names[i + 1] = backgrounds.get(i);
+            if (backgrounds.get(i).equals(selected))
+                selectedIndex = i + 1;
+        }
+
+        new AlertDialog.Builder(this)
+            .setTitle(landscape ? R.string.select_background_landscape :
+                                  R.string.select_background_portrait)
+            .setSingleChoiceItems(names, selectedIndex, (dialog, which) -> {
+                Prefs.setBackgroundImage(this, landscape,
+                                         which == 0 ? null : backgrounds.get(which - 1));
+                applyBackgroundImage();
+                dialog.dismiss();
+                refreshSettingsView();
+            })
+            .setNegativeButton(android.R.string.cancel, null)
+            .show();
+    }
+
+    private void deleteBackground(boolean landscape) {
+        final String background = Prefs.getBackgroundImage(this, landscape);
+        if (background == null || background.isEmpty())
+            return;
+
+        new AlertDialog.Builder(this)
+            .setTitle(landscape ? R.string.delete_background_landscape :
+                                  R.string.delete_background_portrait)
+            .setMessage(background)
+            .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                BackgroundStore.delete(this, background);
+                applyBackgroundImage();
+                Toast.makeText(this, R.string.background_deleted, Toast.LENGTH_SHORT).show();
                 refreshSettingsView();
             })
             .setNegativeButton(android.R.string.cancel, null)
@@ -2843,6 +2949,25 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 } catch (Exception e) {
                     Log.w(TAG, "Button skin import failed", e);
                     Toast.makeText(this, getString(R.string.button_skin_import_failed, e.getMessage()),
+                                   Toast.LENGTH_LONG).show();
+                }
+            }
+            return;
+        }
+
+        if (requestCode == REQUEST_IMPORT_BACKGROUND) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                try {
+                    final String background = BackgroundStore.importFromUri(this, data.getData());
+                    Prefs.setBackgroundImage(this, false, background);
+                    Prefs.setBackgroundImage(this, true, background);
+                    applyBackgroundImage();
+                    Toast.makeText(this, getString(R.string.background_imported, background), Toast.LENGTH_LONG)
+                        .show();
+                    refreshSettingsView();
+                } catch (Exception e) {
+                    Log.w(TAG, "Background import failed", e);
+                    Toast.makeText(this, getString(R.string.background_import_failed, e.getMessage()),
                                    Toast.LENGTH_LONG).show();
                 }
             }

@@ -416,6 +416,45 @@ public final class Prefs {
             get(context).edit().putString("button_skin_folder", value).apply();
     }
 
+    /**
+     * Selected background (bezel) image for one orientation: the file name under
+     * backgrounds/, or null for none. Portrait and landscape are chosen separately;
+     * until an orientation has its own choice, the shared legacy choice applies to both.
+     * A per-game override shadows the global choice; an empty value means that
+     * orientation explicitly uses no background.
+     */
+    public static String getBackgroundImage(Context context, boolean landscape) {
+        final String key = backgroundKey(landscape);
+        final String override = getOverride(key);
+        if (override != null)
+            return override.isEmpty() ? null : override;
+
+        final SharedPreferences prefs = get(context);
+        if (prefs.contains(key)) {
+            final String value = prefs.getString(key, null);
+            return (value == null || value.isEmpty()) ? null : value;
+        }
+
+        final String legacyOverride = getOverride("background_image");
+        return (legacyOverride != null) ? (legacyOverride.isEmpty() ? null : legacyOverride) :
+                                          prefs.getString("background_image", null);
+    }
+
+    public static void setBackgroundImage(Context context, boolean landscape, String value) {
+        final String key = backgroundKey(landscape);
+        if (sEditingOverrides) {
+            sOverrides.put(key, (value != null) ? value : "");
+            return;
+        }
+        // Store an explicit empty value instead of removing the key, so the legacy
+        // shared choice does not reappear for this orientation.
+        get(context).edit().putString(key, (value != null) ? value : "").apply();
+    }
+
+    private static String backgroundKey(boolean landscape) {
+        return landscape ? "background_landscape" : "background_portrait";
+    }
+
     /** Folder scanned for ROMs, or null if none was chosen yet. */
     public static String getRomFolder(Context context) {
         return get(context).getString("rom_folder", null);

@@ -46,6 +46,12 @@ public final class SettingsView extends FrameLayout {
 
         void onDeleteButtonSkin();
 
+        void onSelectBackground(boolean landscape);
+
+        void onImportBackground();
+
+        void onDeleteBackground(boolean landscape);
+
         void onResetRenderingSettings();
 
         void onMapGamepad();
@@ -192,6 +198,34 @@ public final class SettingsView extends FrameLayout {
                      selectedSkin != null && !selectedSkin.isEmpty() ? selectedSkin :
                                                                       getResources().getString(R.string.button_skin_default),
                      mListener::onDeleteButtonSkin);
+        addDivider(displayCard);
+        final String portraitBackground = Prefs.getBackgroundImage(context, false);
+        final String landscapeBackground = Prefs.getBackgroundImage(context, true);
+        final String noBackground = getResources().getString(R.string.background_none);
+        final TextView backgroundNote =
+            Ui.text(context, getResources().getString(R.string.background_note), 12.0f, Ui.TEXT_SECONDARY,
+                    false);
+        backgroundNote.setPadding(0, Ui.dp(context, 8), 0, Ui.dp(context, 2));
+        displayCard.addView(backgroundNote);
+        addActionRow(displayCard, getResources().getString(R.string.select_background_portrait),
+                     portraitBackground != null ? portraitBackground : noBackground,
+                     () -> mListener.onSelectBackground(false));
+        addDivider(displayCard);
+        addActionRow(displayCard, getResources().getString(R.string.select_background_landscape),
+                     landscapeBackground != null ? landscapeBackground : noBackground,
+                     () -> mListener.onSelectBackground(true));
+        addDivider(displayCard);
+        addActionRow(displayCard, getResources().getString(R.string.import_background),
+                     getResources().getString(R.string.import_background_summary),
+                     mListener::onImportBackground);
+        addDivider(displayCard);
+        addActionRow(displayCard, getResources().getString(R.string.delete_background_portrait),
+                     portraitBackground != null ? portraitBackground : noBackground,
+                     () -> mListener.onDeleteBackground(false));
+        addDivider(displayCard);
+        addActionRow(displayCard, getResources().getString(R.string.delete_background_landscape),
+                     landscapeBackground != null ? landscapeBackground : noBackground,
+                     () -> mListener.onDeleteBackground(true));
 
         // Emulation.
         addSection(content, getResources().getString(R.string.section_emulation));
