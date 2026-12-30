@@ -161,13 +161,16 @@ bool ValidateImage(const DataArray& data, Error* error)
   }
 
   // Walk every allocated file's block chain. Directory entries are frames 1-15, and a next block
-  // number points to a block whose directory entry is the number plus one.
+  // number points to a block whose directory entry is the number plus one. Only the first
+  // block of a file (state 0x51) starts a walk; middle (0x52) and last (0x53) entries are
+  // reached through their file's chain, and starting at them would flag every multi-block
+  // file as invalid.
   std::array<bool, NUM_BLOCKS> visited = {};
   visited[0] = true;
   for (u32 directory_frame = 1; directory_frame <= NUM_DIRECTORY_ENTRIES; directory_frame++)
   {
     const u32 state = GetDirectoryState(data, directory_frame);
-    if ((state & 0xF0) != 0x50)
+    if (state != 0x51)
       continue;
 
     u32 block = directory_frame;

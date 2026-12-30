@@ -824,6 +824,20 @@ public final class Prefs {
         recordGameSetting(context, gameId, key, Integer.toString(value));
     }
 
+    /**
+     * Writes a value into the running game's override map and its INI file, for settings
+     * adjusted from the in-game menu while that game's overrides are loaded. Without
+     * this, the menu writes only the global value and the loaded override shadows it,
+     * so the menu control appears locked and the settings screen never sees the change.
+     */
+    public static void recordGameSettingValue(Context context, String gameId, String key, String value) {
+        if (gameId == null || gameId.isEmpty())
+            return;
+        if (sOverrides != null)
+            sOverrides.put(key, value);
+        recordGameSetting(context, gameId, key, value);
+    }
+
     /** Mirrors touch settings into the game's INI, so a layout can later become a default. */
     private static void recordGameSetting(Context context, String gameId, String key, String value) {
         if (gameId == null || gameId.isEmpty())

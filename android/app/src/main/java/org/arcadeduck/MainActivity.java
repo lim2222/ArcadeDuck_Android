@@ -453,6 +453,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void adjustTouchSize(int delta) {
         final int value = Math.max(50, Math.min(150, Prefs.getTouchScale(this) + delta));
         Prefs.setTouchScale(this, value);
+        Prefs.recordGameSettingValue(this, sCurrentGameId, "touch_scale", Integer.toString(value));
         mTouchControls.setControlScale(value / 100.0f);
         updateTouchSizeView();
     }
@@ -2512,7 +2513,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mMuted = false;
         final int volume = mVolume;
         Prefs.setVolume(this, volume);
+        Prefs.recordGameSettingValue(this, sCurrentGameId, "volume", Integer.toString(volume));
         Prefs.setMuted(this, false);
+        Prefs.recordGameSettingValue(this, sCurrentGameId, "muted", Boolean.toString(false));
         nativeHandler().post(() -> NativeBridge.setVolume(volume));
         updateVolumeViews();
     }
@@ -2521,6 +2524,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mMuted = !mMuted;
         final boolean muted = mMuted;
         Prefs.setMuted(this, muted);
+        Prefs.recordGameSettingValue(this, sCurrentGameId, "muted", Boolean.toString(muted));
         nativeHandler().post(() -> NativeBridge.setMuted(muted));
         updateVolumeViews();
     }
@@ -3583,13 +3587,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         final String displayName = queryDisplayName(uri);
         final String baseName = sanitizeMemoryCardName(displayName != null ? displayName : "imported.mcd");
         final File directory = getMemoryCardDirectory();
-        File destination = new File(directory, baseName);
-        for (int suffix = 2; destination.exists(); suffix++) {
-            final int dot = baseName.lastIndexOf('.');
-            final String base = dot > 0 ? baseName.substring(0, dot) : baseName;
-            final String extension = dot > 0 ? baseName.substring(dot) : "";
-            destination = new File(directory, base + " (" + suffix + ")" + extension);
-        }
+        // Importing replaces a same-named card in place instead of leaving
+        // " (2)", " (3)", ... behind on every import. The source has been fully
+        // copied to the temporary file below by the time the destination is
+        // written, so importing a file from this very folder is safe too.
+        final File destination = new File(directory, baseName);
 
         final File temporary = new File(getCacheDir(), "memory-card-import.tmp");
         try (InputStream input = getContentResolver().openInputStream(uri);
