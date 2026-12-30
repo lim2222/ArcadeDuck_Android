@@ -691,9 +691,8 @@ void AddDigitalBindings(SettingsInterface& si, const std::string& section, u32 p
   if (!control.has_value())
     return;
   std::vector<std::string> bindings = si.GetStringList(section.c_str(), key.data());
-  // Android game's first boot creates a per-game settings interface without copying
-  // the frontend's default arcade bindings. For keys that are absent from that game
-  // interface, fall back to the Android host bindings instead of leaving them unbound.
+  // When there is no per-game settings interface (Android), the primary interface is
+  // empty; fall back to the host bindings instead of leaving the keys unbound.
   if (bindings.empty() && fallback_si)
     bindings = fallback_si->GetStringList(section.c_str(), key.data());
   for (const std::string& binding : bindings)
@@ -1314,7 +1313,11 @@ void RegisterBindings(SettingsInterface& binding_si, SettingsInterface& operator
     game_profile || (game_si && game_si->GetBoolValue("ArcadeProfiles", "UseGameSettingsForArcadeInput", false));
   SettingsInterface& si =
     local_controls ? (game_si ? *game_si : static_cast<SettingsInterface&>(unbound_si)) : binding_si;
-  SettingsInterface* const fallback_si = local_controls && game_si ? &binding_si : nullptr;
+  // Android never applies per-game settings, so it has no game settings interface and
+  // would otherwise register every controller binding from the empty interface above.
+  // Fall back to the host bindings in that case; a present game interface keeps the
+  // complete-mapping behaviour where missing keys stay unbound.
+  SettingsInterface* const fallback_si = (local_controls && !game_si) ? &binding_si : nullptr;
   Konami::ResetGQArcadeInputs();
   Konami::ResetGVArcadeInputs();
 

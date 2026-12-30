@@ -1435,18 +1435,8 @@ const char* InputManager::ConvertHostKeyboardCodeToIcon(u32 code)
 
 void Host::AddFixedInputBindings(SettingsInterface& si)
 {
-  SettingsInterface* const game_si = Host::Internal::GetGameSettingsLayer();
-  const std::string game_id = System::GetGameSerial();
-  if (game_si && !game_id.empty())
-  {
-    if (const Arcade::ArcadeGameControlProfile* const profile = Arcade::GetArcadeGameControlProfile(game_id);
-        profile)
-    {
-      ArcadeInput::NormalizeGameControllerConfiguration(*game_si, *profile);
-      ArcadeInput::CopyControllerConfiguration(game_si, *AndroidHost::s_base_settings_interface, profile);
-    }
-  }
-  ArcadeInput::RegisterBindings(si, *AndroidHost::s_base_settings_interface, game_id, game_si);
+  ArcadeInput::RegisterBindings(si, *AndroidHost::s_base_settings_interface, System::GetGameSerial(),
+                               Host::Internal::GetGameSettingsLayer());
 }
 
 void Host::OnInputDeviceConnected(std::string_view identifier, std::string_view device_name)
