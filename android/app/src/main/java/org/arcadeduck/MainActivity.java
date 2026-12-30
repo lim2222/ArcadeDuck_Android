@@ -2859,8 +2859,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (button < 0)
             return;
         mTouchControls.setControlVisible(button, !mTouchControls.isControlVisible(button));
-        // Manually changing the visible controls makes the layout custom.
-        Prefs.setControllerPreset(this, sCurrentGameId, -1);
+        // Visibility is stored in the saved layout; the controller type stays selected,
+        // like it does when a control is moved or resized.
         updateControllerButtons();
         updateEditSizeLabel();
     }

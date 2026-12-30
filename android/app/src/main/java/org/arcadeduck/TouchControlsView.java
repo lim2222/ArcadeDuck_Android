@@ -167,6 +167,9 @@ public final class TouchControlsView extends View {
     private final float[] mItemAlpha = new float[NUM_CONTROLS];
     private final float[] mItemMargin = new float[NUM_CONTROLS];
     private boolean mHasCustomLayout;
+    // Set when a saved layout was just loaded: the next preset application keeps the
+    // visibility stored in that layout instead of recomputing it from the preset.
+    private boolean mPreserveVisibilityOnApply;
 
     // Edit mode state.
     private boolean mEditMode;
@@ -511,6 +514,7 @@ public final class TouchControlsView extends View {
      */
     public void applyControllerPreset(int preset) {
         mCurrentPreset = preset;
+        final boolean[] savedVisibility = mPreserveVisibilityOnApply ? mItemVisible.clone() : null;
         restoreDefaultLabels();
         for (int i = 0; i < NUM_CONTROLS; i++)
             mItemVisible[i] = true;
@@ -640,6 +644,11 @@ public final class TouchControlsView extends View {
                 return;
         }
 
+        if (savedVisibility != null) {
+            System.arraycopy(savedVisibility, 0, mItemVisible, 0, NUM_CONTROLS);
+            mPreserveVisibilityOnApply = false;
+        }
+
         if (!mHasCustomLayout)
             layoutControls(getWidth(), getHeight());
 
@@ -662,6 +671,7 @@ public final class TouchControlsView extends View {
 
         mCurrentPreset = preset;
         mHasCustomLayout = false;
+        mPreserveVisibilityOnApply = false;
         for (int i = 0; i < NUM_CONTROLS; i++) {
             mItemScale[i] = getDefaultItemScale();
             mItemAlpha[i] = 1.0f;
@@ -1017,6 +1027,7 @@ public final class TouchControlsView extends View {
 
     public void resetLayout() {
         mHasCustomLayout = false;
+        mPreserveVisibilityOnApply = false;
         for (int i = 0; i < NUM_CONTROLS; i++) {
             mItemScale[i] = getDefaultItemScale();
             mItemVisible[i] = true;
@@ -1096,6 +1107,7 @@ public final class TouchControlsView extends View {
     public void setLayout(String value) {
         if (value == null || value.isEmpty()) {
             mHasCustomLayout = false;
+            mPreserveVisibilityOnApply = false;
             for (int i = 0; i < NUM_CONTROLS; i++) {
                 mItemScale[i] = getDefaultItemScale();
                 mItemVisible[i] = (i != LIGHTGUN && i != DRIVE_STEER && i != PEDAL_BRAKE && i != PEDAL_ACCEL &&
@@ -1190,6 +1202,7 @@ public final class TouchControlsView extends View {
 
         if (any) {
             mHasCustomLayout = true;
+            mPreserveVisibilityOnApply = true;
             layoutControls(getWidth(), getHeight());
             invalidate();
         }
