@@ -684,12 +684,19 @@ void AddButtonBinding(const std::string& binding, InputButtonEventHandler handle
   }
 }
 
-void AddDigitalBindings(SettingsInterface& si, const std::string& section, u32 port, std::string_view key)
+void AddDigitalBindings(SettingsInterface& si, const std::string& section, u32 port, std::string_view key,
+                         SettingsInterface* fallback_si = nullptr)
 {
   const std::optional<Control> control = GetControl(key);
   if (!control.has_value())
     return;
-  for (const std::string& binding : si.GetStringList(section.c_str(), key.data()))
+  std::vector<std::string> bindings = si.GetStringList(section.c_str(), key.data());
+  // Android game's first boot creates a per-game settings interface without copying
+  // the frontend's default arcade bindings. For keys that are absent from that game
+  // interface, fall back to the Android host bindings instead of leaving them unbound.
+  if (bindings.empty() && fallback_si)
+    bindings = fallback_si->GetStringList(section.c_str(), key.data());
+  for (const std::string& binding : bindings)
     AddButtonBinding(binding, [port, control = control.value()](s32 value) { OnDigital(port, control, value); });
 }
 
@@ -1296,6 +1303,7 @@ void RegisterBindings(SettingsInterface& binding_si, SettingsInterface& operator
     game_profile || (game_si && game_si->GetBoolValue("ArcadeProfiles", "UseGameSettingsForArcadeInput", false));
   SettingsInterface& si =
     local_controls ? (game_si ? *game_si : static_cast<SettingsInterface&>(unbound_si)) : binding_si;
+  SettingsInterface* const fallback_si = local_controls && game_si ? &binding_si : nullptr;
   Konami::ResetGQArcadeInputs();
   Konami::ResetGVArcadeInputs();
 
@@ -1408,7 +1416,7 @@ void RegisterBindings(SettingsInterface& binding_si, SettingsInterface& operator
       {
         continue;
       }
-      AddDigitalBindings(si, section, port, key);
+      AddDigitalBindings(si, section, port, key, fallback_si);
     }
     if (layout)
       AddSliderBindings(si, section, port, *layout, sliders[port]);
@@ -1442,8 +1450,8 @@ void RegisterBindings(SettingsInterface& binding_si, SettingsInterface& operator
         state.trackball_buttons_as_axis = si.GetBoolValue(section.c_str(), "DialButtonsAsAxis", true);
         if (state.trackball_buttons_as_axis)
         {
-          AddDigitalBindings(si, section, port, "TrackballLeft");
-          AddDigitalBindings(si, section, port, "TrackballRight");
+          AddDigitalBindings(si, section, port, "TrackballLeft", fallback_si);
+          AddDigitalBindings(si, section, port, "TrackballRight", fallback_si);
         }
         if (state.input_mode != "NativeRawInputDevice")
           AddAxisBindings(si, section, port, "TrackballX", true);
@@ -1456,7 +1464,7 @@ void RegisterBindings(SettingsInterface& binding_si, SettingsInterface& operator
       if (state.trackball_buttons_as_axis)
       {
         for (const std::string_view key : {"TrackballLeft", "TrackballRight", "TrackballUp", "TrackballDown"})
-          AddDigitalBindings(si, section, port, key);
+          AddDigitalBindings(si, section, port, key, fallback_si);
       }
       else
       {
@@ -1470,8 +1478,8 @@ void RegisterBindings(SettingsInterface& binding_si, SettingsInterface& operator
                                         si.GetBoolValue(section.c_str(), "UseButtonsAsAxis", false);
       if (state.trackball_buttons_as_axis)
       {
-        AddDigitalBindings(si, section, port, "TrackballLeft");
-        AddDigitalBindings(si, section, port, "TrackballRight");
+        AddDigitalBindings(si, section, port, "TrackballLeft", fallback_si);
+        AddDigitalBindings(si, section, port, "TrackballRight", fallback_si);
       }
       else if (state.input_mode != "NativeRawInputDevice")
       {
@@ -1490,7 +1498,7 @@ void RegisterBindings(SettingsInterface& binding_si, SettingsInterface& operator
       {
         state.lightgun_joystick_aim = si.GetStringValue(section.c_str(), "GunAimMode", "Relative") == "Joystick";
         for (const std::string_view key : {"GunLeft", "GunRight", "GunUp", "GunDown"})
-          AddDigitalBindings(si, section, port, key);
+          AddDigitalBindings(si, section, port, key, fallback_si);
       }
       else
       {
