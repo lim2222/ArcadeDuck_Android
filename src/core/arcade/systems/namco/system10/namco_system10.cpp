@@ -1235,7 +1235,7 @@ void SaveMGEXIOBackup(RuntimeState& runtime)
   runtime.mgexio_backup_file.RecordDiskContents(backup);
 }
 
-void CreateExpansionBoard(RuntimeState& runtime)
+void CreateExpansionBoard(RuntimeState& runtime, std::string_view archive_path)
 {
   runtime.exio.reset();
   runtime.mgexio.reset();
@@ -1276,7 +1276,8 @@ void CreateExpansionBoard(RuntimeState& runtime)
     // The LED PCB keeps the data games program into it with the set's NVRAM.
     const std::string flash_path = Path::Combine(Path::Combine(EmuFolders::NVRAM, runtime.set_name),
                                                  Arcade::JVS::NamcoCyberLead::LED_FLASH_FILE_NAME);
-    const std::vector<u8> factory_firmware = Arcade::JVS::NamcoCyberLead::LoadFactoryLEDFirmware();
+    const std::vector<u8> factory_firmware =
+      Arcade::JVS::NamcoCyberLead::LoadFactoryLEDFirmware(archive_path, runtime.set_name);
     runtime.cyberlead.InitializeLEDFlash(std::span<const u8>(factory_firmware), flash_path);
     Arcade::JVS::NamcoCyberLead::SetActive(&runtime.cyberlead);
 
@@ -2570,6 +2571,7 @@ std::optional<MemMLoadedContent> LoadMrDriller2Content(const char* archive_path,
 
   MemMLoadedContent content;
   content.set_name = game.id;
+  content.archive_path = archive_path;
   content.board_profile = MemMBoardProfile::MrDriller2;
   content.program_flash.resize(MEMM_PROGRAM_FLASH_SIZE, UINT8_C(0xff));
   content.data_rom.resize(MEMM_DATA_ROM_SIZE, UINT8_C(0xff));
@@ -2664,6 +2666,7 @@ std::optional<MemNLoadedContent> LoadMemNContent(const char* archive_path, const
 
   MemNLoadedContent content;
   content.set_name = game.id;
+  content.archive_path = archive_path;
   content.profile = profile->memn_profile;
   content.nands.resize(nand_region_count);
 
@@ -2761,6 +2764,7 @@ std::optional<MemNLoadedContent> LoadExperimentalMemNProbeContent(
   *eligible = true;
   MemNLoadedContent content;
   content.set_name = game.id;
+  content.archive_path = archive_path;
   content.profile = nullptr;
   content.nands.resize(nand_region_count);
 
@@ -2873,7 +2877,7 @@ bool InitializeMemN(MemNLoadedContent content, Error* error)
               runtime.nands.size());
 
   s_runtime = std::move(runtime);
-  CreateExpansionBoard(*s_runtime);
+  CreateExpansionBoard(*s_runtime, content.archive_path);
   if (s_runtime->memn_profile && s_runtime->memn_profile->board == MemNBoard::MemP3)
   {
     MemP3Board::Cabinet cabinet;
@@ -2928,7 +2932,7 @@ bool InitializeMemM(MemMLoadedContent content, Error* error)
            runtime.set_name, runtime.memm_program_flash.size(), runtime.memm_data_rom.size());
 
   s_runtime = std::move(runtime);
-  CreateExpansionBoard(*s_runtime);
+  CreateExpansionBoard(*s_runtime, content.archive_path);
   ResetBaseboardInterruptState(*s_runtime, true);
   return true;
 }

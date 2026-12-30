@@ -1282,56 +1282,92 @@ std::unique_ptr<INISettingsInterface> System::LoadGameSettings(std::string_view 
 {
   auto settings_lock = Host::GetSettingsLock();
   auto settings = std::make_unique<INISettingsInterface>(GetGameSettingsPath(game_serial));
-  if (FileSystem::FileExists(settings->GetFileName().c_str()))
+  const bool exists = FileSystem::FileExists(settings->GetFileName().c_str());
+  if (exists)
   {
     INFO_LOG("Loading game settings from '{}'...", Path::GetFileName(settings->GetFileName()));
-    return settings->Load(error) ? std::move(settings) : nullptr;
+    if (!settings->Load(error))
+      return nullptr;
   }
 
   const Arcade::Database::GameDefinition* game = Arcade::Database::GetGame(game_serial);
-  if (!game)
+  const Arcade::ArcadeGameControlProfile* profile = game ? Arcade::GetArcadeGameControlProfile(game->id) : nullptr;
+  if (!profile)
     return settings;
 
-  const SettingsInterface* controls = Host::Internal::GetBaseSettingsLayer();
-  std::unique_ptr<INISettingsInterface> parent_settings;
-  std::unique_ptr<INISettingsInterface> legacy_profile;
-  if (!game->parent.empty())
+  bool changed = !exists;
+  const Arcade::ArcadeGameControlProfile* parent_profile = nullptr;
+  if (!exists && !game->parent.empty())
   {
     const std::string parent_path = GetGameSettingsPath(game->parent);
     if (FileSystem::FileExists(parent_path.c_str()))
     {
-      parent_settings = std::make_unique<INISettingsInterface>(parent_path);
-      if (!parent_settings->Load(error))
+      INISettingsInterface parent_settings(parent_path);
+      if (!parent_settings.Load(error))
       {
         Error::AddPrefixFmt(error, "Failed to load settings for parent '{}': ", game->parent);
         return nullptr;
       }
 
-      settings->CopyFrom(*parent_settings);
-      if (parent_settings->GetBoolValue("ArcadeProfiles", "UseGameSettingsForArcadeInput", false))
+      parent_profile = Arcade::GetArcadeGameControlProfile(game->parent);
+      settings->CopyFrom(parent_settings);
+      for (u32 port = 0; port < Arcade::NUM_ARCADE_CONTROLLER_PORTS; port++)
+        settings->ClearSection(fmt::format("ArcadeControllerPort{}", port + 1).c_str());
+      ArcadeInput::CopyControllerConfiguration(settings.get(), parent_settings, profile);
+    }
+  }
+
+  if (!settings->GetKeyValueList("ControllerPorts").empty() || !settings->GetKeyValueList("Pad").empty())
+  {
+    Settings::RemoveStandardControllerConfig(*settings);
+    changed = true;
+  }
+
+  // Import a formerly active profile once, without seeding controls from global settings.
+  const std::string profile_name = settings->GetStringValue("ArcadeProfiles", "InputProfileName", "");
+  if (!settings->GetBoolValue("ArcadeProfiles", "UseGameSettingsForArcadeInput", false) && !profile_name.empty())
+  {
+    INISettingsInterface legacy_profile(GetInputProfilePath(profile_name));
+    Error profile_error;
+    if (legacy_profile.Load(&profile_error))
+    {
+      for (u32 port = 0; port < Arcade::NUM_ARCADE_CONTROLLER_PORTS; port++)
+        settings->ClearSection(fmt::format("ArcadeControllerPort{}", port + 1).c_str());
+      ArcadeInput::CopyControllerConfiguration(settings.get(), legacy_profile, profile);
+      INFO_LOG("Imported arcade input profile '{}' for '{}'.", profile_name, game->id);
+      changed = true;
+    }
+    else
+    {
+      Error::SetStringFmt(error, "Could not import arcade input profile '{}' for '{}': {}",
+                          profile_name, game->id, profile_error.GetDescription());
+      return nullptr;
+    }
+  }
+
+  if (parent_profile)
+  {
+    for (u32 port = 0; port < Arcade::NUM_ARCADE_CONTROLLER_PORTS; port++)
+    {
+      const Arcade::ArcadePortProfile& source_port = parent_profile->ports[port];
+      const Arcade::ArcadePortProfile& target_port = profile->ports[port];
+      if (source_port.controller_type != target_port.controller_type ||
+          source_port.game_layout_key != target_port.game_layout_key)
       {
-        controls = parent_settings.get();
-      }
-      else if (const std::string profile = parent_settings->GetStringValue("ArcadeProfiles", "InputProfileName", "");
-               !profile.empty())
-      {
-        legacy_profile = std::make_unique<INISettingsInterface>(GetInputProfilePath(profile));
-        if (legacy_profile->Load())
-          controls = legacy_profile.get();
+        settings->ClearSection(fmt::format("ArcadeControllerPort{}", port + 1).c_str());
       }
     }
   }
 
-  for (u32 port = 0; port < Arcade::NUM_ARCADE_CONTROLLER_PORTS; port++)
-    settings->ClearSection(fmt::format("ArcadeControllerPort{}", port + 1).c_str());
-  ArcadeInput::CopyControllerConfiguration(settings.get(), *controls, Arcade::GetArcadeGameControlProfile(game->id));
-  settings->DeleteValue("ArcadeProfiles", "InputProfileName");
-  settings->SetBoolValue("ArcadeProfiles", "UseGameSettingsForArcadeInput", true);
-  settings->SetBoolValue("ArcadeProfiles", "GameSettingsInitialized", true);
-  if (!settings->Save(error))
-    return nullptr;
+  if (ArcadeInput::NormalizeGameControllerConfiguration(*settings, *profile))
+    changed = true;
+  if (changed)
+  {
+    if (!settings->Save(error))
+      return nullptr;
 
-  INFO_LOG("Initialized arcade settings for '{}'.", game->id);
+    INFO_LOG("Initialized arcade settings for '{}'.", game->id);
+  }
   return settings;
 }
 
@@ -1393,7 +1429,7 @@ void System::LoadSettings(bool display_osd_messages)
   SettingsInterface& si = *Host::GetSettingsInterface();
   LayeredSettingsInterface controller_si = GetControllerSettingsLayers(lock);
   LayeredSettingsInterface hotkey_si = GetHotkeySettingsLayer(lock);
-  g_settings.Load(si, controller_si);
+  g_settings.Load(si, controller_si, *Host::Internal::GetBaseSettingsLayer());
 
   const Arcade::Database::GameDefinition* const arcade_game = Arcade::Database::GetGame(s_running_game_serial);
   const Arcade::Database::SystemDefinition* const arcade_system =
@@ -1401,19 +1437,24 @@ void System::LoadSettings(bool display_osd_messages)
   if (arcade_game)
   {
     SettingsInterface* const game_settings = Host::Internal::GetGameSettingsLayer();
-    if (!game_settings || !game_settings->ContainsValue("Display", "Rotation"))
+    std::string rotation_name;
+    const std::optional<DisplayRotation> game_rotation =
+      (game_settings && game_settings->GetStringValue("Display", "Rotation", &rotation_name)) ?
+        Settings::ParseDisplayRotation(rotation_name.c_str()) :
+        std::nullopt;
+    if (game_rotation.has_value())
     {
-      if (arcade_game->display.rotation.has_value())
-      {
-        g_settings.display_rotation = arcade_game->display.rotation.value();
-        INFO_LOG("Arcade display rotation game='{}' database='{}'.", arcade_game->id,
-                 Settings::GetDisplayRotationName(g_settings.display_rotation));
-      }
-      else if (arcade_game->display.orientation == Arcade::Database::Orientation::Vertical)
-      {
-        g_settings.display_rotation = DisplayRotation::Rotate90;
-        INFO_LOG("Arcade display orientation game='{}' orientation='vertical' rotation='Rotate90'.", arcade_game->id);
-      }
+      g_settings.display_rotation = game_rotation.value();
+      INFO_LOG("Arcade display rotation game='{}' override='{}'.", arcade_game->id,
+               Settings::GetDisplayRotationName(g_settings.display_rotation));
+    }
+    else if (const auto default_rotation = arcade_game->display.GetDefaultRotation(g_settings.display_vertical_rotation);
+             default_rotation.has_value())
+    {
+      g_settings.display_rotation = default_rotation.value();
+      INFO_LOG("Arcade display rotation game='{}' rotation='{}' vertical_rotation='{}'.", arcade_game->id,
+               Settings::GetDisplayRotationName(g_settings.display_rotation),
+               Settings::GetDisplayVerticalRotationName(g_settings.display_vertical_rotation));
     }
 
     if (!game_settings || !game_settings->ContainsValue("Display", "ArcadeMonitorCropTop"))
@@ -1503,6 +1544,11 @@ LayeredSettingsInterface System::GetControllerSettingsLayers(std::unique_lock<st
   LayeredSettingsInterface ret;
   ret.SetLayer(LayeredSettingsInterface::Layer::LAYER_BASE, Host::Internal::GetBaseSettingsLayer());
 
+  // Arcade gameplay bindings are registered directly from the game settings layer.
+  // Input sources and host pointer options remain global.
+  if (Arcade::Database::GetGame(s_running_game_serial))
+    return ret;
+
   // Select input profile _or_ game settings, not both.
   if (SettingsInterface* isi = Host::Internal::GetInputSettingsLayer())
   {
@@ -1521,6 +1567,9 @@ LayeredSettingsInterface System::GetHotkeySettingsLayer(std::unique_lock<std::mu
 {
   LayeredSettingsInterface ret;
   ret.SetLayer(LayeredSettingsInterface::Layer::LAYER_BASE, Host::Internal::GetBaseSettingsLayer());
+
+  if (Arcade::Database::GetGame(s_running_game_serial))
+    return ret;
 
   // Only add input profile layer if the option is enabled.
   if (SettingsInterface* isi = Host::Internal::GetInputSettingsLayer();
@@ -1557,7 +1606,7 @@ void System::SetDefaultSettings(SettingsInterface& si)
   si.SetUIntValue("MediaCapture", "VideoBitrate", Settings::DEFAULT_MEDIA_CAPTURE_VIDEO_BITRATE);
   si.SetStringValue("MediaCapture", "VideoCodec", "");
   si.SetBoolValue("MediaCapture", "VideoCodecUseArgs", false);
-  si.SetStringValue("MediaCapture", "AudioCodecArgs", "");
+  si.SetStringValue("MediaCapture", "VideoCodecArgs", "");
   si.SetBoolValue("MediaCapture", "AudioCapture", true);
   si.SetUIntValue("MediaCapture", "AudioBitrate", Settings::DEFAULT_MEDIA_CAPTURE_AUDIO_BITRATE);
   si.SetStringValue("MediaCapture", "AudioCodec", "");
@@ -1615,7 +1664,7 @@ bool System::UpdateGameSettingsLayer()
   }
 
   std::string input_profile_name;
-  if (new_interface)
+  if (new_interface && !Arcade::Database::GetGame(s_running_game_serial))
   {
     if (!new_interface->GetBoolValue("ArcadeProfiles", "UseGameSettingsForArcadeInput", false))
       new_interface->GetStringValue("ArcadeProfiles", "InputProfileName", &input_profile_name);
@@ -4937,6 +4986,7 @@ void System::CheckForSettingsChanges(const Settings& old_settings)
         g_settings.display_24bit_chroma_smoothing != old_settings.display_24bit_chroma_smoothing ||
         g_settings.display_crop_mode != old_settings.display_crop_mode ||
         g_settings.display_aspect_ratio != old_settings.display_aspect_ratio ||
+        g_settings.display_rotation != old_settings.display_rotation ||
         g_settings.display_scaling != old_settings.display_scaling ||
         g_settings.display_show_gpu_usage != old_settings.display_show_gpu_usage ||
         g_settings.gpu_pgxp_enable != old_settings.gpu_pgxp_enable ||
@@ -5692,8 +5742,8 @@ std::string System::GetNewMediaCapturePath(const std::string_view title, const s
 
 bool System::StartMediaCapture(std::string path)
 {
-  const bool capture_video = Host::GetBoolSettingValue("MediaCapture", "VideoCapture", true);
-  const bool capture_audio = Host::GetBoolSettingValue("MediaCapture", "AudioCapture", true);
+  const bool capture_video = Host::GetBaseBoolSettingValue("MediaCapture", "VideoCapture", true);
+  const bool capture_audio = Host::GetBaseBoolSettingValue("MediaCapture", "AudioCapture", true);
   return StartMediaCapture(std::move(path), capture_video, capture_audio);
 }
 
@@ -5707,16 +5757,16 @@ bool System::StartMediaCapture(std::string path, bool capture_video, bool captur
 
   // Need to work out the size.
   u32 capture_width =
-    Host::GetUIntSettingValue("MediaCapture", "VideoWidth", Settings::DEFAULT_MEDIA_CAPTURE_VIDEO_WIDTH);
+    Host::GetBaseUIntSettingValue("MediaCapture", "VideoWidth", Settings::DEFAULT_MEDIA_CAPTURE_VIDEO_WIDTH);
   u32 capture_height =
-    Host::GetUIntSettingValue("MediaCapture", "VideoHeight", Settings::DEFAULT_MEDIA_CAPTURE_VIDEO_HEIGHT);
+    Host::GetBaseUIntSettingValue("MediaCapture", "VideoHeight", Settings::DEFAULT_MEDIA_CAPTURE_VIDEO_HEIGHT);
   const GPUTexture::Format capture_format =
     g_gpu_device->HasSurface() ? g_gpu_device->GetWindowFormat() : GPUTexture::Format::RGBA8;
   const float fps = System::GetThrottleFrequency();
   if (capture_video)
   {
     // TODO: This will be a mess with GPU thread.
-    if (Host::GetBoolSettingValue("MediaCapture", "VideoAutoSize", false))
+    if (Host::GetBaseBoolSettingValue("MediaCapture", "VideoAutoSize", false))
     {
       GSVector4i unused_display_rect, unused_draw_rect;
       g_gpu->CalculateScreenshotSize(DisplayScreenshotMode::InternalResolution, &capture_width, &capture_height,
@@ -5731,15 +5781,15 @@ bool System::StartMediaCapture(std::string path, bool capture_video, bool captur
 
   if (path.empty())
   {
-    path =
-      GetNewMediaCapturePath(GetGameTitle(), Host::GetStringSettingValue("MediaCapture", "Container",
-                                                                         Settings::DEFAULT_MEDIA_CAPTURE_CONTAINER));
+    path = GetNewMediaCapturePath(
+      GetGameTitle(),
+      Host::GetBaseStringSettingValue("MediaCapture", "Container", Settings::DEFAULT_MEDIA_CAPTURE_CONTAINER));
   }
 
   const MediaCaptureBackend backend =
     MediaCapture::ParseBackendName(
-      Host::GetStringSettingValue("MediaCapture", "Backend",
-                                  MediaCapture::GetBackendName(Settings::DEFAULT_MEDIA_CAPTURE_BACKEND))
+      Host::GetBaseStringSettingValue("MediaCapture", "Backend",
+                                      MediaCapture::GetBackendName(Settings::DEFAULT_MEDIA_CAPTURE_BACKEND))
         .c_str())
       .value_or(Settings::DEFAULT_MEDIA_CAPTURE_BACKEND);
 
@@ -5748,15 +5798,15 @@ bool System::StartMediaCapture(std::string path, bool capture_video, bool captur
   if (!s_media_capture ||
       !s_media_capture->BeginCapture(
         fps, aspect, capture_width, capture_height, capture_format, SPU::SAMPLE_RATE, std::move(path), capture_video,
-        Host::GetSmallStringSettingValue("MediaCapture", "VideoCodec"),
-        Host::GetUIntSettingValue("MediaCapture", "VideoBitrate", Settings::DEFAULT_MEDIA_CAPTURE_VIDEO_BITRATE),
-        Host::GetBoolSettingValue("MediaCapture", "VideoCodecUseArgs", false) ?
-          Host::GetStringSettingValue("MediaCapture", "AudioCodecArgs") :
+        Host::GetBaseSmallStringSettingValue("MediaCapture", "VideoCodec"),
+        Host::GetBaseUIntSettingValue("MediaCapture", "VideoBitrate", Settings::DEFAULT_MEDIA_CAPTURE_VIDEO_BITRATE),
+        Host::GetBaseBoolSettingValue("MediaCapture", "VideoCodecUseArgs", false) ?
+          Host::GetBaseStringSettingValue("MediaCapture", "VideoCodecArgs") :
           std::string(),
-        capture_audio, Host::GetSmallStringSettingValue("MediaCapture", "AudioCodec"),
-        Host::GetUIntSettingValue("MediaCapture", "AudioBitrate", Settings::DEFAULT_MEDIA_CAPTURE_AUDIO_BITRATE),
-        Host::GetBoolSettingValue("MediaCapture", "AudioCodecUseArgs", false) ?
-          Host::GetStringSettingValue("MediaCapture", "AudioCodecArgs") :
+        capture_audio, Host::GetBaseSmallStringSettingValue("MediaCapture", "AudioCodec"),
+        Host::GetBaseUIntSettingValue("MediaCapture", "AudioBitrate", Settings::DEFAULT_MEDIA_CAPTURE_AUDIO_BITRATE),
+        Host::GetBaseBoolSettingValue("MediaCapture", "AudioCodecUseArgs", false) ?
+          Host::GetBaseStringSettingValue("MediaCapture", "AudioCodecArgs") :
           std::string(),
         &error))
   {

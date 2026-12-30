@@ -8,7 +8,6 @@
 #include "core/netplay_spike.h"
 #include "core/arcade/systems/konami/system573/konami_system573_storage.h"
 
-#include "core/netplay_spike.h"
 #include "core/arcade/arcade_save_state.h"
 
 #include "util/state_wrapper.h"

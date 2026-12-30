@@ -1148,6 +1148,13 @@ std::span<const std::pair<const char*, const char*>> Host::GetAvailableLanguageL
   return {};
 }
 
+std::vector<std::string> Host::GetDisplayMonitorNames()
+{
+  // Android emulation uses the app's surface rather than a separate desktop LED window.
+  // Keep the fullscreen UI's default-monitor option available and return no extra choices.
+  return {};
+}
+
 bool Host::ChangeLanguage(const char* new_language)
 {
   return false;

@@ -9,8 +9,9 @@
 #include "arcade/arcade_control_registry.h"
 #include "arcade/arcade_database.h"
 #include "arcade/arcade_machine_handler.h"
-#include "arcade/arcade_rom_loader.h"
 #include "arcade/arcade_save_state.h"
+#include "arcade/devices/jvs/namco_cyberlead.h"
+#include "arcade/systems/konami/system573/konami_system573.h"
 #include "game_list.h"
 #include "gpu.h"
 #include "host.h"
@@ -45,6 +46,7 @@
 #include <atomic>
 #include <bitset>
 #include <cctype>
+#include <span>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -198,6 +200,7 @@ enum class SettingsPage
   Emulation,
   Controls,
   Operator,
+  MemoryCards,
   SystemLink,
   Hotkey,
   Graphics,
@@ -280,6 +283,8 @@ static void DoCheatsMenu();
 
 static constexpr double INPUT_BINDING_TIMEOUT_SECONDS = 5.0;
 
+static bool SaveGameSettings(bool retry, std::string* saved_serial);
+static void ReloadSavedGameSettings(std::string serial);
 static void SwitchToSettings();
 static void SwitchToGameSettings();
 static void SwitchToGameSettings(const GameList::Entry* entry);
@@ -288,6 +293,7 @@ static bool SwitchToGameSettingsForSet(std::string_view serial, std::string_view
 static void DrawSettingsWindow();
 static void DrawSummarySettingsPage();
 static void DrawInterfaceSettingsPage();
+static void DrawOSDSettings(SettingsInterface* bsi);
 static void DrawGameListSettingsPage();
 static void DrawFoldersSettingsPage();
 static void DrawMachineSettingsPage();
@@ -297,6 +303,9 @@ static void DrawPostProcessingSettingsPage();
 static void DrawAudioSettingsPage();
 static void DrawControlsSettingsPage();
 static void DrawOperatorSettingsPage();
+static void DrawMemoryCardSettingsPage();
+static SettingsInterface* GetMemoryCardSettingsInterface(std::string_view serial);
+static void DrawCabinetLEDSettings(SettingsInterface* bsi, const Arcade::Database::GameDefinition& game, bool punch);
 static void DrawSystemLinkSettingsPage();
 static void DrawHotkeySettingsPage();
 static void DrawAchievementsSettingsPage();
@@ -315,7 +324,6 @@ static TinyString GetEffectiveTinyStringSetting(SettingsInterface* bsi, const ch
                                                 const char* default_value);
 static void DoCopyGameSettings();
 static void DoClearGameSettings();
-static void CopyGlobalControllerSettingsToGame();
 static void ResetControllerSettings();
 static void DoLoadInputProfile();
 static void DoSaveInputProfile();
@@ -341,7 +349,8 @@ static void DrawIntSpinBoxSetting(SettingsInterface* bsi, const char* title, con
                                   const char* key, int default_value, int min_value, int max_value, int step_value,
                                   const char* format = "%d", bool enabled = true,
                                   float height = ImGuiFullscreen::LAYOUT_MENU_BUTTON_HEIGHT,
-                                  ImFont* font = g_large_font, ImFont* summary_font = g_medium_font);
+                                  ImFont* font = g_large_font, ImFont* summary_font = g_medium_font,
+                                  bool arcade_db_default = false);
 static void DrawFloatRangeSetting(SettingsInterface* bsi, const char* title, const char* summary, const char* section,
                                   const char* key, float default_value, float min_value, float max_value,
                                   const char* format = "%f", float multiplier = 1.0f, bool enabled = true,
@@ -367,7 +376,8 @@ static void DrawEnumSetting(SettingsInterface* bsi, const char* title, const cha
                             const char* (*to_string_function)(DataType value),
                             const char* (*to_display_string_function)(DataType value), SizeType option_count,
                             bool enabled = true, float height = ImGuiFullscreen::LAYOUT_MENU_BUTTON_HEIGHT,
-                            ImFont* font = g_large_font, ImFont* summary_font = g_medium_font);
+                            ImFont* font = g_large_font, ImFont* summary_font = g_medium_font,
+                            const char* inherit_label = nullptr);
 static void DrawFloatListSetting(SettingsInterface* bsi, const char* title, const char* summary, const char* section,
                                  const char* key, float default_value, const char* const* options,
                                  const float* option_values, size_t option_count, bool translate_options,
@@ -377,15 +387,18 @@ static void DrawFolderSetting(SettingsInterface* bsi, const char* title, const c
                               const std::string& runtime_var, float height = ImGuiFullscreen::LAYOUT_MENU_BUTTON_HEIGHT,
                               ImFont* font = g_large_font, ImFont* summary_font = g_medium_font);
 
-static void PopulateGraphicsAdapterList();
+static void PopulateGraphicsAdapterList(RenderAPI api);
 static void PopulateGameListDirectoryCache(SettingsInterface* si);
+static void ResetPostProcessingChain();
 static void PopulatePostProcessingChain(SettingsInterface* si, const char* section);
+static SettingsInterface* GetPostProcessingSettingsInterface(bool game_settings, const std::string& serial,
+                                                              const char* section);
 static void BeginInputBinding(SettingsInterface* bsi, InputBindingInfo::Type type, std::string_view section,
                               std::string_view key, std::string_view display_name);
 static void DrawInputBindingWindow();
 static void DrawInputBindingButton(SettingsInterface* bsi, InputBindingInfo::Type type, const char* section,
                                    const char* name, const char* display_name, const char* icon_name,
-                                   bool show_type = true);
+                                   bool show_type = true, bool enabled = true);
 static void ClearInputBindingVariables();
 
 static SettingsPage s_settings_page = SettingsPage::Interface;
@@ -393,11 +406,16 @@ static std::unique_ptr<INISettingsInterface> s_game_settings_interface;
 static std::unique_ptr<GameList::Entry> s_game_settings_entry;
 static std::vector<std::pair<std::string, bool>> s_game_list_directories_cache;
 static GPUDevice::AdapterInfoList s_graphics_adapter_list_cache;
+static std::optional<RenderAPI> s_graphics_adapter_list_api;
 static std::vector<std::string> s_fullscreen_mode_list_cache;
 static std::vector<PostProcessingStageInfo> s_postprocessing_stages;
+static const char* s_postprocessing_chain_section = PostProcessing::Config::DISPLAY_CHAIN_SECTION;
+static bool s_postprocessing_stages_dirty = true;
+static std::optional<std::string> s_postprocessing_reload_serial;
 static std::vector<const HotkeyInfo*> s_hotkey_list_cache;
 static std::atomic_bool s_settings_changed{false};
 static std::atomic_bool s_game_settings_changed{false};
+static bool s_game_settings_save_failed = false;
 static InputBindingInfo::Type s_input_binding_type = InputBindingInfo::Type::Unknown;
 static std::string s_input_binding_section;
 static std::string s_input_binding_key;
@@ -431,7 +449,7 @@ static bool InitializeSaveStateListEntryFromSerial(SaveStateListEntry* li, const
 static bool InitializeSaveStateListEntryFromPath(SaveStateListEntry* li, std::string path, s32 slot, bool global);
 static void ClearSaveStateEntryList();
 static u32 PopulateSaveStateListEntries(const std::string& title, const std::string& serial);
-static bool OpenLoadStateSelectorForGame(const std::string& game_path);
+static bool OpenLoadStateSelectorForGame(const GameList::Entry* entry);
 static bool OpenSaveStateSelector(bool is_loading);
 static void CloseSaveStateSelector();
 static void DrawSaveStateSelector(bool is_loading);
@@ -444,6 +462,7 @@ static void PopulateArcadeSaveStateListEntries(const std::string& serial);
 
 static std::vector<SaveStateListEntry> s_save_state_selector_slots;
 static std::string s_save_state_selector_game_path;
+static std::string s_save_state_selector_game_id;
 static s32 s_save_state_selector_submenu_index = -1;
 static bool s_save_state_selector_open = false;
 static bool s_save_state_selector_loading = true;
@@ -772,9 +791,10 @@ void FullscreenUI::Shutdown()
   s_cover_image_map.clear();
   s_game_list_sorted_entries = {};
   s_game_list_directories_cache = {};
-  s_postprocessing_stages = {};
+  ResetPostProcessingChain();
   s_fullscreen_mode_list_cache = {};
   s_graphics_adapter_list_cache = {};
+  s_graphics_adapter_list_api.reset();
   s_hotkey_list_cache = {};
   s_current_game_subtitle = {};
   DestroyResources();
@@ -842,43 +862,25 @@ void FullscreenUI::Render()
 
   ImGuiFullscreen::EndLayout();
 
-  if (s_settings_changed.load(std::memory_order_relaxed))
+  if (s_settings_changed.exchange(false, std::memory_order_acq_rel))
   {
     Host::CommitBaseSettingChanges();
     Host::RunOnCPUThread([]() { System::ApplySettings(false); });
-    s_settings_changed.store(false, std::memory_order_release);
   }
-  if (s_game_settings_changed.load(std::memory_order_relaxed))
+  std::string saved_serial;
   {
-    if (s_game_settings_interface)
-    {
-      Error error;
-      s_game_settings_interface->RemoveEmptySections();
+    auto lock = Host::GetSettingsLock();
+    SaveGameSettings(false, &saved_serial);
+  }
+  ReloadSavedGameSettings(std::move(saved_serial));
 
-      if (s_game_settings_interface->IsEmpty())
-      {
-        if (FileSystem::FileExists(s_game_settings_interface->GetFileName().c_str()) &&
-            !FileSystem::DeleteFile(s_game_settings_interface->GetFileName().c_str(), &error))
-        {
-          ImGuiFullscreen::OpenInfoMessageDialog(
-            FSUI_STR("Error"), fmt::format(FSUI_FSTR("An error occurred while deleting empty game settings:\n{}"),
-                                           error.GetDescription()));
-        }
-      }
-      else
-      {
-        if (!s_game_settings_interface->Save(&error))
-        {
-          ImGuiFullscreen::OpenInfoMessageDialog(
-            FSUI_STR("Error"),
-            fmt::format(FSUI_FSTR("An error occurred while saving game settings:\n{}"), error.GetDescription()));
-        }
-      }
-
-      if (System::IsValid())
-        Host::RunOnCPUThread([]() { System::ReloadGameSettings(false); });
-    }
-    s_game_settings_changed.store(false, std::memory_order_release);
+  if (s_postprocessing_reload_serial)
+  {
+    Host::RunOnCPUThread([serial = std::move(*s_postprocessing_reload_serial)]() {
+      if (System::IsValid() && (serial.empty() || System::GetGameSerial() == serial))
+        PostProcessing::ReloadShaders();
+    });
+    s_postprocessing_reload_serial.reset();
   }
 
   ImGuiFullscreen::ResetCloseMenuIfNeeded();
@@ -982,6 +984,7 @@ void FullscreenUI::DoResume()
   CloseSaveStateSelector();
   s_save_state_selector_slots.push_back(std::move(slentry));
   s_save_state_selector_game_path = {};
+  s_save_state_selector_game_id = {};
   s_save_state_selector_loading = true;
   s_save_state_selector_open = true;
   s_save_state_selector_resuming = true;
@@ -1372,7 +1375,10 @@ SettingsInterface* FullscreenUI::GetEditingSettingsInterface(bool game_settings)
 void FullscreenUI::SetSettingsChanged(SettingsInterface* bsi)
 {
   if (bsi && bsi == s_game_settings_interface.get())
+  {
+    s_game_settings_save_failed = false;
     s_game_settings_changed.store(true, std::memory_order_release);
+  }
   else
     s_settings_changed.store(true, std::memory_order_release);
 }
@@ -1448,7 +1454,7 @@ TinyString FullscreenUI::GetEffectiveTinyStringSetting(SettingsInterface* bsi, c
 
 void FullscreenUI::DrawInputBindingButton(SettingsInterface* bsi, InputBindingInfo::Type type, const char* section,
                                           const char* name, const char* display_name, const char* icon_name,
-                                          bool show_type)
+                                          bool show_type, bool enabled)
 {
   if (type == InputBindingInfo::Type::Pointer)
     return;
@@ -1461,7 +1467,7 @@ void FullscreenUI::DrawInputBindingButton(SettingsInterface* bsi, InputBindingIn
 
   ImRect bb;
   bool visible, hovered, clicked;
-  clicked = MenuButtonFrame(title, true,
+  clicked = MenuButtonFrame(title, enabled,
                             oneline ? ImGuiFullscreen::LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY :
                                       ImGuiFullscreen::LAYOUT_MENU_BUTTON_HEIGHT,
                             &visible, &hovered, &bb.Min, &bb.Max);
@@ -1503,6 +1509,9 @@ void FullscreenUI::DrawInputBindingButton(SettingsInterface* bsi, InputBindingIn
 
   const float midpoint = bb.Min.y + g_large_font->FontSize + LayoutScale(4.0f);
 
+  if (!enabled)
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+
   if (oneline)
   {
     ImGui::PushFont(g_large_font);
@@ -1531,6 +1540,12 @@ void FullscreenUI::DrawInputBindingButton(SettingsInterface* bsi, InputBindingIn
     ImGui::RenderTextClipped(summary_bb.Min, summary_bb.Max, value.empty() ? FSUI_CSTR("No Binding") : value.c_str(),
                              nullptr, nullptr, ImVec2(0.0f, 0.0f), &summary_bb);
     ImGui::PopFont();
+  }
+
+  if (!enabled)
+  {
+    ImGui::PopStyleColor();
+    return;
   }
 
   if (clicked)
@@ -1573,12 +1588,22 @@ void FullscreenUI::BeginInputBinding(SettingsInterface* bsi, InputBindingInfo::T
 
   const bool game_settings = IsEditingGameSettings(bsi);
 
-  InputManager::SetHook([game_settings](InputBindingKey key, float value) -> InputInterceptHook::CallbackResult {
+  const std::string game_serial =
+    (game_settings && s_game_settings_entry) ? s_game_settings_entry->serial : std::string();
+
+  InputManager::SetHook([game_settings, game_serial](InputBindingKey key, float value) -> InputInterceptHook::CallbackResult {
     if (s_input_binding_type == InputBindingInfo::Type::Unknown)
       return InputInterceptHook::CallbackResult::StopProcessingEvent;
 
     // holding the settings lock here will protect the input binding list
     auto lock = Host::GetSettingsLock();
+
+    if (game_settings && (!s_game_settings_interface || !s_game_settings_entry ||
+                          s_game_settings_entry->serial != game_serial))
+    {
+      ClearInputBindingVariables();
+      return InputInterceptHook::CallbackResult::RemoveHookAndStopProcessingEvent;
+    }
 
     if (s_input_binding_section != "Hotkeys" && !s_input_binding_new_bindings.empty() &&
         s_input_binding_new_bindings.front().MaskDirection() != key.MaskDirection())
@@ -1686,7 +1711,7 @@ bool FullscreenUI::DrawToggleSetting(SettingsInterface* bsi, const char* title, 
                                      const char* section, const char* key, bool default_value, bool enabled,
                                      bool allow_tristate, float height, ImFont* font, ImFont* summary_font)
 {
-  if (!allow_tristate || !IsEditingGameSettings(bsi))
+  if (!allow_tristate || !IsEditingGameSettings(bsi) || std::string_view(section).starts_with("ArcadeControllerPort"))
   {
     bool value = bsi->GetBoolValue(section, key, default_value);
     if (!ToggleButton(title, summary, &value, enabled, height, font, summary_font))
@@ -1749,11 +1774,20 @@ void FullscreenUI::DrawIntListSetting(SettingsInterface* bsi, const char* title,
                               (i == static_cast<size_t>(index)));
     }
     OpenChoiceDialog(title, false, std::move(cd_options),
-                     [game_settings, section = TinyString(section), key = TinyString(key),
+                     [game_settings, serial = game_settings && s_game_settings_entry ? s_game_settings_entry->serial : std::string(),
+                      section = TinyString(section), key = TinyString(key),
                       option_offset](s32 index, const std::string& title, bool checked) {
                        if (index >= 0)
                        {
                          auto lock = Host::GetSettingsLock();
+                         if (s_current_main_window != MainWindowType::Settings ||
+                             (game_settings && (!s_game_settings_entry || !s_game_settings_interface ||
+                                                s_game_settings_entry->serial != serial)) ||
+                             (!game_settings && s_game_settings_interface))
+                         {
+                           CloseChoiceDialog();
+                           return;
+                         }
                          SettingsInterface* bsi = GetEditingSettingsInterface(game_settings);
                          if (game_settings)
                          {
@@ -1780,7 +1814,8 @@ void FullscreenUI::DrawIntRangeSetting(SettingsInterface* bsi, const char* title
                                        int max_value, const char* format, bool enabled, float height, ImFont* font,
                                        ImFont* summary_font)
 {
-  const bool game_settings = IsEditingGameSettings(bsi);
+  const bool game_settings =
+    IsEditingGameSettings(bsi) && !std::string_view(section).starts_with("ArcadeControllerPort");
   const std::optional<int> value =
     bsi->GetOptionalIntValue(section, key, game_settings ? std::nullopt : std::optional<int>(default_value));
   const SmallString value_text =
@@ -1789,7 +1824,7 @@ void FullscreenUI::DrawIntRangeSetting(SettingsInterface* bsi, const char* title
   if (MenuButtonWithValue(title, summary, value_text.c_str(), enabled, height, font, summary_font))
     ImGui::OpenPopup(title);
 
-  ImGui::SetNextWindowSize(LayoutScale(500.0f, 192.0f));
+  ImGui::SetNextWindowSize(LayoutScale(500.0f, game_settings ? 256.0f : 192.0f));
   ImGui::SetNextWindowPos(ImGui::GetIO().DisplaySize * 0.5f, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 
   ImGui::PushFont(g_large_font);
@@ -1807,18 +1842,23 @@ void FullscreenUI::DrawIntRangeSetting(SettingsInterface* bsi, const char* title
 
     const float end = ImGui::GetCurrentWindow()->WorkRect.GetWidth();
     ImGui::SetNextItemWidth(end);
-    s32 dlg_value = static_cast<s32>(value.value_or(default_value));
+    s32 dlg_value = value.has_value() ? value.value() : GetEffectiveIntSetting(bsi, section, key, default_value);
     if (ImGui::SliderInt("##value", &dlg_value, min_value, max_value, format, ImGuiSliderFlags_NoInput))
     {
-      if (IsEditingGameSettings(bsi) && dlg_value == default_value)
-        bsi->DeleteValue(section, key);
-      else
-        bsi->SetIntValue(section, key, dlg_value);
+      bsi->SetIntValue(section, key, dlg_value);
 
       SetSettingsChanged(bsi);
     }
 
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + LayoutScale(10.0f));
+    if (game_settings &&
+        MenuButtonWithoutSummary(FSUI_CSTR("Use Global Setting"), value.has_value(), LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY,
+                                 g_large_font, ImVec2(0.5f, 0.0f)))
+    {
+      bsi->DeleteValue(section, key);
+      SetSettingsChanged(bsi);
+      ImGui::CloseCurrentPopup();
+    }
     if (MenuButtonWithoutSummary(FSUI_CSTR("OK"), true, LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY, g_large_font,
                                  ImVec2(0.5f, 0.0f)))
     {
@@ -1838,7 +1878,8 @@ void FullscreenUI::DrawFloatRangeSetting(SettingsInterface* bsi, const char* tit
                                          float max_value, const char* format, float multiplier, bool enabled,
                                          float height, ImFont* font, ImFont* summary_font)
 {
-  const bool game_settings = IsEditingGameSettings(bsi);
+  const bool game_settings =
+    IsEditingGameSettings(bsi) && !std::string_view(section).starts_with("ArcadeControllerPort");
   const std::optional<float> value =
     bsi->GetOptionalFloatValue(section, key, game_settings ? std::nullopt : std::optional<float>(default_value));
   const SmallString value_text = value.has_value() ? SmallString::from_sprintf(format, value.value() * multiplier) :
@@ -1847,7 +1888,7 @@ void FullscreenUI::DrawFloatRangeSetting(SettingsInterface* bsi, const char* tit
   if (MenuButtonWithValue(title, summary, value_text.c_str(), enabled, height, font, summary_font))
     ImGui::OpenPopup(title);
 
-  ImGui::SetNextWindowSize(LayoutScale(500.0f, 192.0f));
+  ImGui::SetNextWindowSize(LayoutScale(500.0f, game_settings ? 256.0f : 192.0f));
   ImGui::SetNextWindowPos(ImGui::GetIO().DisplaySize * 0.5f, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 
   ImGui::PushFont(g_large_font);
@@ -1865,21 +1906,27 @@ void FullscreenUI::DrawFloatRangeSetting(SettingsInterface* bsi, const char* tit
 
     const float end = ImGui::GetCurrentWindow()->WorkRect.GetWidth();
     ImGui::SetNextItemWidth(end);
-    float dlg_value = value.value_or(default_value) * multiplier;
+    float dlg_value =
+      (value.has_value() ? value.value() : GetEffectiveFloatSetting(bsi, section, key, default_value)) * multiplier;
     if (ImGui::SliderFloat("##value", &dlg_value, min_value * multiplier, max_value * multiplier, format,
                            ImGuiSliderFlags_NoInput))
     {
       dlg_value /= multiplier;
 
-      if (IsEditingGameSettings(bsi) && dlg_value == default_value)
-        bsi->DeleteValue(section, key);
-      else
-        bsi->SetFloatValue(section, key, dlg_value);
+      bsi->SetFloatValue(section, key, dlg_value);
 
       SetSettingsChanged(bsi);
     }
 
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + LayoutScale(10.0f));
+    if (game_settings &&
+        MenuButtonWithoutSummary(FSUI_CSTR("Use Global Setting"), value.has_value(), LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY,
+                                 g_large_font, ImVec2(0.5f, 0.0f)))
+    {
+      bsi->DeleteValue(section, key);
+      SetSettingsChanged(bsi);
+      ImGui::CloseCurrentPopup();
+    }
     if (MenuButtonWithoutSummary(FSUI_CSTR("OK"), true, LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY, g_large_font,
                                  ImVec2(0.5f, 0.0f)))
     {
@@ -2016,14 +2063,14 @@ void FullscreenUI::DrawIntRectSetting(SettingsInterface* bsi, const char* title,
 void FullscreenUI::DrawIntSpinBoxSetting(SettingsInterface* bsi, const char* title, const char* summary,
                                          const char* section, const char* key, int default_value, int min_value,
                                          int max_value, int step_value, const char* format, bool enabled, float height,
-                                         ImFont* font, ImFont* summary_font)
+                                         ImFont* font, ImFont* summary_font, bool arcade_db_default)
 {
   const bool game_settings = IsEditingGameSettings(bsi);
   const std::optional<int> value =
     bsi->GetOptionalIntValue(section, key, game_settings ? std::nullopt : std::optional<int>(default_value));
   TinyString value_text;
-  if (value.has_value())
-    value_text.sprintf(format, value.value());
+  if (value.has_value() || arcade_db_default)
+    value_text.sprintf(format, value.value_or(default_value));
   else
     value_text = FSUI_VSTR("Use Global Setting");
 
@@ -2051,8 +2098,11 @@ void FullscreenUI::DrawIntSpinBoxSetting(SettingsInterface* bsi, const char* tit
   {
     BeginMenuButtons();
 
-    s32 dlg_value = static_cast<s32>(value.value_or(default_value));
+    s32 dlg_value = std::clamp(value.value_or(arcade_db_default ? default_value :
+                                             GetEffectiveIntSetting(bsi, section, key, default_value)),
+                               min_value, max_value);
     bool dlg_value_changed = false;
+    bool reset_requested = false;
 
     char str_value[32];
     std::snprintf(str_value, std::size(str_value), format, dlg_value);
@@ -2101,8 +2151,7 @@ void FullscreenUI::DrawIntSpinBoxSetting(SettingsInterface* bsi, const char* tit
       if (FloatingButton(ICON_FA_TRASH, button_pos.x - padding.x, button_pos.y, -1.0f, -1.0f, -1.0f, 0.0f, true,
                          g_large_font, &button_pos))
       {
-        dlg_value = default_value;
-        dlg_value_changed = true;
+        reset_requested = true;
       }
 
       if (step != 0)
@@ -2115,10 +2164,10 @@ void FullscreenUI::DrawIntSpinBoxSetting(SettingsInterface* bsi, const char* tit
                            LayoutScale(LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY + 10.0f));
     }
 
-    if (dlg_value_changed)
+    if (reset_requested || dlg_value_changed)
     {
-      dlg_value = std::clamp(dlg_value, min_value, max_value);
-      if (IsEditingGameSettings(bsi) && dlg_value == default_value)
+      dlg_value = reset_requested ? default_value : std::clamp(dlg_value, min_value, max_value);
+      if (game_settings && (reset_requested || (arcade_db_default && dlg_value == default_value)))
         bsi->DeleteValue(section, key);
       else
         bsi->SetIntValue(section, key, dlg_value);
@@ -2183,10 +2232,19 @@ void FullscreenUI::DrawStringListSetting(SettingsInterface* bsi, const char* tit
     for (size_t i = 0; i < option_count; i++)
       cd_options.emplace_back(options[i], (value.has_value() && i == static_cast<size_t>(index)));
     OpenChoiceDialog(title, false, std::move(cd_options),
-                     [game_settings, section, key, option_values](s32 index, const std::string& title, bool checked) {
+                     [game_settings, serial = game_settings && s_game_settings_entry ? s_game_settings_entry->serial : std::string(),
+                      section, key, option_values](s32 index, const std::string& title, bool checked) {
                        if (index >= 0)
                        {
                          auto lock = Host::GetSettingsLock();
+                         if (s_current_main_window != MainWindowType::Settings ||
+                             (game_settings && (!s_game_settings_entry || !s_game_settings_interface ||
+                                                s_game_settings_entry->serial != serial)) ||
+                             (!game_settings && s_game_settings_interface))
+                         {
+                           CloseChoiceDialog();
+                           return;
+                         }
                          SettingsInterface* bsi = GetEditingSettingsInterface(game_settings);
                          if (game_settings)
                          {
@@ -2217,32 +2275,41 @@ void FullscreenUI::DrawEnumSetting(SettingsInterface* bsi, const char* title, co
                                    const char* (*to_display_string_function)(DataType value), SizeType option_count,
                                    bool enabled /*= true*/,
                                    float height /*= ImGuiFullscreen::LAYOUT_MENU_BUTTON_HEIGHT*/,
-                                   ImFont* font /*= g_large_font*/, ImFont* summary_font /*= g_medium_font*/)
+                                   ImFont* font /*= g_large_font*/, ImFont* summary_font /*= g_medium_font*/,
+                                   const char* inherit_label /*= nullptr*/)
 {
   const bool game_settings = IsEditingGameSettings(bsi);
+  const char* inherited_label = inherit_label ? inherit_label : FSUI_CSTR("Use Global Setting");
   const std::optional<SmallString> value(bsi->GetOptionalSmallStringValue(
     section, key, game_settings ? std::nullopt : std::optional<const char*>(to_string_function(default_value))));
 
   const std::optional<DataType> typed_value(value.has_value() ? from_string_function(value->c_str()) : std::nullopt);
 
   if (MenuButtonWithValue(title, summary,
-                          typed_value.has_value() ? to_display_string_function(typed_value.value()) :
-                                                    FSUI_CSTR("Use Global Setting"),
+                          typed_value.has_value() ? to_display_string_function(typed_value.value()) : inherited_label,
                           enabled, height, font, summary_font))
   {
     ImGuiFullscreen::ChoiceDialogOptions cd_options;
     cd_options.reserve(static_cast<u32>(option_count) + 1);
     if (game_settings)
-      cd_options.emplace_back(FSUI_CSTR("Use Global Setting"), !value.has_value());
+      cd_options.emplace_back(inherited_label, !value.has_value());
     for (u32 i = 0; i < static_cast<u32>(option_count); i++)
       cd_options.emplace_back(to_display_string_function(static_cast<DataType>(i)),
                               (typed_value.has_value() && i == static_cast<u32>(typed_value.value())));
     OpenChoiceDialog(title, false, std::move(cd_options),
-                     [section = TinyString(section), key = TinyString(key), to_string_function,
-                      game_settings](s32 index, const std::string& title, bool checked) {
+                     [section = TinyString(section), key = TinyString(key), to_string_function, game_settings,
+                      serial = game_settings && s_game_settings_entry ? s_game_settings_entry->serial : std::string()](s32 index, const std::string& title, bool checked) {
                        if (index >= 0)
                        {
                          auto lock = Host::GetSettingsLock();
+                         if (s_current_main_window != MainWindowType::Settings ||
+                             (game_settings && (!s_game_settings_entry || !s_game_settings_interface ||
+                                                s_game_settings_entry->serial != serial)) ||
+                             (!game_settings && s_game_settings_interface))
+                         {
+                           CloseChoiceDialog();
+                           return;
+                         }
                          SettingsInterface* bsi = GetEditingSettingsInterface(game_settings);
                          if (game_settings)
                          {
@@ -2313,11 +2380,20 @@ void FullscreenUI::DrawFloatListSetting(SettingsInterface* bsi, const char* titl
                               (value.has_value() && i == static_cast<size_t>(index)));
     }
     OpenChoiceDialog(title, false, std::move(cd_options),
-                     [game_settings, section = TinyString(section), key = TinyString(key),
+                     [game_settings, serial = game_settings && s_game_settings_entry ? s_game_settings_entry->serial : std::string(),
+                      section = TinyString(section), key = TinyString(key),
                       option_values](s32 index, const std::string& title, bool checked) {
                        if (index >= 0)
                        {
                          auto lock = Host::GetSettingsLock();
+                         if (s_current_main_window != MainWindowType::Settings ||
+                             (game_settings && (!s_game_settings_entry || !s_game_settings_interface ||
+                                                s_game_settings_entry->serial != serial)) ||
+                             (!game_settings && s_game_settings_interface))
+                         {
+                           CloseChoiceDialog();
+                           return;
+                         }
                          SettingsInterface* bsi = GetEditingSettingsInterface(game_settings);
                          if (game_settings)
                          {
@@ -2366,16 +2442,64 @@ void FullscreenUI::DrawFolderSetting(SettingsInterface* bsi, const char* title, 
   }
 }
 
+bool FullscreenUI::SaveGameSettings(bool retry, std::string* saved_serial)
+{
+  if (!s_game_settings_changed.load(std::memory_order_acquire))
+    return true;
+  if (s_game_settings_save_failed && !retry)
+    return false;
+  if (!s_game_settings_interface || !s_game_settings_entry)
+    return false;
+
+  Error error;
+  s_game_settings_interface->RemoveEmptySections();
+  const std::string& filename = s_game_settings_interface->GetFileName();
+  const bool saved = s_game_settings_interface->IsEmpty() ?
+                       (!FileSystem::FileExists(filename.c_str()) || FileSystem::DeleteFile(filename.c_str(), &error)) :
+                       s_game_settings_interface->Save(&error);
+  if (!saved)
+  {
+    s_game_settings_save_failed = true;
+    ERROR_LOG("Failed to save game settings '{}': {}", filename, error.GetDescription());
+    ImGuiFullscreen::OpenInfoMessageDialog(
+      FSUI_STR("Error"), fmt::format(FSUI_FSTR("An error occurred while saving game settings:\n{}"),
+                                      error.GetDescription()));
+    return false;
+  }
+
+  s_game_settings_changed.store(false, std::memory_order_release);
+  s_game_settings_save_failed = false;
+  *saved_serial = s_game_settings_entry->serial;
+  return true;
+}
+
+void FullscreenUI::ReloadSavedGameSettings(std::string serial)
+{
+  if (serial.empty())
+    return;
+  Host::RunOnCPUThread([serial = std::move(serial)]() {
+    if (System::IsValid() && System::GetGameSerial() == serial)
+      System::ReloadGameSettings(false);
+  });
+}
+
 void FullscreenUI::SwitchToSettings()
 {
   if (s_current_main_window != MainWindowType::Settings)
     s_settings_return_window = s_current_main_window;
 
-  s_game_settings_entry.reset();
-  s_game_settings_interface.reset();
+  std::string saved_serial;
+  {
+    auto lock = Host::GetSettingsLock();
+    if (!SaveGameSettings(true, &saved_serial))
+      return;
+    s_game_settings_entry.reset();
+    s_game_settings_interface.reset();
+  }
+  ReloadSavedGameSettings(std::move(saved_serial));
 
-  PopulateGraphicsAdapterList();
-  PopulatePostProcessingChain(GetEditingSettingsInterface(), PostProcessing::Config::DISPLAY_CHAIN_SECTION);
+  s_graphics_adapter_list_api.reset();
+  ResetPostProcessingChain();
   {
     auto lock = Host::GetSettingsLock();
     PopulateGameListDirectoryCache(Host::Internal::GetBaseSettingsLayer());
@@ -2392,6 +2516,14 @@ bool FullscreenUI::SwitchToGameSettingsForSet(std::string_view serial, std::stri
   if (!game)
     return false;
 
+  std::string saved_serial;
+  {
+    auto lock = Host::GetSettingsLock();
+    if (!SaveGameSettings(true, &saved_serial))
+      return false;
+  }
+  ReloadSavedGameSettings(std::move(saved_serial));
+
   Error error;
   std::unique_ptr<INISettingsInterface> settings = System::LoadGameSettings(game->id, &error);
   if (!settings)
@@ -2403,11 +2535,18 @@ bool FullscreenUI::SwitchToGameSettingsForSet(std::string_view serial, std::stri
   if (s_current_main_window != MainWindowType::Settings)
     s_settings_return_window = s_current_main_window;
 
-  s_game_settings_entry = std::make_unique<GameList::Entry>();
-  s_game_settings_entry->serial = game->id;
-  s_game_settings_entry->path = path;
-  s_game_settings_entry->title = game->title;
-  s_game_settings_interface = std::move(settings);
+  {
+    auto lock = Host::GetSettingsLock();
+    if (s_game_settings_changed.load(std::memory_order_acquire))
+      return false;
+    s_game_settings_entry = std::make_unique<GameList::Entry>();
+    s_game_settings_entry->serial = game->id;
+    s_game_settings_entry->path = path;
+    s_game_settings_entry->title = game->title;
+    s_game_settings_interface = std::move(settings);
+  }
+  s_graphics_adapter_list_api.reset();
+  ResetPostProcessingChain();
   s_current_main_window = MainWindowType::Settings;
   s_settings_page = SettingsPage::Interface;
   QueueResetFocus(FocusResetType::ViewChanged);
@@ -2442,15 +2581,13 @@ void FullscreenUI::SwitchToGameSettings(const GameList::Entry* entry)
   }
 }
 
-void FullscreenUI::PopulateGraphicsAdapterList()
+void FullscreenUI::PopulateGraphicsAdapterList(RenderAPI api)
 {
-  const GPURenderer renderer =
-    Settings::ParseRendererName(GetEffectiveTinyStringSetting(GetEditingSettingsInterface(false), "GPU", "Renderer",
-                                                              Settings::GetRendererName(Settings::DEFAULT_GPU_RENDERER))
-                                  .c_str())
-      .value_or(Settings::DEFAULT_GPU_RENDERER);
+  if (s_graphics_adapter_list_api == api)
+    return;
 
-  s_graphics_adapter_list_cache = GPUDevice::GetAdapterListForAPI(Settings::GetRenderAPIForRenderer(renderer));
+  s_graphics_adapter_list_cache = GPUDevice::GetAdapterListForAPI(api);
+  s_graphics_adapter_list_api = api;
 }
 
 void FullscreenUI::PopulateGameListDirectoryCache(SettingsInterface* si)
@@ -2467,9 +2604,11 @@ void FullscreenUI::DoCopyGameSettings()
   if (!s_game_settings_interface)
     return;
 
+  SettingsInterface& base_si = *Host::Internal::GetBaseSettingsLayer();
   Settings temp_settings;
-  temp_settings.Load(*GetEditingSettingsInterface(false), *GetEditingSettingsInterface(false));
+  temp_settings.Load(base_si, base_si, base_si);
   temp_settings.Save(*s_game_settings_interface, true);
+  ResetPostProcessingChain();
   SetSettingsChanged(s_game_settings_interface.get());
 
   ShowToast("Game Settings Copied", fmt::format(FSUI_FSTR("Game settings initialized with global settings for '{}'."),
@@ -2482,9 +2621,7 @@ void FullscreenUI::DoClearGameSettings()
     return;
 
   s_game_settings_interface->Clear();
-  if (!s_game_settings_interface->GetFileName().empty())
-    FileSystem::DeleteFile(s_game_settings_interface->GetFileName().c_str());
-
+  ResetPostProcessingChain();
   SetSettingsChanged(s_game_settings_interface.get());
 
   ShowToast("Game Settings Cleared", fmt::format(FSUI_FSTR("Game settings have been cleared for '{}'."),
@@ -2531,15 +2668,7 @@ void FullscreenUI::DrawSettingsWindow()
       {SettingsPage::Machine, "fullscreenui/settings/chip-2-line.png", FSUI_NSTR("Machine")},
       {SettingsPage::Operator, "fullscreenui/settings/chip-line.png", FSUI_NSTR("Operator")},
       {SettingsPage::Controls, "fullscreenui/settings/arcade-cabinet-100.png", FSUI_NSTR("Controls")},
-      {SettingsPage::Graphics, "fullscreenui/settings/image-fill.png", FSUI_NSTR("Graphics")},
-      {SettingsPage::PostProcessing, "fullscreenui/settings/sun-fill.png", FSUI_NSTR("Post-Processing")},
-      {SettingsPage::Audio, "fullscreenui/settings/volume-up-line.png", FSUI_NSTR("Audio")},
-    };
-    static constexpr SettingsPageEntry per_game_link_pages[] = {
-      {SettingsPage::Interface, "fullscreenui/settings/settings-3-line.png", FSUI_NSTR("Interface")},
-      {SettingsPage::Machine, "fullscreenui/settings/chip-2-line.png", FSUI_NSTR("Machine")},
-      {SettingsPage::Operator, "fullscreenui/settings/chip-line.png", FSUI_NSTR("Operator")},
-      {SettingsPage::Controls, "fullscreenui/settings/arcade-cabinet-100.png", FSUI_NSTR("Controls")},
+      {SettingsPage::MemoryCards, "fullscreenui/settings/folder-open-line.png", FSUI_NSTR("Memory Cards")},
       {SettingsPage::SystemLink, "fullscreenui/settings/global-line.png", FSUI_NSTR("System Link")},
       {SettingsPage::Graphics, "fullscreenui/settings/image-fill.png", FSUI_NSTR("Graphics")},
       {SettingsPage::PostProcessing, "fullscreenui/settings/sun-fill.png", FSUI_NSTR("Post-Processing")},
@@ -2555,13 +2684,27 @@ void FullscreenUI::DrawSettingsWindow()
         arcade_game = Arcade::Database::IdentifyGamePath(s_game_settings_entry->path);
     }
     const bool supports_system_link = arcade_game && arcade_game->supports_system_link;
+    const bool supports_memory_cards = arcade_game && KonamiSystem573::GameHasMemoryCardReader(*arcade_game);
 
-    const SettingsPageEntry* pages =
-      game_settings ? (supports_system_link ? per_game_link_pages : per_game_pages) : global_pages;
-    const u32 count = game_settings ?
-                        (supports_system_link ? static_cast<u32>(std::size(per_game_link_pages)) :
-                                                static_cast<u32>(std::size(per_game_pages))) :
-                        static_cast<u32>(std::size(global_pages));
+    const SettingsPageEntry* pages = global_pages;
+    u32 count = static_cast<u32>(std::size(global_pages));
+    std::array<SettingsPageEntry, std::size(per_game_pages)> visible_pages;
+    if (game_settings)
+    {
+      count = 0;
+      for (const SettingsPageEntry& page : per_game_pages)
+      {
+        if ((page.page == SettingsPage::MemoryCards && !supports_memory_cards) ||
+            (page.page == SettingsPage::SystemLink && !supports_system_link))
+        {
+          continue;
+        }
+
+        visible_pages[count++] = page;
+      }
+      pages = visible_pages.data();
+    }
+
     u32 index = 0;
     bool page_found = false;
     for (u32 i = 0; i < count; i++)
@@ -2685,6 +2828,10 @@ void FullscreenUI::DrawSettingsWindow()
 
       case SettingsPage::Operator:
         DrawOperatorSettingsPage();
+        break;
+
+      case SettingsPage::MemoryCards:
+        DrawMemoryCardSettingsPage();
         break;
 
       case SettingsPage::SystemLink:
@@ -2846,58 +2993,6 @@ void FullscreenUI::DrawSummarySettingsPage()
                  LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY);
   }
 
-  MenuHeading(FSUI_CSTR("Input Profile"));
-  SettingsInterface* bsi = GetEditingSettingsInterface();
-  const bool use_game_configuration =
-    bsi->GetBoolValue("ArcadeProfiles", "UseGameSettingsForArcadeInput", false);
-  const std::string assigned_profile = bsi->GetStringValue("ArcadeProfiles", "InputProfileName", "");
-  const char* profile_value = use_game_configuration ? FSUI_CSTR("Game Specific Configuration") :
-                              (!assigned_profile.empty() ? assigned_profile.c_str() : FSUI_CSTR("Use Global Settings"));
-  if (MenuButtonWithValue(FSUI_ICONSTR(ICON_FA_GAMEPAD, "Input Profile"),
-                          FSUI_CSTR("Selects the arcade control profile used by this set."), profile_value))
-  {
-    std::vector<std::string> profiles = InputManager::GetInputProfileNames();
-    ImGuiFullscreen::ChoiceDialogOptions options;
-    options.reserve(profiles.size() + 2);
-    options.emplace_back(FSUI_STR("Use Global Settings"), !use_game_configuration && assigned_profile.empty());
-    options.emplace_back(FSUI_STR("Game Specific Configuration"), use_game_configuration);
-    for (const std::string& profile : profiles)
-      options.emplace_back(profile, !use_game_configuration && assigned_profile == profile);
-
-    OpenChoiceDialog(FSUI_CSTR("Input Profile"), false, std::move(options),
-                     [profiles = std::move(profiles)](s32 index, const std::string&, bool) {
-                       if (index < 0)
-                         return;
-
-                       auto lock = Host::GetSettingsLock();
-                       SettingsInterface* bsi = GetEditingSettingsInterface(true);
-                       if (index == 0)
-                       {
-                         bsi->DeleteValue("ArcadeProfiles", "InputProfileName");
-                         bsi->DeleteValue("ArcadeProfiles", "UseGameSettingsForArcadeInput");
-                       }
-                       else if (index == 1)
-                       {
-                         bsi->DeleteValue("ArcadeProfiles", "InputProfileName");
-                         bsi->SetBoolValue("ArcadeProfiles", "UseGameSettingsForArcadeInput", true);
-                         if (!bsi->GetBoolValue("ArcadeProfiles", "GameSettingsInitialized", false))
-                         {
-                           bsi->SetBoolValue("ArcadeProfiles", "GameSettingsInitialized", true);
-                           SettingsInterface* base = GetEditingSettingsInterface(false);
-                           InputManager::CopyConfiguration(bsi, *base, true, true, false);
-                           CopyArcadeInputConfiguration(bsi, *base);
-                         }
-                       }
-                       else
-                       {
-                         bsi->SetStringValue("ArcadeProfiles", "InputProfileName", profiles[index - 2].c_str());
-                         bsi->DeleteValue("ArcadeProfiles", "UseGameSettingsForArcadeInput");
-                       }
-                       SetSettingsChanged(bsi);
-                       CloseChoiceDialog();
-                     });
-  }
-
   MenuHeading(FSUI_CSTR("Options"));
   if (MenuButton(FSUI_ICONSTR(ICON_FA_COPY, "Copy Settings"),
                  FSUI_CSTR("Copies the current global settings to this arcade set.")))
@@ -2931,6 +3026,9 @@ void FullscreenUI::DrawInterfaceSettingsPage()
     FSUI_CSTR("Determines whether a prompt will be displayed to confirm shutting down the emulator/game "
               "when the hotkey is pressed."),
     "Main", "ConfirmPowerOff", true);
+  DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_SAVE, "Save State For Resume"),
+                    FSUI_CSTR("Saves a resume state when shutting down a supported game."), "Main",
+                    "SaveStateOnExit", false);
   if (!IsEditingGameSettings(bsi))
   {
     DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_WINDOW_MAXIMIZE, "Start Fullscreen"),
@@ -2940,6 +3038,15 @@ void FullscreenUI::DrawInterfaceSettingsPage()
   DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_MOUSE, "Double-Click Toggles Fullscreen"),
                     FSUI_CSTR("Switches between full screen and windowed when the window is double-clicked."), "Main",
                     "DoubleClickTogglesFullscreen", true);
+  DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_WINDOW_MAXIMIZE, "Render To Separate Window"),
+                    FSUI_CSTR("Renders the game in a separate window instead of the main window."), "Main",
+                    "RenderToSeparateWindow", false);
+  DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_DESKTOP, "Hide Main Window When Running"),
+                    FSUI_CSTR("Hides the main window when the game is running in a separate window."), "Main",
+                    "HideMainWindowWhenRunning", false,
+                    GetEffectiveBoolSetting(bsi, "Main", "RenderToSeparateWindow", false));
+  DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_WINDOW_MAXIMIZE, "Disable Window Resizing"),
+                    FSUI_CSTR("Prevents resizing the game window."), "Main", "DisableWindowResize", false);
   DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_MOUSE_POINTER, "Hide Cursor In Fullscreen"),
                     FSUI_CSTR("Hides the mouse pointer/cursor when the emulator is in fullscreen mode."), "Main",
                     "HideCursorInFullscreen", true);
@@ -2948,14 +3055,15 @@ void FullscreenUI::DrawInterfaceSettingsPage()
     FSUI_CSTR("Prevents the screen saver from activating and the host from sleeping while emulation is running."),
     "Main", "InhibitScreensaver", true);
 
-  if (DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_PAINT_BRUSH, "Use Light Theme"),
-                        FSUI_CSTR("Uses a light coloured theme instead of the default dark theme."), "Main",
-                        "UseLightFullscreenUITheme", false))
+  if (!IsEditingGameSettings(bsi))
   {
-    ImGuiFullscreen::SetTheme(bsi->GetBoolValue("Main", "UseLightFullscreenUITheme", false));
-  }
+    if (DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_PAINT_BRUSH, "Use Light Theme"),
+                          FSUI_CSTR("Uses a light coloured theme instead of the default dark theme."), "Main",
+                          "UseLightFullscreenUITheme", false))
+    {
+      ImGuiFullscreen::SetTheme(bsi->GetBoolValue("Main", "UseLightFullscreenUITheme", false));
+    }
 
-  {
     // Have to do this the annoying way, because it's host-derived.
     const auto language_list = Host::GetAvailableLanguageList();
     TinyString current_language = bsi->GetTinyStringValue("Main", "Language", "");
@@ -2990,6 +3098,14 @@ void FullscreenUI::DrawInterfaceSettingsPage()
                     "EnableDiscordPresence", false);
 #endif
 
+  if (!IsEditingGameSettings(bsi))
+    DrawOSDSettings(bsi);
+
+  EndMenuButtons();
+}
+
+void FullscreenUI::DrawOSDSettings(SettingsInterface* bsi)
+{
   MenuHeading(FSUI_CSTR("On-Screen Display"));
   DrawIntSpinBoxSetting(bsi, FSUI_ICONSTR(ICON_FA_SEARCH, "OSD Scale"),
                         FSUI_CSTR("Determines how large the on-screen messages and monitor are."), "Display",
@@ -3027,7 +3143,17 @@ void FullscreenUI::DrawInterfaceSettingsPage()
     bsi, FSUI_ICONSTR(ICON_FA_RULER_VERTICAL, "Show Resolution"),
     FSUI_CSTR("Shows the current rendering resolution of the system in the top-right corner of the display."),
     "Display", "ShowResolution", false);
-  EndMenuButtons();
+  DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_GAMEPAD, "Show Inputs"),
+                    FSUI_CSTR("Shows the current input state for the game."), "Display", "ShowInputs", false);
+  if (IsEditingGameSettings(bsi))
+  {
+    DrawToggleSetting(bsi, FSUI_CSTR("Show Status Indicators"),
+                      FSUI_CSTR("Shows persistent icons when turbo is active or when paused."), "Display",
+                      "ShowStatusIndicators", true);
+    DrawToggleSetting(bsi, FSUI_CSTR("Show Enhancement Settings"),
+                      FSUI_CSTR("Shows enhancement settings in the bottom-right corner of the screen."), "Display",
+                      "ShowEnhancements", false);
+  }
 }
 
 void FullscreenUI::DrawFoldersSettingsPage()
@@ -3046,6 +3172,248 @@ void FullscreenUI::DrawFoldersSettingsPage()
   DrawFolderSetting(bsi, FSUI_ICONSTR(ICON_FA_FOLDER, "Screenshots Directory"), "Folders", "Screenshots",
                     EmuFolders::Screenshots);
   DrawFolderSetting(bsi, FSUI_ICONSTR(ICON_FA_FOLDER, "Videos Directory"), "Folders", "Videos", EmuFolders::Videos);
+  EndMenuButtons();
+}
+
+SettingsInterface* FullscreenUI::GetMemoryCardSettingsInterface(std::string_view serial)
+{
+  if (s_current_main_window != MainWindowType::Settings || s_settings_page != SettingsPage::MemoryCards ||
+      !s_game_settings_entry || s_game_settings_entry->serial != serial)
+  {
+    return nullptr;
+  }
+
+  return s_game_settings_interface.get();
+}
+
+void FullscreenUI::DrawMemoryCardSettingsPage()
+{
+  if (!s_game_settings_entry)
+    return;
+
+  static constexpr const char* section = "ArcadeSystem573";
+  static constexpr const char* keys[] = {"MemoryCard1", "MemoryCard2"};
+
+  const std::string serial = s_game_settings_entry->serial;
+  SettingsInterface* const bsi = GetMemoryCardSettingsInterface(serial);
+  if (!bsi)
+    return;
+
+  const bool running =
+    System::IsValid() && System::GetGameSerial() == serial && KonamiSystem573::HasMemoryCardReader();
+
+  BeginMenuButtons();
+
+  for (u32 slot = 0; slot < std::size(keys); slot++)
+  {
+    const char* const key = keys[slot];
+    std::string path;
+    if (!bsi->GetStringValue(section, key, &path))
+      path = Host::Internal::GetBaseSettingsLayer()->GetStringValue(section, key, "");
+
+    const std::optional<std::string> inserted =
+      running ? KonamiSystem573::GetInsertedMemoryCard(slot) : std::nullopt;
+    const std::optional<KonamiSystem573::MemoryCardSaveFailure> failure =
+      inserted.has_value() ? KonamiSystem573::GetMemoryCardSaveFailure(slot) : std::nullopt;
+
+    const std::string resolved_path =
+      Path::IsAbsolute(path) ? path : Path::Combine(EmuFolders::DataRoot, path);
+    const std::string directory =
+      path.empty() ? EmuFolders::DataRoot : std::string(Path::GetDirectory(resolved_path));
+
+    ImGui::PushID(slot);
+    MenuHeading(slot == 0 ? FSUI_CSTR("Player 1 Memory Card") : FSUI_CSTR("Player 2 Memory Card"));
+
+    if (MenuButton(FSUI_ICONSTR(ICON_FA_FOLDER_OPEN, "Select Memory Card"),
+                   path.empty() ? FSUI_CSTR("No card selected.") : path.c_str()))
+    {
+      OpenFileSelector(
+        FSUI_CSTR("Select Memory Card"), false,
+        [serial, key](const std::string& selected_path) {
+          if (selected_path.empty())
+            return;
+
+          {
+            auto lock = Host::GetSettingsLock();
+            SettingsInterface* const target = GetMemoryCardSettingsInterface(serial);
+            if (target)
+            {
+              if (!Path::IsAbsolute(selected_path) || FileSystem::GetPathFileSize(selected_path.c_str()) != 128 * 1024)
+              {
+                ShowToast(FSUI_STR("Select Memory Card"),
+                          FSUI_STR("The file must be a raw PlayStation memory card image (131,072 bytes)."));
+              }
+              else
+              {
+                target->SetStringValue(section, key, selected_path.c_str());
+                SetSettingsChanged(target);
+              }
+            }
+          }
+
+          CloseFileSelector();
+        },
+        {"*.mcd", "*.mcr"}, directory);
+    }
+
+    if (MenuButton(FSUI_ICONSTR(ICON_FA_PLUS, "Create Blank Card"),
+                   FSUI_CSTR("Creates a new card image and selects it for this player.")))
+    {
+      OpenFileSelector(
+        FSUI_CSTR("Select Memory Card Directory"), true,
+        [serial, key](const std::string& selected_directory) {
+          if (selected_directory.empty())
+            return;
+
+          bool editing_game;
+          {
+            auto lock = Host::GetSettingsLock();
+            editing_game = GetMemoryCardSettingsInterface(serial) != nullptr;
+          }
+
+          if (editing_game)
+          {
+            OpenInputStringDialog(
+              FSUI_STR("Create Blank Memory Card"),
+              FSUI_STR("Enter a new memory card filename (.mcd or .mcr)."),
+              std::string(), FSUI_ICONSTR(ICON_FA_CHECK, "Create"),
+              [serial, key, directory = selected_directory](std::string name) {
+                {
+                  auto lock = Host::GetSettingsLock();
+                  if (!GetMemoryCardSettingsInterface(serial))
+                    return;
+                }
+
+                if (name == "." || name == ".." || name.find('/') != std::string::npos ||
+                    name.find('\\') != std::string::npos || Path::SanitizeFileName(name) != name)
+                {
+                  ShowToast(FSUI_STR("Create Blank Memory Card"), FSUI_STR("Enter a valid filename."));
+                  return;
+                }
+
+                const std::string_view extension = Path::GetExtension(name);
+                if (extension.empty())
+                  name += ".mcd";
+                else if (!StringUtil::EqualNoCase(extension, "mcd") && !StringUtil::EqualNoCase(extension, "mcr"))
+                {
+                  ShowToast(FSUI_STR("Create Blank Memory Card"), FSUI_STR("Use a .mcd or .mcr filename."));
+                  return;
+                }
+
+                const std::string new_path = Path::Combine(directory, name);
+                if (FileSystem::FileExists(new_path.c_str()) || FileSystem::DirectoryExists(new_path.c_str()))
+                {
+                  ShowToast(FSUI_STR("Create Blank Memory Card"),
+                            FSUI_STR("A file or directory with that name already exists."));
+                  return;
+                }
+
+                Error error;
+                if (!KonamiSystem573::CreateBlankMemoryCard(new_path, &error))
+                {
+                  ImGuiFullscreen::OpenInfoMessageDialog(
+                    FSUI_STR("Create Blank Memory Card"), std::string(error.GetDescription()));
+                  return;
+                }
+
+                auto lock = Host::GetSettingsLock();
+                if (SettingsInterface* const target = GetMemoryCardSettingsInterface(serial))
+                {
+                  target->SetStringValue(section, key, new_path.c_str());
+                  SetSettingsChanged(target);
+                }
+              });
+          }
+          CloseFileSelector();
+        },
+        {}, directory);
+    }
+
+    if (MenuButton(FSUI_ICONSTR(ICON_FA_TIMES, "Clear Card Selection"),
+                   FSUI_CSTR("Clears the card used at startup without ejecting an inserted card."), !path.empty()))
+    {
+      if (Host::Internal::GetBaseSettingsLayer()->ContainsValue(section, key))
+        bsi->SetStringValue(section, key, "");
+      else
+        bsi->DeleteValue(section, key);
+      SetSettingsChanged(bsi);
+    }
+
+    std::string status;
+    if (!running)
+      status = FSUI_STR("The game is not running.");
+    else if (inserted.has_value())
+      status = fmt::format(FSUI_FSTR("Inserted: {}"), *inserted);
+    else
+      status = FSUI_STR("No card inserted.");
+
+    if (failure.has_value())
+    {
+      status += fmt::format(FSUI_FSTR("\nNot saved: {}. The card stays inserted until it can be saved."), failure->reason);
+      if (!failure->recovery_path.empty())
+      {
+        status += fmt::format(FSUI_FSTR("\nThe game's unsaved data was written to {}."), failure->recovery_path);
+      }
+      else
+      {
+        status += FSUI_STR("\nThe game's data is still on the inserted card.");
+      }
+      status += failure->changed_externally ?
+                  FSUI_STR("\nRestore the file and eject again, or use Replace File.") :
+                  FSUI_STR("\nFix the problem and eject again.");
+    }
+
+    MenuButton(FSUI_CSTR("Card Status"), status.c_str(), false);
+
+    if (MenuButton(inserted.has_value() ? FSUI_ICONSTR(ICON_FA_EJECT, "Eject") : FSUI_ICONSTR(ICON_FA_PLAY, "Insert"),
+                   inserted.has_value() ? FSUI_CSTR("Saves the card before ejecting it.") :
+                                          FSUI_CSTR("Inserts the selected card into the running game."),
+                   running && (inserted.has_value() || !path.empty())))
+    {
+      Host::RunOnCPUThread([serial, slot, path, inserted]() {
+        if (!System::IsValid() || System::GetGameSerial() != serial ||
+            !KonamiSystem573::HasMemoryCardReader() || KonamiSystem573::GetInsertedMemoryCard(slot) != inserted)
+        {
+          return;
+        }
+
+        if (inserted.has_value())
+          KonamiSystem573::EjectMemoryCard(slot);
+        else
+          KonamiSystem573::InsertMemoryCard(slot, path);
+      });
+    }
+
+    if (failure.has_value() && failure->changed_externally &&
+        MenuButton(FSUI_ICONSTR(ICON_FA_SAVE, "Replace File"),
+                   FSUI_CSTR("Keeps a backup of the externally changed file before saving the inserted card.")))
+    {
+      OpenConfirmMessageDialog(
+        FSUI_STR("Replace Memory Card File"),
+        fmt::format(FSUI_FSTR("Another program changed {} after the card was inserted. Replace the file with the game's "
+                             "data? The other program's version will be kept as a .external.mcd file."),
+                    *inserted),
+        [serial, slot, inserted](bool confirmed) {
+          if (!confirmed)
+            return;
+
+          Host::RunOnCPUThread([serial, slot, inserted]() {
+            if (!System::IsValid() || System::GetGameSerial() != serial ||
+                KonamiSystem573::GetInsertedMemoryCard(slot) != inserted)
+            {
+              return;
+            }
+
+            Error error;
+            if (!KonamiSystem573::ReplaceMemoryCardFile(slot, &error))
+              ShowToast(FSUI_STR("Replace Memory Card File"), std::string(error.GetDescription()));
+          });
+        });
+    }
+
+    ImGui::PopID();
+  }
+
   EndMenuButtons();
 }
 
@@ -3113,6 +3481,43 @@ void FullscreenUI::DrawMachineSettingsPage()
                   &Settings::GetCPUExecutionModeName, &Settings::GetCPUExecutionModeDisplayName,
                   CPUExecutionMode::Count);
 
+  MenuHeading(FSUI_CSTR("Latency Control"));
+  DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_TV, "Vertical Sync (VSync)"),
+                    FSUI_CSTR("Synchronizes presentation of emulated frames to the host. GSync/FreeSync users "
+                              "should enable Optimal Frame Pacing instead."),
+                    "Display", "VSync", false);
+
+  DrawToggleSetting(
+    bsi, FSUI_ICONSTR(ICON_FA_LIGHTBULB, "Sync To Host Refresh Rate"),
+    FSUI_CSTR("Adjusts emulation speed so the arcade display refresh rate matches the host when VSync is enabled."),
+    "Main", "SyncToHostRefreshRate", false);
+
+  DrawToggleSetting(
+    bsi, FSUI_ICONSTR(ICON_FA_TACHOMETER_ALT, "Optimal Frame Pacing"),
+    FSUI_CSTR("Ensures every frame generated is displayed for optimal pacing. Enable for variable refresh displays, "
+              "such as GSync/FreeSync. Disable if you are having speed or sound issues."),
+    "Display", "OptimalFramePacing", false);
+
+  const bool optimal_frame_pacing_active = GetEffectiveBoolSetting(bsi, "Display", "OptimalFramePacing", false);
+  DrawToggleSetting(
+    bsi, FSUI_ICONSTR(ICON_FA_STOPWATCH_20, "Reduce Input Latency"),
+    FSUI_CSTR("Reduces input latency by delaying the start of frame until closer to the presentation time."), "Display",
+    "PreFrameSleep", false, optimal_frame_pacing_active);
+
+  DrawToggleSetting(
+    bsi, FSUI_ICONSTR(ICON_FA_CHARGING_STATION, "Skip Duplicate Frame Display"),
+    FSUI_CSTR("Skips the presentation/display of frames that are not unique. Can result in worse frame pacing."),
+    "Display", "SkipPresentingDuplicateFrames", false,
+    !(GetEffectiveBoolSetting(bsi, "Display", "VSync", false) &&
+      GetEffectiveBoolSetting(bsi, "Main", "SyncToHostRefreshRate", false)));
+
+  const bool pre_frame_sleep_active =
+    (optimal_frame_pacing_active && GetEffectiveBoolSetting(bsi, "Display", "PreFrameSleep", false));
+  DrawFloatRangeSetting(
+    bsi, FSUI_ICONSTR(ICON_FA_BATTERY_FULL, "Frame Time Buffer"),
+    FSUI_CSTR("Specifies the amount of buffer time added, which reduces the additional sleep time introduced."),
+    "Display", "PreFrameSleepBuffer", Settings::DEFAULT_DISPLAY_PRE_FRAME_SLEEP_BUFFER, 0.0f, 20.0f, "%.1f", 1.0f,
+    pre_frame_sleep_active);
 
   EndMenuButtons();
 }
@@ -3172,44 +3577,6 @@ void FullscreenUI::DrawEmulationSettingsPage()
     FSUI_CSTR("Sets the turbo speed. It is not guaranteed that this speed will be reached on all systems."), "Main",
     "TurboSpeed", 2.0f, emulation_speed_titles.data(), emulation_speed_values.data(), emulation_speed_titles.size(),
     true);
-
-  MenuHeading(FSUI_CSTR("Latency Control"));
-  DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_TV, "Vertical Sync (VSync)"),
-                    FSUI_CSTR("Synchronizes presentation of emulated frames to the host. GSync/FreeSync users "
-                              "should enable Optimal Frame Pacing instead."),
-                    "Display", "VSync", false);
-
-  DrawToggleSetting(
-    bsi, FSUI_ICONSTR(ICON_FA_LIGHTBULB, "Sync To Host Refresh Rate"),
-    FSUI_CSTR("Adjusts emulation speed so the arcade display refresh rate matches the host when VSync is enabled."),
-    "Main", "SyncToHostRefreshRate", false);
-
-  DrawToggleSetting(
-    bsi, FSUI_ICONSTR(ICON_FA_TACHOMETER_ALT, "Optimal Frame Pacing"),
-    FSUI_CSTR("Ensures every frame generated is displayed for optimal pacing. Enable for variable refresh displays, "
-              "such as GSync/FreeSync. Disable if you are having speed or sound issues."),
-    "Display", "OptimalFramePacing", false);
-
-  const bool optimal_frame_pacing_active = GetEffectiveBoolSetting(bsi, "Display", "OptimalFramePacing", false);
-  DrawToggleSetting(
-    bsi, FSUI_ICONSTR(ICON_FA_STOPWATCH_20, "Reduce Input Latency"),
-    FSUI_CSTR("Reduces input latency by delaying the start of frame until closer to the presentation time."), "Display",
-    "PreFrameSleep", false, optimal_frame_pacing_active);
-
-  DrawToggleSetting(
-    bsi, FSUI_ICONSTR(ICON_FA_CHARGING_STATION, "Skip Duplicate Frame Display"),
-    FSUI_CSTR("Skips the presentation/display of frames that are not unique. Can result in worse frame pacing."),
-    "Display", "SkipPresentingDuplicateFrames", false,
-    !(GetEffectiveBoolSetting(bsi, "Display", "VSync", false) &&
-      GetEffectiveBoolSetting(bsi, "Main", "SyncToHostRefreshRate", false)));
-
-  const bool pre_frame_sleep_active =
-    (optimal_frame_pacing_active && GetEffectiveBoolSetting(bsi, "Display", "PreFrameSleep", false));
-  DrawFloatRangeSetting(
-    bsi, FSUI_ICONSTR(ICON_FA_BATTERY_FULL, "Frame Time Buffer"),
-    FSUI_CSTR("Specifies the amount of buffer time added, which reduces the additional sleep time introduced."),
-    "Display", "PreFrameSleepBuffer", Settings::DEFAULT_DISPLAY_PRE_FRAME_SLEEP_BUFFER, 0.0f, 20.0f, "%.1f", 1.0f,
-    pre_frame_sleep_active);
 
   MenuHeading(FSUI_CSTR("Runahead/Rewind"));
 
@@ -3323,18 +3690,6 @@ void FullscreenUI::CopyArcadeInputConfiguration(SettingsInterface* dest_si, cons
   dest_si->CopyBoolValue(src_si, "Pointer", "PointerYInvert");
 }
 
-void FullscreenUI::CopyGlobalControllerSettingsToGame()
-{
-  SettingsInterface* dsi = GetEditingSettingsInterface(true);
-  SettingsInterface* ssi = GetEditingSettingsInterface(false);
-
-  InputManager::CopyConfiguration(dsi, *ssi, true, true, false);
-  CopyArcadeInputConfiguration(dsi, *ssi);
-  SetSettingsChanged(dsi);
-
-  ShowToast(std::string(), FSUI_STR("Per-game controller configuration initialized with global settings."));
-}
-
 void FullscreenUI::DoLoadInputProfile()
 {
   std::vector<std::string> profiles = InputManager::GetInputProfileNames();
@@ -3362,8 +3717,8 @@ void FullscreenUI::DoLoadInputProfile()
                      }
 
                      auto lock = Host::GetSettingsLock();
-                     SettingsInterface* dsi = GetEditingSettingsInterface();
-                     InputManager::CopyConfiguration(dsi, ssi, true, true, IsEditingGameSettings(dsi));
+                     SettingsInterface* dsi = GetEditingSettingsInterface(false);
+                     InputManager::CopyConfiguration(dsi, ssi, true, true, false);
                      CopyArcadeInputConfiguration(dsi, ssi);
                      SetSettingsChanged(dsi);
                      ShowToast(std::string(), fmt::format(FSUI_FSTR("Input profile '{}' loaded."), title));
@@ -3376,8 +3731,8 @@ void FullscreenUI::DoSaveInputProfile(const std::string& name)
   INISettingsInterface dsi(System::GetInputProfilePath(name));
 
   auto lock = Host::GetSettingsLock();
-  SettingsInterface* ssi = GetEditingSettingsInterface();
-  InputManager::CopyConfiguration(&dsi, *ssi, true, true, IsEditingGameSettings(ssi));
+  SettingsInterface* ssi = GetEditingSettingsInterface(false);
+  InputManager::CopyConfiguration(&dsi, *ssi, true, true, false);
   CopyArcadeInputConfiguration(&dsi, *ssi);
   if (dsi.Save())
     ShowToast(std::string(), fmt::format(FSUI_FSTR("Input profile '{}' saved."), name));
@@ -3635,75 +3990,24 @@ void FullscreenUI::DrawControlsSettingsPage()
 {
   SettingsInterface* bsi = GetEditingSettingsInterface();
   const bool game_settings = IsEditingGameSettings(bsi);
+  const std::string settings_serial =
+    game_settings && s_game_settings_entry ? s_game_settings_entry->serial : std::string();
 
   BeginMenuButtons();
-  MenuHeading(FSUI_CSTR("Arcade Control Profile"));
-
-  if (game_settings)
-  {
-    const bool use_game_configuration =
-      bsi->GetBoolValue("ArcadeProfiles", "UseGameSettingsForArcadeInput", false);
-    const std::string assigned_profile = bsi->GetStringValue("ArcadeProfiles", "InputProfileName", "");
-    const char* profile_name = use_game_configuration ? FSUI_CSTR("Game Specific Configuration") :
-                               (!assigned_profile.empty() ? assigned_profile.c_str() : FSUI_CSTR("Use Global Settings"));
-    ActiveButton(SmallString::from_format(FSUI_FSTR("Active Profile: {}"), profile_name), false, false,
-                 LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY);
-
-    if (!use_game_configuration)
-    {
-      if (MenuButton(FSUI_ICONSTR(ICON_FA_COPY, "Create Game Configuration"),
-                     FSUI_CSTR("Copies the active arcade controls into editable settings for this set.")))
-      {
-        SettingsInterface* source = GetEditingSettingsInterface(false);
-        if (!assigned_profile.empty())
-        {
-          INISettingsInterface profile(System::GetInputProfilePath(assigned_profile));
-          if (profile.Load())
-          {
-            InputManager::CopyConfiguration(bsi, profile, true, true, false);
-            CopyArcadeInputConfiguration(bsi, profile);
-            source = nullptr;
-          }
-        }
-        if (source)
-        {
-          InputManager::CopyConfiguration(bsi, *source, true, true, false);
-          CopyArcadeInputConfiguration(bsi, *source);
-        }
-
-        bsi->DeleteValue("ArcadeProfiles", "InputProfileName");
-        bsi->SetBoolValue("ArcadeProfiles", "UseGameSettingsForArcadeInput", true);
-        bsi->SetBoolValue("ArcadeProfiles", "GameSettingsInitialized", true);
-        SetSettingsChanged(bsi);
-      }
-
-      ActiveButton(FSUI_ICONSTR(ICON_FA_INFO_CIRCLE,
-                                "Select Game Specific Configuration to edit arcade ports for this set."),
-                   false, false, LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY);
-      EndMenuButtons();
-      return;
-    }
-
-    if (MenuButton(FSUI_ICONSTR(ICON_FA_COPY, "Copy Global Controls"),
-                   FSUI_CSTR("Copies the global arcade control configuration to this set.")))
-      CopyGlobalControllerSettingsToGame();
-  }
-  else
-  {
-    if (MenuButton(FSUI_ICONSTR(ICON_FA_DUMPSTER_FIRE, "Reset Arcade Controls"),
-                   FSUI_CSTR("Clears shared arcade port configuration and bindings.")))
-      ResetControllerSettings();
-  }
-
-  if (MenuButton(FSUI_ICONSTR(ICON_FA_FOLDER_OPEN, "Load Profile"),
-                 FSUI_CSTR("Replaces these arcade controls with a saved input profile.")))
-    DoLoadInputProfile();
-  if (MenuButton(FSUI_ICONSTR(ICON_FA_SAVE, "Save Profile"),
-                 FSUI_CSTR("Stores these arcade controls in an input profile.")))
-    DoSaveInputProfile();
 
   if (!game_settings)
   {
+    MenuHeading(FSUI_CSTR("Arcade Control Profile"));
+    if (MenuButton(FSUI_ICONSTR(ICON_FA_DUMPSTER_FIRE, "Reset Arcade Controls"),
+                   FSUI_CSTR("Clears shared arcade port configuration and bindings.")))
+      ResetControllerSettings();
+    if (MenuButton(FSUI_ICONSTR(ICON_FA_FOLDER_OPEN, "Load Profile"),
+                   FSUI_CSTR("Replaces these arcade controls with a saved input profile.")))
+      DoLoadInputProfile();
+    if (MenuButton(FSUI_ICONSTR(ICON_FA_SAVE, "Save Profile"),
+                   FSUI_CSTR("Stores these arcade controls in an input profile.")))
+      DoSaveInputProfile();
+
     MenuHeading(FSUI_CSTR("Input Sources"));
     DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_COG, "Enable SDL Input"),
                       FSUI_CSTR("Enables SDL controllers and joysticks."), "InputSources", "SDL", true, true, false);
@@ -3732,8 +4036,19 @@ void FullscreenUI::DrawControlsSettingsPage()
   const Arcade::ArcadeGameControlProfile* recommended =
     game_settings && s_game_settings_entry ? Arcade::GetArcadeGameControlProfile(s_game_settings_entry->serial) : nullptr;
 
+  if (game_settings && !recommended)
+  {
+    EndMenuButtons();
+    return;
+  }
+
   for (u32 port = 0; port < Arcade::NUM_ARCADE_CONTROLLER_PORTS; port++)
   {
+    const Arcade::ArcadeControllerType type =
+      recommended ? recommended->ports[port].controller_type : GetConfiguredArcadeControllerType(bsi, port);
+    if (recommended && type == Arcade::ArcadeControllerType::None)
+      continue;
+
     const TinyString section = TinyString::from_format("ArcadeControllerPort{}", port + 1);
     MenuHeading(TinyString::from_format(FSUI_FSTR("Arcade Port {}"), port + 1));
 
@@ -3741,13 +4056,12 @@ void FullscreenUI::DrawControlsSettingsPage()
     {
       const std::string description = GetArcadeControllerDescription(recommended->ports[port]);
       if (!description.empty())
-        ActiveButton(SmallString::from_format(FSUI_FSTR("Recommended: {}"), description), false, false,
+        ActiveButton(description.c_str(), false, false,
                      LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY);
     }
 
-    const Arcade::ArcadeControllerType type = GetConfiguredArcadeControllerType(bsi, port);
     const Arcade::ArcadeControllerTypeInfo* type_info = Arcade::GetArcadeControllerTypeInfo(type);
-    if (MenuButtonWithValue(FSUI_ICONSTR(ICON_FA_GAMEPAD, "Controller Type"),
+    if (!recommended && MenuButtonWithValue(FSUI_ICONSTR(ICON_FA_GAMEPAD, "Controller Type"),
                             FSUI_CSTR("Selects the arcade device assigned to this port."),
                             type_info ? type_info->display_name.data() : FSUI_CSTR("Not Connected")))
     {
@@ -3761,11 +4075,19 @@ void FullscreenUI::DrawControlsSettingsPage()
 
       OpenChoiceDialog(TinyString::from_format(FSUI_FSTR("Arcade Port {} Controller"), port + 1), false,
                        std::move(options),
-                       [game_settings, port, values = std::move(values)](s32 index, const std::string&, bool) {
+                       [game_settings, settings_serial, port, values = std::move(values)](s32 index, const std::string&, bool) {
                          if (index < 0)
                            return;
 
                          auto lock = Host::GetSettingsLock();
+                         if (s_current_main_window != MainWindowType::Settings ||
+                             (game_settings && (!s_game_settings_interface || !s_game_settings_entry ||
+                                                s_game_settings_entry->serial != settings_serial)) ||
+                             (!game_settings && s_game_settings_interface))
+                         {
+                           CloseChoiceDialog();
+                           return;
+                         }
                          SettingsInterface* bsi = GetEditingSettingsInterface(game_settings);
                          const TinyString section = TinyString::from_format("ArcadeControllerPort{}", port + 1);
                          bsi->SetStringValue(section, "Type", values[index].first.c_str());
@@ -3778,9 +4100,11 @@ void FullscreenUI::DrawControlsSettingsPage()
     if (type == Arcade::ArcadeControllerType::None)
       continue;
 
-    const Arcade::ArcadeControlLayoutInfo* layout = GetConfiguredArcadeLayout(bsi, port);
+    const Arcade::ArcadeControlLayoutInfo* layout =
+      recommended ? Arcade::GetArcadeControlLayoutInfo(recommended->ports[port].game_layout_key) :
+                    GetConfiguredArcadeLayout(bsi, port);
     const char* layout_name = layout ? layout->display_name.data() : FSUI_CSTR("Not Selected");
-    if (MenuButtonWithValue(FSUI_ICONSTR(ICON_FA_LIST, "Control Layout"),
+    if (!recommended && MenuButtonWithValue(FSUI_ICONSTR(ICON_FA_LIST, "Control Layout"),
                             FSUI_CSTR("Selects bindings defined by the arcade control registry."), layout_name))
     {
       std::vector<std::string> values;
@@ -3796,10 +4120,18 @@ void FullscreenUI::DrawControlsSettingsPage()
 
       OpenChoiceDialog(TinyString::from_format(FSUI_FSTR("Arcade Port {} Layout"), port + 1), false,
                        std::move(options),
-                       [game_settings, port, values = std::move(values)](s32 index, const std::string&, bool) {
+                       [game_settings, settings_serial, port, values = std::move(values)](s32 index, const std::string&, bool) {
                          if (index < 0)
                            return;
                          auto lock = Host::GetSettingsLock();
+                         if (s_current_main_window != MainWindowType::Settings ||
+                             (game_settings && (!s_game_settings_interface || !s_game_settings_entry ||
+                                                s_game_settings_entry->serial != settings_serial)) ||
+                             (!game_settings && s_game_settings_interface))
+                         {
+                           CloseChoiceDialog();
+                           return;
+                         }
                          SettingsInterface* bsi = GetEditingSettingsInterface(game_settings);
                          const TinyString section = TinyString::from_format("ArcadeControllerPort{}", port + 1);
                          bsi->SetStringValue(section, "Layout", values[index].c_str());
@@ -3895,10 +4227,18 @@ void FullscreenUI::DrawControlsSettingsPage()
           options.emplace_back(name, (value == std::string_view("NativeRawInputDevice")) == native_input);
 
         OpenChoiceDialog(TinyString::from_format(FSUI_FSTR("Arcade Port {} Pointer Mode"), port + 1), false,
-                         std::move(options), [game_settings, port](s32 index, const std::string&, bool) {
+                         std::move(options), [game_settings, settings_serial, port](s32 index, const std::string&, bool) {
                            if (index < 0)
                              return;
                            auto lock = Host::GetSettingsLock();
+                           if (s_current_main_window != MainWindowType::Settings ||
+                               (game_settings && (!s_game_settings_interface || !s_game_settings_entry ||
+                                                  s_game_settings_entry->serial != settings_serial)) ||
+                               (!game_settings && s_game_settings_interface))
+                           {
+                             CloseChoiceDialog();
+                             return;
+                           }
                            SettingsInterface* bsi = GetEditingSettingsInterface(game_settings);
                            const TinyString section = TinyString::from_format("ArcadeControllerPort{}", port + 1);
                            bsi->SetStringValue(section, "InputMode", input_modes[index].first);
@@ -3923,10 +4263,18 @@ void FullscreenUI::DrawControlsSettingsPage()
 
           OpenChoiceDialog(TinyString::from_format(FSUI_FSTR("Arcade Port {} Physical Device"), port + 1), false,
                            std::move(options),
-                           [game_settings, port, devices](s32 index, const std::string&, bool) {
+                           [game_settings, settings_serial, port, devices](s32 index, const std::string&, bool) {
                              if (index < 0)
                                return;
                              auto lock = Host::GetSettingsLock();
+                             if (s_current_main_window != MainWindowType::Settings ||
+                                 (game_settings && (!s_game_settings_interface || !s_game_settings_entry ||
+                                                    s_game_settings_entry->serial != settings_serial)) ||
+                                 (!game_settings && s_game_settings_interface))
+                             {
+                               CloseChoiceDialog();
+                               return;
+                             }
                              SettingsInterface* bsi = GetEditingSettingsInterface(game_settings);
                              const TinyString section = TinyString::from_format("ArcadeControllerPort{}", port + 1);
                              if (index == 0)
@@ -4003,10 +4351,18 @@ void FullscreenUI::DrawControlsSettingsPage()
             options.emplace_back(FSUI_STR("Relative - Retain Position"), !joystick_aim);
             options.emplace_back(FSUI_STR("Joystick - Return to Center"), joystick_aim);
             OpenChoiceDialog(FSUI_CSTR("Directional Aiming Mode"), false, std::move(options),
-                             [game_settings, port](s32 index, const std::string&, bool) {
+                             [game_settings, settings_serial, port](s32 index, const std::string&, bool) {
                                if (index < 0)
                                  return;
                                auto lock = Host::GetSettingsLock();
+                               if (s_current_main_window != MainWindowType::Settings ||
+                                   (game_settings && (!s_game_settings_interface || !s_game_settings_entry ||
+                                                      s_game_settings_entry->serial != settings_serial)) ||
+                                   (!game_settings && s_game_settings_interface))
+                               {
+                                 CloseChoiceDialog();
+                                 return;
+                               }
                                SettingsInterface* bsi = GetEditingSettingsInterface(game_settings);
                                const TinyString section = TinyString::from_format("ArcadeControllerPort{}", port + 1);
                                bsi->SetStringValue(section, "GunAimMode", index == 1 ? "Joystick" : "Relative");
@@ -4035,11 +4391,296 @@ void FullscreenUI::DrawControlsSettingsPage()
   EndMenuButtons();
 }
 
+void FullscreenUI::DrawCabinetLEDSettings(SettingsInterface* bsi, const Arcade::Database::GameDefinition& game,
+                                         bool punch)
+{
+  using Arcade::JVS::NamcoCyberLead;
+
+  const auto draw_choice = [&game](const char* title, const char* summary, const char* key, int value,
+                                  std::span<const char* const> names, int offset, bool enabled) {
+    const int selected = std::clamp(value - offset, 0, static_cast<int>(names.size()) - 1);
+    if (!MenuButtonWithValue(title, summary, names[selected], enabled))
+      return;
+
+    ImGuiFullscreen::ChoiceDialogOptions options;
+    for (int i = 0; i < static_cast<int>(names.size()); i++)
+      options.emplace_back(names[i], i == selected);
+
+    OpenChoiceDialog(title, false, std::move(options),
+                     [key, offset, serial = game.id](s32 index, const std::string&, bool) {
+                       if (index < 0)
+                         return;
+
+                       auto lock = Host::GetSettingsLock();
+                       if (s_game_settings_interface && s_game_settings_entry &&
+                           s_game_settings_entry->serial == serial)
+                       {
+                         s_game_settings_interface->SetIntValue("ArcadeMachine", key, index + offset);
+                         SetSettingsChanged(s_game_settings_interface.get());
+                       }
+                       CloseChoiceDialog();
+                     });
+  };
+
+  const char* mode_key = punch ? "PunchMatrixMode" : "NamcoSystem12CyberLeadLEDMode";
+  const char* size_key = punch ? "PunchMatrixSize" : "NamcoSystem12CyberLeadLEDSize";
+  const char* monitor_key = punch ? "PunchMatrixMonitor" : "NamcoSystem12CyberLeadLEDMonitor";
+  const char* borderless_key = punch ? "PunchMatrixBorderlessFullscreen" : "NamcoSystem12CyberLeadLEDBorderlessFullscreen";
+
+  MenuHeading(punch ? FSUI_CSTR("Punch Mania LED Panel") : FSUI_CSTR("Namco Cyber Lead LED Panel"));
+
+  bool hardware_enabled = true;
+  if (!punch)
+  {
+    const bool compatible = NamcoCyberLead::GetCabinetSupport(game.id) == NamcoCyberLead::CabinetSupport::Compatible;
+    DrawToggleSetting(bsi, FSUI_CSTR("Enable LED Hardware Emulation"),
+                      compatible ?
+                        FSUI_CSTR("Attaches the cabinet JVS I/O and LED firmware board. Restart the game after changing.") :
+                        FSUI_CSTR("Runs LED firmware. Cabinet JVS controls remain available. Restart after changing."),
+                      "ArcadeMachine", "NamcoSystem12CyberLeadLEDHardwareEnabled", false, true, false);
+    hardware_enabled = bsi->GetBoolValue("ArcadeMachine", "NamcoSystem12CyberLeadLEDHardwareEnabled", false);
+
+    const char* behavior = FSUI_CSTR("Unknown");
+    switch (NamcoCyberLead::GetLEDCapability(game.id))
+    {
+      case NamcoCyberLead::LEDCapability::Upload:
+        behavior = FSUI_CSTR("Game uploads LED graphics");
+        break;
+      case NamcoCyberLead::LEDCapability::Enable:
+        behavior = FSUI_CSTR("Game enables factory display");
+        break;
+      case NamcoCyberLead::LEDCapability::Control:
+        behavior = FSUI_CSTR("Game selects LED scenes");
+        break;
+      case NamcoCyberLead::LEDCapability::None:
+        behavior = FSUI_CSTR("Factory display after setup timeout");
+        break;
+    }
+    MenuButtonWithValue(FSUI_CSTR("LED Firmware"),
+                        FSUI_CSTR("Requires namco_cyberlead_led.zip or loose cl1-leda.ic5 in the BIOS folder."),
+                        behavior, false);
+  }
+
+  int mode = bsi->GetIntValue("ArcadeMachine", mode_key, 0);
+  if (!punch && !bsi->ContainsValue("ArcadeMachine", mode_key) &&
+      bsi->ContainsValue("ArcadeMachine", "NamcoSystem12CyberLeadLEDPosition"))
+  {
+    mode = (bsi->GetIntValue("ArcadeMachine", "NamcoSystem12CyberLeadLEDPosition", 1) == 0) ? 0 : 1;
+  }
+  mode = std::clamp(mode, 0, 3);
+
+  const char* const modes[] = {FSUI_CSTR("Off"), FSUI_CSTR("Above Game"), FSUI_CSTR("Below Game"),
+                               FSUI_CSTR("Separate Window")};
+  draw_choice(FSUI_CSTR("LED Display Mode"),
+              FSUI_CSTR("Places the LED panel above or below the game, or in a separate window."),
+              mode_key, mode, modes, 0, hardware_enabled);
+
+  const char* const sizes[] = {FSUI_CSTR("Small"), FSUI_CSTR("Medium"), FSUI_CSTR("Large")};
+  draw_choice(FSUI_CSTR("LED Display Size"),
+              FSUI_CSTR("Controls the attached panel height and initial separate window size."),
+              size_key, std::clamp(bsi->GetIntValue("ArcadeMachine", size_key, 2), 1, 3), sizes, 1,
+              hardware_enabled && (!punch || mode != 0));
+
+  if (!punch)
+  {
+    const char* const colors[] = {FSUI_CSTR("Amber"), FSUI_CSTR("Red"), FSUI_CSTR("Orange"), FSUI_CSTR("Yellow"),
+                                  FSUI_CSTR("Green"), FSUI_CSTR("Cyan"), FSUI_CSTR("Blue"), FSUI_CSTR("Violet"),
+                                  FSUI_CSTR("White")};
+    draw_choice(FSUI_CSTR("LED Color"), FSUI_CSTR("Selects the tint for the LED firmware display."),
+                "NamcoSystem12CyberLeadLEDColor", bsi->GetIntValue("ArcadeMachine", "NamcoSystem12CyberLeadLEDColor", 0),
+                colors, 0, hardware_enabled);
+
+    DrawInputBindingButton(bsi, InputBindingInfo::Type::Button, "ArcadeMachine", "NamcoSystem12CyberLeadLEDModeA",
+                           FSUI_CSTR("LED Mode A"), nullptr, false, hardware_enabled);
+    DrawInputBindingButton(bsi, InputBindingInfo::Type::Button, "ArcadeMachine", "NamcoSystem12CyberLeadLEDModeB",
+                           FSUI_CSTR("LED Mode B"), nullptr, false, hardware_enabled);
+  }
+
+  const bool separate_window = hardware_enabled && mode == 3;
+  const std::string monitor_name = bsi->GetStringValue("ArcadeMachine", monitor_key, "");
+  if (MenuButtonWithValue(FSUI_CSTR("LED Display Monitor"), FSUI_CSTR("Selects the monitor for Separate Window mode."),
+                          monitor_name.empty() ? FSUI_CSTR("Default / Current Monitor") : monitor_name.c_str(),
+                          separate_window))
+  {
+    std::vector<std::string> monitors = Host::GetDisplayMonitorNames();
+    ImGuiFullscreen::ChoiceDialogOptions options;
+    options.emplace_back(FSUI_CSTR("Default / Current Monitor"), monitor_name.empty());
+    for (size_t i = 0; i < monitors.size(); i++)
+      options.emplace_back(fmt::format(FSUI_FSTR("Monitor {} - {}"), i + 1, monitors[i]), monitors[i] == monitor_name);
+
+    OpenChoiceDialog(FSUI_CSTR("LED Display Monitor"), false, std::move(options),
+                     [monitor_key, serial = game.id, monitors = std::move(monitors)](s32 index, const std::string&, bool) {
+                       if (index < 0)
+                         return;
+
+                       auto lock = Host::GetSettingsLock();
+                       if (s_game_settings_interface && s_game_settings_entry &&
+                           s_game_settings_entry->serial == serial && static_cast<size_t>(index) <= monitors.size())
+                       {
+                         s_game_settings_interface->SetStringValue("ArcadeMachine", monitor_key,
+                                                                   index == 0 ? "" : monitors[index - 1].c_str());
+                         SetSettingsChanged(s_game_settings_interface.get());
+                       }
+                       CloseChoiceDialog();
+                     });
+  }
+
+  DrawToggleSetting(bsi, FSUI_CSTR("Borderless Fullscreen"),
+                    FSUI_CSTR("Fills the selected monitor with the LED window."),
+                    "ArcadeMachine", borderless_key, false, separate_window, false);
+}
+
 void FullscreenUI::DrawOperatorSettingsPage()
 {
   BeginMenuButtons();
 
-  SettingsInterface* bsi = GetEditingSettingsInterface(false);
+  SettingsInterface* bsi = GetEditingSettingsInterface();
+  if (IsEditingGameSettings(bsi))
+  {
+    const Arcade::Database::GameDefinition* const game =
+      s_game_settings_entry ? Arcade::Database::GetGame(s_game_settings_entry->serial) : nullptr;
+    if (!game)
+    {
+      EndMenuButtons();
+      return;
+    }
+
+    const auto draw_switch = [bsi, game](const char* title, const char* key, bool default_value,
+                                         const char* off_name, const char* on_name, const char* summary) {
+      const bool value = bsi->GetBoolValue("ArcadeMachine", key, default_value);
+      if (!MenuButtonWithValue(title, summary, value ? on_name : off_name))
+        return;
+
+      ImGuiFullscreen::ChoiceDialogOptions options;
+      options.emplace_back(off_name, !value);
+      options.emplace_back(on_name, value);
+      OpenChoiceDialog(title, false, std::move(options),
+                       [key, serial = game->id](s32 index, const std::string&, bool) {
+                         if (index < 0)
+                           return;
+
+                         auto lock = Host::GetSettingsLock();
+                         if (s_game_settings_interface && s_game_settings_entry &&
+                             s_game_settings_entry->serial == serial)
+                         {
+                           s_game_settings_interface->SetBoolValue("ArcadeMachine", key, index != 0);
+                           SetSettingsChanged(s_game_settings_interface.get());
+                         }
+                         CloseChoiceDialog();
+                       });
+    };
+
+    const std::string_view system_id = game->system_id;
+    const bool is_bust_a_move_2 = game->id == "bam2" || game->id == "bam2a";
+    const bool is_punch_matrix_game = KonamiSystem573::IsPunchMatrixGame(game->id);
+    const bool is_sony_zn =
+      system_id == "capcom_zn1" || system_id == "taito_fx1" || system_id == "acclaim_zn1" ||
+      system_id == "time_warner_zn1" || system_id == "atlus_zn1" || system_id == "video_system_zn1" ||
+      system_id == "eighting_raizing_zn1" || system_id == "tecmo_tps";
+
+    if (game->id == "cryptklr")
+    {
+      MenuHeading(FSUI_CSTR("Crypt Killer GQ420 DIP Switches"));
+      draw_switch(FSUI_CSTR("Sound Output"), "CryptKillerStereo", true, FSUI_CSTR("Mono"), FSUI_CSTR("Stereo"),
+                  FSUI_CSTR("Physical DIP switch 1. Selects stereo or mono cabinet audio output."));
+      draw_switch(FSUI_CSTR("Stage Set"), "CryptKillerEndlessStages", false, FSUI_CSTR("6 Stage End"),
+                  FSUI_CSTR("Endless"), FSUI_CSTR("Physical DIP switch 2. Selects normal or endless play."));
+      draw_switch(FSUI_CSTR("Mirror"), "CryptKillerMirror", false, FSUI_CSTR("No"), FSUI_CSTR("Yes"),
+                  FSUI_CSTR("Physical DIP switch 3. Enables the cabinet mirror configuration."));
+      draw_switch(FSUI_CSTR("Woofer"), "CryptKillerWoofer", false, FSUI_CSTR("No"), FSUI_CSTR("Yes"),
+                  FSUI_CSTR("Physical DIP switch 4. Enables the cabinet woofer configuration."));
+      draw_switch(FSUI_CSTR("Number of Players"), "CryptKillerThreePlayers", true, "2", "3",
+                  FSUI_CSTR("Physical DIP switch 5. Selects a two-player or three-player cabinet."));
+      draw_switch(FSUI_CSTR("Coin Mechanism (2-player only)"), "CryptKillerCommonCoinMechanism", true,
+                  FSUI_CSTR("Independent"), FSUI_CSTR("Common"),
+                  FSUI_CSTR("Physical DIP switch 6. Selects common or independent coin mechanisms in two-player mode."));
+    }
+    else if (system_id == "namco_system11")
+    {
+      MenuHeading(FSUI_CSTR("Namco System 11 DIP Switches"));
+      draw_switch(FSUI_CSTR("DIP1 Test (SW2:1)"), "NamcoSystem11DIPTest", false, FSUI_CSTR("Off"), FSUI_CSTR("On"),
+                  FSUI_CSTR("Physical DIP SW2:1. This is separate from the cabinet Test switch/hotkey."));
+      draw_switch(FSUI_CSTR("DIP2 Freeze (SW2:2)"), "NamcoSystem11DIPFreeze", false, FSUI_CSTR("Off"),
+                  FSUI_CSTR("On"), FSUI_CSTR("Physical DIP SW2:2. Freezes game execution."));
+    }
+    else if (system_id == "video_system_zn1")
+    {
+      MenuHeading(FSUI_CSTR("Video System COH-1002V DIP Switches"));
+      draw_switch(FSUI_CSTR("BIOS Service Mode (S551:2)"), "VideoSystemZN1BIOSServiceMode", false,
+                  FSUI_CSTR("Off"), FSUI_CSTR("On"), FSUI_CSTR("Forces the ZN BIOS service/test configuration."));
+      draw_switch(FSUI_CSTR("Game Test Mode (S551:3)"), "VideoSystemZN1TestMode", false,
+                  FSUI_CSTR("Off"), FSUI_CSTR("On"), FSUI_CSTR("Enables the game software test mode."));
+      draw_switch(FSUI_CSTR("Save (S551:4)"), "VideoSystemZN1Save", true, FSUI_CSTR("No"), FSUI_CSTR("Yes"),
+                  FSUI_CSTR("Yes is the normal setting; No disables the game's save setting."));
+    }
+    else if (is_bust_a_move_2)
+    {
+      MenuHeading(FSUI_CSTR("Bust-A-Move 2 COH-1002E DIP Switches"));
+      MenuButtonWithValue(FSUI_CSTR("Cabinet Type (S551:1)"),
+                          FSUI_CSTR("Generic cabinet support is unavailable for this game."),
+                          FSUI_CSTR("Dedicated Cab"), false);
+      draw_switch(FSUI_CSTR("BIOS Service Mode (S551:2)"), "SonyZNBIOSServiceMode", false,
+                  FSUI_CSTR("Off"), FSUI_CSTR("On"), FSUI_CSTR("Forces the ZN BIOS service/test configuration."));
+
+      const char* const regions[] = {FSUI_CSTR("English"), FSUI_CSTR("Japanese (2)"), FSUI_CSTR("Korean"),
+                                     FSUI_CSTR("Japanese")};
+      int region = bsi->GetIntValue("ArcadeMachine", "BustAMove2Region", 3);
+      if (region < 0 || region >= static_cast<int>(std::size(regions)))
+        region = 3;
+
+      if (MenuButtonWithValue(FSUI_CSTR("Region (S551:3-4)"), FSUI_CSTR("Physical motherboard region encoding."),
+                              regions[region]))
+      {
+        ImGuiFullscreen::ChoiceDialogOptions options;
+        for (int i = 0; i < static_cast<int>(std::size(regions)); i++)
+          options.emplace_back(regions[i], i == region);
+        OpenChoiceDialog(FSUI_CSTR("Region (S551:3-4)"), false, std::move(options),
+                         [serial = game->id](s32 index, const std::string&, bool) {
+                           if (index < 0)
+                             return;
+
+                           auto lock = Host::GetSettingsLock();
+                           if (s_game_settings_interface && s_game_settings_entry &&
+                               s_game_settings_entry->serial == serial)
+                           {
+                             s_game_settings_interface->SetIntValue("ArcadeMachine", "BustAMove2Region", index);
+                             SetSettingsChanged(s_game_settings_interface.get());
+                           }
+                           CloseChoiceDialog();
+                         });
+      }
+    }
+    else if (is_sony_zn)
+    {
+      MenuHeading(FSUI_CSTR("Sony ZN Motherboard DIP Switches"));
+      draw_switch(FSUI_CSTR("BIOS Service Mode (S551:2)"), "SonyZNBIOSServiceMode", false,
+                  FSUI_CSTR("Off"), FSUI_CSTR("On"), FSUI_CSTR("Forces the ZN BIOS service/test configuration."));
+      if (system_id == "taito_fx1" || game->hardware_profile == "coh1002e")
+      {
+        draw_switch(FSUI_CSTR("Game Test Mode (S551:4)"), "SonyZNGameTestMode", false,
+                    FSUI_CSTR("Off"), FSUI_CSTR("On"), FSUI_CSTR("Enables the game software test mode."));
+      }
+    }
+    else if (is_punch_matrix_game || Arcade::JVS::NamcoCyberLead::IsCyberLeadGame(game->id))
+    {
+      DrawCabinetLEDSettings(bsi, *game, is_punch_matrix_game);
+      EndMenuButtons();
+      return;
+    }
+    else
+    {
+      ActiveButton(FSUI_CSTR("No physical DIP switch settings are available for this game."), false, false,
+                   LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY);
+      EndMenuButtons();
+      return;
+    }
+
+    ActiveButton(FSUI_CSTR("Restart the game after changing a DIP switch."), false, false,
+                 LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY);
+    EndMenuButtons();
+    return;
+  }
+
   MenuHeading(FSUI_CSTR("Operator Controls"));
   DrawInputBindingButton(bsi, InputBindingInfo::Type::Button, "ArcadeOperator", "Test", "Test Switch", nullptr, false);
   DrawInputBindingButton(bsi, InputBindingInfo::Type::Button, "ArcadeOperator", "Service", "Service Button", nullptr,
@@ -4081,7 +4722,7 @@ void FullscreenUI::DrawGraphicsSettingsPage()
 {
   static constexpr const std::array resolution_scales = {
     FSUI_NSTR("Automatic based on window size"),
-    FSUI_NSTR("1x"),
+    FSUI_NSTR("1x Native (Default)"),
     FSUI_NSTR("2x"),
     FSUI_NSTR("3x (for 720p)"),
     FSUI_NSTR("4x"),
@@ -4120,6 +4761,24 @@ void FullscreenUI::DrawGraphicsSettingsPage()
         .c_str())
       .value_or(Settings::DEFAULT_GPU_RENDERER);
   const bool is_hardware = (renderer != GPURenderer::Software);
+  const RenderAPI render_api = Settings::GetRenderAPIForRenderer(renderer);
+  PopulateGraphicsAdapterList(render_api);
+
+  const TinyString effective_adapter = GetEffectiveTinyStringSetting(bsi, "GPU", "Adapter", "");
+  const GPUDevice::AdapterInfo* selected_adapter = nullptr;
+  if (!s_graphics_adapter_list_cache.empty() && effective_adapter.empty())
+    selected_adapter = &s_graphics_adapter_list_cache.front();
+  else
+  {
+    for (const GPUDevice::AdapterInfo& adapter : s_graphics_adapter_list_cache)
+    {
+      if (adapter.name == effective_adapter.view())
+      {
+        selected_adapter = &adapter;
+        break;
+      }
+    }
+  }
 
   std::optional<SmallString> current_adapter =
     bsi->GetOptionalSmallStringValue("GPU", "Adapter", game_settings ? std::nullopt : std::optional<const char*>(""));
@@ -4130,7 +4789,7 @@ void FullscreenUI::DrawGraphicsSettingsPage()
                   "another adapter only on a multi-GPU system or for troubleshooting."),
         current_adapter.has_value() ?
           (current_adapter->empty() ? FSUI_CSTR("Default") : current_adapter->c_str()) :
-          FSUI_CSTR("Use Global Setting")))
+          FSUI_CSTR("Use Global Setting"), !s_graphics_adapter_list_cache.empty()))
   {
     ImGuiFullscreen::ChoiceDialogOptions options;
     options.reserve(s_graphics_adapter_list_cache.size() + 2);
@@ -4143,9 +4802,18 @@ void FullscreenUI::DrawGraphicsSettingsPage()
       options.emplace_back(adapter.name, checked);
     }
 
-    auto callback = [game_settings](s32 index, const std::string& title, bool checked) {
+    auto callback = [game_settings, serial = game_settings ? s_game_settings_entry->serial : std::string()]
+                    (s32 index, const std::string& title, bool checked) {
       if (index < 0)
         return;
+
+      auto lock = Host::GetSettingsLock();
+      if (game_settings && (!s_game_settings_interface || !s_game_settings_entry ||
+                            s_game_settings_entry->serial != serial))
+      {
+        CloseChoiceDialog();
+        return;
+      }
 
       const char* value;
       if (game_settings && index == 0)
@@ -4182,6 +4850,76 @@ void FullscreenUI::DrawGraphicsSettingsPage()
                 "output and is the ArcadeDuck default. Higher values sharpen 3D graphics but can expose rendering "
                 "errors or change the original appearance."),
       "GPU", "ResolutionScale", 1, resolution_scales.data(), resolution_scales.size(), true, 0);
+
+    const bool inherit_msaa = game_settings && !bsi->ContainsValue("GPU", "Multisamples") &&
+                              !bsi->ContainsValue("GPU", "PerSampleShading");
+    const u32 samples = GetEffectiveUIntSetting(bsi, "GPU", "Multisamples", 1);
+    const bool ssaa = GetEffectiveBoolSetting(bsi, "GPU", "PerSampleShading", false);
+    SmallString msaa_text;
+    if (inherit_msaa)
+      msaa_text = FSUI_VSTR("Use Global Setting");
+    else if (samples <= 1)
+      msaa_text = FSUI_VSTR("Disabled");
+    else
+      msaa_text.format("{}x {}", samples, ssaa ? "SSAA" : "MSAA");
+
+    if (MenuButtonWithValue(FSUI_CSTR("Anti-Aliasing"), FSUI_CSTR("Selects MSAA or SSAA for hardware rendering."),
+                            msaa_text))
+    {
+      ImGuiFullscreen::ChoiceDialogOptions options;
+      std::vector<std::pair<u32, bool>> modes;
+      if (game_settings)
+        options.emplace_back(FSUI_CSTR("Use Global Setting"), inherit_msaa);
+      options.emplace_back(FSUI_CSTR("Disabled"), !inherit_msaa && samples <= 1);
+      modes.emplace_back(1, false);
+      const u32 max_samples = selected_adapter ? selected_adapter->max_multisamples : 8;
+      for (const bool per_sample_shading : {false, true})
+      {
+        for (u32 count = 2; count <= max_samples; count *= 2)
+        {
+          options.emplace_back(fmt::format("{}x {}", count, per_sample_shading ? "SSAA" : "MSAA"),
+                               !inherit_msaa && samples == count && ssaa == per_sample_shading);
+          modes.emplace_back(count, per_sample_shading);
+        }
+      }
+
+      OpenChoiceDialog(
+        FSUI_CSTR("Anti-Aliasing"), false, std::move(options),
+        [game_settings, serial = game_settings ? s_game_settings_entry->serial : std::string(),
+         modes = std::move(modes)](s32 index, const std::string&, bool) {
+          if (index < 0)
+            return;
+
+          auto lock = Host::GetSettingsLock();
+          if (game_settings && (!s_game_settings_interface || !s_game_settings_entry ||
+                                s_game_settings_entry->serial != serial))
+          {
+            CloseChoiceDialog();
+            return;
+          }
+
+          SettingsInterface* bsi = GetEditingSettingsInterface(game_settings);
+          if (game_settings && index == 0)
+          {
+            bsi->DeleteValue("GPU", "Multisamples");
+            bsi->DeleteValue("GPU", "PerSampleShading");
+          }
+          else
+          {
+            const u32 mode_index = static_cast<u32>(index - (game_settings ? 1 : 0));
+            if (mode_index >= modes.size())
+            {
+              CloseChoiceDialog();
+              return;
+            }
+            const auto [samples, per_sample_shading] = modes[mode_index];
+            bsi->SetIntValue("GPU", "Multisamples", static_cast<int>(samples));
+            bsi->SetBoolValue("GPU", "PerSampleShading", per_sample_shading);
+          }
+          SetSettingsChanged(bsi);
+          CloseChoiceDialog();
+        });
+    }
 
     DrawEnumSetting(
       bsi, FSUI_CSTR("Downsampling"),
@@ -4224,6 +4962,20 @@ void FullscreenUI::DrawGraphicsSettingsPage()
               "pixel dimensions are not the intended display shape."),
     "Display", "AspectRatio", Settings::DEFAULT_DISPLAY_ASPECT_RATIO, &Settings::ParseDisplayAspectRatio,
     &Settings::GetDisplayAspectRatioName, &Settings::GetDisplayAspectRatioDisplayName, DisplayAspectRatio::Count);
+
+  const DisplayAspectRatio aspect_ratio =
+    Settings::ParseDisplayAspectRatio(
+      GetEffectiveTinyStringSetting(bsi, "Display", "AspectRatio",
+                                    Settings::GetDisplayAspectRatioName(Settings::DEFAULT_DISPLAY_ASPECT_RATIO))
+        .c_str())
+      .value_or(Settings::DEFAULT_DISPLAY_ASPECT_RATIO);
+  if (aspect_ratio == DisplayAspectRatio::Custom)
+  {
+    DrawIntSpinBoxSetting(bsi, FSUI_CSTR("Custom Aspect Ratio Numerator"), nullptr, "Display",
+                          "CustomAspectRatioNumerator", 1, 1, 9999, 1);
+    DrawIntSpinBoxSetting(bsi, FSUI_CSTR("Custom Aspect Ratio Denominator"), nullptr, "Display",
+                          "CustomAspectRatioDenominator", 1, 1, 9999, 1);
+  }
 
   DrawEnumSetting(
     bsi, FSUI_CSTR("Deinterlacing Mode"),
@@ -4277,7 +5029,7 @@ void FullscreenUI::DrawGraphicsSettingsPage()
       FSUI_CSTR("Optional PGXP enhancement that uses depth data to improve polygon ordering. It only matters while PGXP "
                 "Geometry Correction is enabled. Compatibility is limited, so leave it disabled unless a specific "
                 "game has been verified."),
-      "GPU", "PGXPDepthBuffer", false, pgxp_enabled && texture_correction_enabled);
+      "GPU", "PGXPDepthBuffer", false, pgxp_enabled);
   }
 
   DrawToggleSetting(
@@ -4304,6 +5056,35 @@ void FullscreenUI::DrawGraphicsSettingsPage()
               "unless explicitly required."),
     "GPU", "ForceNTSCTimings", false);
 
+  const Arcade::Database::GameDefinition* const arcade_game =
+    game_settings ? GetArcadeGameForEntry(s_game_settings_entry.get()) : nullptr;
+  if (arcade_game)
+  {
+    MenuHeading(FSUI_CSTR("Arcade Monitor Adjustment"));
+    const auto draw_adjustment = [bsi](const char* title, const char* summary, const char* key,
+                                      int database_default, int min_value, int max_value) {
+      DrawIntSpinBoxSetting(bsi, title, summary, "Display", key, database_default, min_value, max_value, 1, "%d",
+                            true, LAYOUT_MENU_BUTTON_HEIGHT, g_large_font, g_medium_font, true);
+    };
+    draw_adjustment(FSUI_CSTR("Top Crop"), FSUI_CSTR("Crops scanlines from the top edge of the arcade image."),
+                    "ArcadeMonitorCropTop", arcade_game->display.monitor_crop_top, 0, 64);
+    draw_adjustment(FSUI_CSTR("Bottom Crop"), FSUI_CSTR("Crops scanlines from the bottom edge of the arcade image."),
+                    "ArcadeMonitorCropBottom", arcade_game->display.monitor_crop_bottom, 0, 64);
+    draw_adjustment(FSUI_CSTR("Horizontal Position"),
+                    FSUI_CSTR("Moves the arcade image left (negative) or right (positive)."),
+                    "ArcadeMonitorOffsetX", arcade_game->display.monitor_offset_x, -64, 64);
+    if (MenuButton(FSUI_CSTR("Restore ArcadeDB Defaults"), FSUI_CSTR("Removes this game's monitor overrides."),
+                   bsi->ContainsValue("Display", "ArcadeMonitorCropTop") ||
+                   bsi->ContainsValue("Display", "ArcadeMonitorCropBottom") ||
+                   bsi->ContainsValue("Display", "ArcadeMonitorOffsetX")))
+    {
+      bsi->DeleteValue("Display", "ArcadeMonitorCropTop");
+      bsi->DeleteValue("Display", "ArcadeMonitorCropBottom");
+      bsi->DeleteValue("Display", "ArcadeMonitorOffsetX");
+      SetSettingsChanged(bsi);
+    }
+  }
+
   MenuHeading(FSUI_CSTR("Advanced"));
 
   std::optional<SmallString> strvalue = bsi->GetOptionalSmallStringValue(
@@ -4317,24 +5098,6 @@ void FullscreenUI::DrawGraphicsSettingsPage()
         strvalue.has_value() ? (strvalue->empty() ? FSUI_CSTR("Borderless Fullscreen") : strvalue->c_str()) :
                                FSUI_CSTR("Use Global Setting")))
   {
-    const GPUDevice::AdapterInfo* selected_adapter = nullptr;
-    if (current_adapter.has_value())
-    {
-      for (const GPUDevice::AdapterInfo& ai : s_graphics_adapter_list_cache)
-      {
-        if (ai.name == current_adapter->view())
-        {
-          selected_adapter = &ai;
-          break;
-        }
-      }
-    }
-    else
-    {
-      if (!s_graphics_adapter_list_cache.empty())
-        selected_adapter = &s_graphics_adapter_list_cache.front();
-    }
-
     ImGuiFullscreen::ChoiceDialogOptions options;
     options.reserve((selected_adapter ? selected_adapter->fullscreen_modes.size() : 0) + 2);
     if (game_settings)
@@ -4349,9 +5112,18 @@ void FullscreenUI::DrawGraphicsSettingsPage()
       }
     }
 
-    auto callback = [game_settings](s32 index, const std::string& title, bool checked) {
+    auto callback = [game_settings, serial = game_settings ? s_game_settings_entry->serial : std::string()]
+                    (s32 index, const std::string& title, bool checked) {
       if (index < 0)
         return;
+
+      auto lock = Host::GetSettingsLock();
+      if (game_settings && (!s_game_settings_interface || !s_game_settings_entry ||
+                            s_game_settings_entry->serial != serial))
+      {
+        CloseChoiceDialog();
+        return;
+      }
 
       const char* value;
       if (game_settings && index == 0)
@@ -4373,6 +5145,16 @@ void FullscreenUI::DrawGraphicsSettingsPage()
     OpenChoiceDialog(FSUI_ICONSTR(ICON_FA_TV, "Fullscreen Resolution"), false, std::move(options), std::move(callback));
   }
 
+  if (render_api == RenderAPI::Vulkan)
+  {
+    DrawEnumSetting(
+      bsi, FSUI_CSTR("Exclusive Fullscreen Control"),
+      FSUI_CSTR("Controls whether Vulkan uses exclusive fullscreen where supported."),
+      "Display", "ExclusiveFullscreenControl", Settings::DEFAULT_DISPLAY_EXCLUSIVE_FULLSCREEN_CONTROL,
+      &Settings::ParseDisplayExclusiveFullscreenControl, &Settings::GetDisplayExclusiveFullscreenControlName,
+      &Settings::GetDisplayExclusiveFullscreenControlDisplayName, DisplayExclusiveFullscreenControl::Count);
+  }
+
   DrawEnumSetting(
     bsi, FSUI_CSTR("Screen Position"),
     FSUI_CSTR("Controls where the arcade image is placed when aspect-correct borders are required. Center is the "
@@ -4380,12 +5162,26 @@ void FullscreenUI::DrawGraphicsSettingsPage()
     "Display", "Alignment", Settings::DEFAULT_DISPLAY_ALIGNMENT, &Settings::ParseDisplayAlignment,
     &Settings::GetDisplayAlignmentName, &Settings::GetDisplayAlignmentDisplayName, DisplayAlignment::Count);
 
+  const bool arcade_default_rotation = arcade_game && arcade_game->display.GetDefaultRotation().has_value();
   DrawEnumSetting(
     bsi, FSUI_CSTR("Screen Rotation"),
-    FSUI_CSTR("Rotates the displayed arcade image. No Rotation is the default; choose another orientation only for "
-              "games or cabinets mounted that way."),
+    FSUI_CSTR("Rotates the displayed arcade image. Arcade database defaults take priority over global rotation. "
+              "Select an explicit per-game rotation to override the database and Vertical Rotation (TATE)."),
     "Display", "Rotation", Settings::DEFAULT_DISPLAY_ROTATION, &Settings::ParseDisplayRotation,
-    &Settings::GetDisplayRotationName, &Settings::GetDisplayRotationDisplayName, DisplayRotation::Count);
+    &Settings::GetDisplayRotationName, &Settings::GetDisplayRotationDisplayName, DisplayRotation::Count,
+    true, LAYOUT_MENU_BUTTON_HEIGHT, g_large_font, g_medium_font,
+    arcade_default_rotation ? FSUI_CSTR("Use Arcade Default") : nullptr);
+
+  if (!game_settings)
+  {
+    DrawEnumSetting(
+      bsi, FSUI_CSTR("Vertical Rotation (TATE)"),
+      FSUI_CSTR("Rotates only vertical arcade games relative to their upright database orientation. Explicit per-game "
+                "rotation takes priority."),
+      "Display", "VerticalRotation", Settings::DEFAULT_DISPLAY_VERTICAL_ROTATION,
+      &Settings::ParseDisplayVerticalRotation, &Settings::GetDisplayVerticalRotationName,
+      &Settings::GetDisplayVerticalRotationDisplayName, DisplayVerticalRotation::Count);
+  }
 
   if (is_hardware)
   {
@@ -4447,42 +5243,33 @@ void FullscreenUI::DrawGraphicsSettingsPage()
               "latency or worsen frame pacing. Leave disabled unless required by a specific GPU driver or display."),
     "Display", "DisableMailboxPresentation", false);
 
-  switch (renderer)
-  {
 #ifdef _WIN32
-    case GPURenderer::HardwareD3D11:
-    {
-      DrawToggleSetting(
-        bsi, FSUI_CSTR("Use Blit Swap Chain"),
-        FSUI_CSTR("Uses a compatibility-oriented presentation path that is generally slower. Leave disabled unless the "
-                  "normal swap-chain path fails on a specific system."),
-        "Display", "UseBlitSwapChain", false);
-    }
-    break;
+  if (render_api == RenderAPI::D3D11)
+  {
+    DrawToggleSetting(
+      bsi, FSUI_CSTR("Use Blit Swap Chain"),
+      FSUI_CSTR("Uses a compatibility-oriented presentation path that is generally slower. Leave disabled unless the "
+                "normal swap-chain path fails on a specific system."),
+      "Display", "UseBlitSwapChain", false);
+  }
 #endif
 
 #ifdef ENABLE_VULKAN
-    case GPURenderer::HardwareVulkan:
-    {
-      DrawToggleSetting(bsi, FSUI_CSTR("Threaded Presentation"),
-                        FSUI_CSTR("Presents frames on a background thread when fast forwarding or vsync is disabled."),
-                        "GPU", "ThreadedPresentation", true);
-    }
-    break;
+  if (render_api == RenderAPI::Vulkan)
+  {
+    DrawToggleSetting(bsi, FSUI_CSTR("Threaded Presentation"),
+                      FSUI_CSTR("Presents frames on a background thread when fast forwarding or vsync is disabled."),
+                      "GPU", "ThreadedPresentation", Settings::DEFAULT_THREADED_PRESENTATION);
+  }
 #endif
 
-    case GPURenderer::Software:
-    {
-      DrawToggleSetting(
-        bsi, FSUI_CSTR("Threaded Rendering"),
-        FSUI_CSTR("Processes rendering work on a separate thread. It is recommended and enabled by default because it "
-                  "generally improves performance without changing emulation behavior."),
-        "GPU", "UseThread", true);
-    }
-    break;
-
-    default:
-      break;
+  if (!is_hardware)
+  {
+    DrawToggleSetting(
+      bsi, FSUI_CSTR("Threaded Rendering"),
+      FSUI_CSTR("Processes rendering work on a separate thread. It is recommended and enabled by default because it "
+                "generally improves performance without changing emulation behavior."),
+      "GPU", "UseThread", true);
   }
 
   if (is_hardware && pgxp_enabled)
@@ -4498,7 +5285,7 @@ void FullscreenUI::DrawGraphicsSettingsPage()
       bsi, FSUI_CSTR("Perspective Correct Colors"),
       FSUI_CSTR("Optional PGXP enhancement that applies perspective-correct vertex colors. It only matters while PGXP "
                 "Geometry Correction and Perspective Correct Textures are enabled, and can cause rendering errors."),
-      "GPU", "PGXPColorCorrection", false, pgxp_enabled);
+      "GPU", "PGXPColorCorrection", false, texture_correction_enabled);
     DrawToggleSetting(
       bsi, FSUI_CSTR("Culling Correction"),
       FSUI_CSTR("Optional PGXP enhancement that increases polygon-culling precision. It only matters while PGXP "
@@ -4534,30 +5321,37 @@ void FullscreenUI::DrawGraphicsSettingsPage()
       FSUI_CSTR("Optional PGXP compatibility workaround that discards corrected geometry beyond the selected offset. "
                 "It only matters while PGXP Geometry Correction is enabled; leave it disabled unless a game has "
                 "verified geometry issues."),
-      "GPU", "PGXPTolerance", -1.0f, -1.0f, 10.0f, "%.1f", pgxp_enabled);
+      "GPU", "PGXPTolerance", -1.0f, -1.0f, 100.0f, "%.2f", 1.0f, pgxp_enabled);
 
     DrawFloatRangeSetting(
       bsi, FSUI_CSTR("Depth Clear Threshold"),
       FSUI_CSTR("Optional PGXP depth-buffer compatibility threshold. It only matters while PGXP Geometry Correction "
                 "and PGXP Depth Buffer are enabled; adjust it only for a verified game."),
-      "GPU", "PGXPDepthBuffer", Settings::DEFAULT_GPU_PGXP_DEPTH_THRESHOLD, 0.0f, 4096.0f, "%.1f", pgxp_enabled);
+      "GPU", "PGXPDepthClearThreshold", Settings::DEFAULT_GPU_PGXP_DEPTH_THRESHOLD, 0.0f, 4096.0f, "%.2f", 1.0f,
+      GetEffectiveBoolSetting(bsi, "GPU", "PGXPDepthBuffer", false));
   }
 
-  MenuHeading(FSUI_CSTR("Capture"));
+  if (game_settings)
+    DrawOSDSettings(bsi);
 
-  DrawEnumSetting(bsi, FSUI_CSTR("Screenshot Size"),
-                  FSUI_CSTR("Determines the size of screenshots created by ArcadeDuck."), "Display", "ScreenshotMode",
-                  Settings::DEFAULT_DISPLAY_SCREENSHOT_MODE, &Settings::ParseDisplayScreenshotMode,
-                  &Settings::GetDisplayScreenshotModeName, &Settings::GetDisplayScreenshotModeDisplayName,
-                  DisplayScreenshotMode::Count);
-  DrawEnumSetting(bsi, FSUI_CSTR("Screenshot Format"),
-                  FSUI_CSTR("Determines the format that screenshots will be saved/compressed with."), "Display",
-                  "ScreenshotFormat", Settings::DEFAULT_DISPLAY_SCREENSHOT_FORMAT,
-                  &Settings::ParseDisplayScreenshotFormat, &Settings::GetDisplayScreenshotFormatName,
-                  &Settings::GetDisplayScreenshotFormatDisplayName, DisplayScreenshotFormat::Count);
-  DrawIntRangeSetting(bsi, FSUI_CSTR("Screenshot Quality"),
-                      FSUI_CSTR("Selects the quality at which screenshots will be compressed."), "Display",
-                      "ScreenshotQuality", Settings::DEFAULT_DISPLAY_SCREENSHOT_QUALITY, 1, 100, "%d%%");
+  if (!game_settings)
+  {
+    MenuHeading(FSUI_CSTR("Capture"));
+
+    DrawEnumSetting(bsi, FSUI_CSTR("Screenshot Size"),
+                    FSUI_CSTR("Determines the size of screenshots created by ArcadeDuck."), "Display", "ScreenshotMode",
+                    Settings::DEFAULT_DISPLAY_SCREENSHOT_MODE, &Settings::ParseDisplayScreenshotMode,
+                    &Settings::GetDisplayScreenshotModeName, &Settings::GetDisplayScreenshotModeDisplayName,
+                    DisplayScreenshotMode::Count);
+    DrawEnumSetting(bsi, FSUI_CSTR("Screenshot Format"),
+                    FSUI_CSTR("Determines the format that screenshots will be saved/compressed with."), "Display",
+                    "ScreenshotFormat", Settings::DEFAULT_DISPLAY_SCREENSHOT_FORMAT,
+                    &Settings::ParseDisplayScreenshotFormat, &Settings::GetDisplayScreenshotFormatName,
+                    &Settings::GetDisplayScreenshotFormatDisplayName, DisplayScreenshotFormat::Count);
+    DrawIntRangeSetting(bsi, FSUI_CSTR("Screenshot Quality"),
+                        FSUI_CSTR("Selects the quality at which screenshots will be compressed."), "Display",
+                        "ScreenshotQuality", Settings::DEFAULT_DISPLAY_SCREENSHOT_QUALITY, 1, 100, "%d%%");
+  }
 
   MenuHeading(FSUI_CSTR("Texture Replacements"));
 
@@ -4566,7 +5360,8 @@ void FullscreenUI::DrawGraphicsSettingsPage()
                     "TextureReplacements", "EnableVRAMWriteReplacements", false);
   DrawToggleSetting(bsi, FSUI_CSTR("Preload Replacement Textures"),
                     FSUI_CSTR("Loads all replacement texture to RAM, reducing stuttering at runtime."),
-                    "TextureReplacements", "PreloadTextures", false);
+                    "TextureReplacements", "PreloadTextures", false,
+                    GetEffectiveBoolSetting(bsi, "TextureReplacements", "EnableVRAMWriteReplacements", false));
   DrawToggleSetting(bsi, FSUI_CSTR("Use Old MDEC Routines"),
                     FSUI_CSTR("Enables the older, less accurate MDEC decoding routines. May be required for old "
                               "replacement backgrounds to match/load."),
@@ -4575,11 +5370,44 @@ void FullscreenUI::DrawGraphicsSettingsPage()
   DrawToggleSetting(bsi, FSUI_CSTR("Dump Replaceable VRAM Writes"),
                     FSUI_CSTR("Writes textures which can be replaced to the dump directory."), "TextureReplacements",
                     "DumpVRAMWrites", false);
+  const bool dump_vram = GetEffectiveBoolSetting(bsi, "TextureReplacements", "DumpVRAMWrites", false);
   DrawToggleSetting(bsi, FSUI_CSTR("Set VRAM Write Dump Alpha Channel"),
                     FSUI_CSTR("Clears the mask/transparency bit in VRAM write dumps."), "TextureReplacements",
-                    "DumpVRAMWriteForceAlphaChannel", true);
+                    "DumpVRAMWriteForceAlphaChannel", true, dump_vram);
+  DrawIntSpinBoxSetting(bsi, FSUI_CSTR("Minimum Dumped VRAM Write Width"), nullptr, "TextureReplacements",
+                        "DumpVRAMWriteWidthThreshold", Settings::DEFAULT_VRAM_WRITE_DUMP_WIDTH_THRESHOLD,
+                        1, 1024, 1, "%d px", dump_vram);
+  DrawIntSpinBoxSetting(bsi, FSUI_CSTR("Minimum Dumped VRAM Write Height"), nullptr, "TextureReplacements",
+                        "DumpVRAMWriteHeightThreshold", Settings::DEFAULT_VRAM_WRITE_DUMP_HEIGHT_THRESHOLD,
+                        1, 512, 1, "%d px", dump_vram);
 
   EndMenuButtons();
+}
+
+void FullscreenUI::ResetPostProcessingChain()
+{
+  s_postprocessing_stages.clear();
+  s_postprocessing_chain_section = PostProcessing::Config::DISPLAY_CHAIN_SECTION;
+  s_postprocessing_stages_dirty = true;
+  s_postprocessing_reload_serial.reset();
+}
+
+SettingsInterface* FullscreenUI::GetPostProcessingSettingsInterface(bool game_settings, const std::string& serial,
+                                                                     const char* section)
+{
+  if (s_current_main_window != MainWindowType::Settings || s_settings_page != SettingsPage::PostProcessing ||
+      s_postprocessing_chain_section != section)
+    return nullptr;
+
+  if (game_settings)
+  {
+    if (!s_game_settings_interface || !s_game_settings_entry || s_game_settings_entry->serial != serial)
+      return nullptr;
+
+    return s_game_settings_interface.get();
+  }
+
+  return s_game_settings_interface ? nullptr : Host::Internal::GetBaseSettingsLayer();
 }
 
 void FullscreenUI::PopulatePostProcessingChain(SettingsInterface* si, const char* section)
@@ -4594,6 +5422,7 @@ void FullscreenUI::PopulatePostProcessingChain(SettingsInterface* si, const char
     psi.options = PostProcessing::Config::GetStageOptions(*si, section, i);
     s_postprocessing_stages.push_back(std::move(psi));
   }
+  s_postprocessing_stages_dirty = false;
 }
 
 enum
@@ -4607,22 +5436,54 @@ enum
 void FullscreenUI::DrawPostProcessingSettingsPage()
 {
   SettingsInterface* bsi = GetEditingSettingsInterface();
-  static constexpr const char* section = PostProcessing::Config::DISPLAY_CHAIN_SECTION;
+  const bool game_settings = IsEditingGameSettings(bsi);
+  const std::string serial = (game_settings && s_game_settings_entry) ? s_game_settings_entry->serial : std::string();
+  const char* section = s_postprocessing_chain_section;
+  const bool internal = section == PostProcessing::Config::INTERNAL_CHAIN_SECTION;
+
+  if (s_postprocessing_stages_dirty)
+    PopulatePostProcessingChain(bsi, section);
 
   BeginMenuButtons();
 
   MenuHeading(FSUI_CSTR("Controls"));
+  if (MenuButtonWithValue(FSUI_CSTR("Shader Chain"), FSUI_CSTR("Selects the display or internal rendering shader chain."),
+                          internal ? FSUI_CSTR("Internal") : FSUI_CSTR("Display")))
+  {
+    ImGuiFullscreen::ChoiceDialogOptions options;
+    options.emplace_back(FSUI_CSTR("Display"), !internal);
+    options.emplace_back(FSUI_CSTR("Internal"), internal);
+    OpenChoiceDialog(FSUI_CSTR("Shader Chain"), false, std::move(options),
+                     [game_settings, serial, section](s32 index, const std::string&, bool) {
+                       if (index < 0 || index > 1)
+                         return;
+
+                       auto lock = Host::GetSettingsLock();
+                       if (GetPostProcessingSettingsInterface(game_settings, serial, section))
+                       {
+                         s_postprocessing_chain_section = index == 0 ? PostProcessing::Config::DISPLAY_CHAIN_SECTION :
+                                                                       PostProcessing::Config::INTERNAL_CHAIN_SECTION;
+                         s_postprocessing_stages.clear();
+                         s_postprocessing_stages_dirty = true;
+                       }
+                       CloseChoiceDialog();
+                     });
+  }
 
   DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_MAGIC, "Enable Post Processing"),
-                    FSUI_CSTR("If not enabled, the current post processing chain will be ignored."), "PostProcessing",
-                    "Enabled", false);
+                    game_settings ?
+                      FSUI_CSTR("Use Global Setting uses the entire global chain. Enable to use this game's own chain.") :
+                      FSUI_CSTR("If not enabled, the current post processing chain will be ignored."),
+                    section, "Enabled", false);
 
+  const bool editing_running_game = System::IsValid() && (!game_settings || System::GetGameSerial() == serial);
   if (MenuButton(FSUI_ICONSTR(ICON_FA_SEARCH, "Reload Shaders"),
                  FSUI_CSTR("Reloads the shaders from disk, applying any changes."),
-                 bsi->GetBoolValue("PostProcessing", "Enabled", false)))
+                 editing_running_game && !s_postprocessing_stages.empty()))
   {
-    if (System::IsValid() && PostProcessing::ReloadShaders())
-      ShowToast(std::string(), FSUI_STR("Post-processing shaders reloaded."));
+    PopulatePostProcessingChain(bsi, section);
+    // ReloadShaders acquires the settings lock itself. Defer until Render releases the settings lock.
+    s_postprocessing_reload_serial = serial;
   }
 
   MenuHeading(FSUI_CSTR("Operations"));
@@ -4630,47 +5491,67 @@ void FullscreenUI::DrawPostProcessingSettingsPage()
   if (MenuButton(FSUI_ICONSTR(ICON_FA_PLUS, "Add Shader"), FSUI_CSTR("Adds a new shader to the chain.")))
   {
     std::vector<std::pair<std::string, std::string>> shaders = PostProcessing::GetAvailableShaderNames();
-    ImGuiFullscreen::ChoiceDialogOptions options;
-    options.reserve(shaders.size());
-    for (auto& [display_name, name] : shaders)
-      options.emplace_back(std::move(display_name), false);
+    if (shaders.empty())
+    {
+      ShowToast(std::string(), FSUI_STR("No shaders available."));
+    }
+    else
+    {
+      ImGuiFullscreen::ChoiceDialogOptions options;
+      options.reserve(shaders.size());
+      for (auto& [display_name, name] : shaders)
+        options.emplace_back(std::move(display_name), false);
 
-    OpenChoiceDialog(FSUI_ICONSTR(ICON_FA_PLUS, "Add Shader"), false, std::move(options),
-                     [shaders = std::move(shaders)](s32 index, const std::string& title, bool checked) {
-                       if (index < 0 || static_cast<u32>(index) >= shaders.size())
-                         return;
+      OpenChoiceDialog(FSUI_ICONSTR(ICON_FA_PLUS, "Add Shader"), false, std::move(options),
+                       [game_settings, serial, section, shaders = std::move(shaders)]
+                       (s32 index, const std::string& title, bool checked) {
+                         if (index < 0 || static_cast<u32>(index) >= shaders.size())
+                           return;
 
-                       const std::string& shader_name = shaders[index].second;
-                       SettingsInterface* bsi = GetEditingSettingsInterface();
-                       Error error;
-                       if (PostProcessing::Config::AddStage(*bsi, section, shader_name, &error))
-                       {
-                         ShowToast(std::string(), fmt::format(FSUI_FSTR("Shader {} added as stage {}."), title,
-                                                              PostProcessing::Config::GetStageCount(*bsi, section)));
-                         PopulatePostProcessingChain(bsi, section);
-                         SetSettingsChanged(bsi);
-                       }
-                       else
-                       {
-                         ShowToast(std::string(),
-                                   fmt::format(FSUI_FSTR("Failed to load shader {}. It may be invalid.\nError was:"),
-                                               title, error.GetDescription()));
-                       }
+                         auto lock = Host::GetSettingsLock();
+                         SettingsInterface* bsi = GetPostProcessingSettingsInterface(game_settings, serial, section);
+                         if (!bsi)
+                         {
+                           CloseChoiceDialog();
+                           return;
+                         }
 
-                       CloseChoiceDialog();
-                     });
+                         const std::string& shader_name = shaders[index].second;
+                         Error error;
+                         if (PostProcessing::Config::AddStage(*bsi, section, shader_name, &error))
+                         {
+                           ShowToast(std::string(), fmt::format(FSUI_FSTR("Shader {} added as stage {}."), title,
+                                                                PostProcessing::Config::GetStageCount(*bsi, section)));
+                           PopulatePostProcessingChain(bsi, section);
+                           SetSettingsChanged(bsi);
+                         }
+                         else
+                         {
+                           ShowToast(std::string(),
+                                     fmt::format(FSUI_FSTR("Failed to load shader {}: {}"),
+                                                 title, error.GetDescription()));
+                         }
+
+                         CloseChoiceDialog();
+                       });
+    }
   }
 
-  if (MenuButton(FSUI_ICONSTR(ICON_FA_TIMES, "Clear Shaders"), FSUI_CSTR("Clears a shader from the chain.")))
+  if (MenuButton(FSUI_ICONSTR(ICON_FA_TIMES, "Clear Shaders"), FSUI_CSTR("Clears all shaders from the current chain."),
+                 !s_postprocessing_stages.empty()))
   {
     OpenConfirmMessageDialog(
       FSUI_ICONSTR(ICON_FA_TIMES, "Clear Shaders"),
       FSUI_CSTR("Are you sure you want to clear the current post-processing chain? All configuration will be lost."),
-      [](bool confirmed) {
+      [game_settings, serial, section](bool confirmed) {
         if (!confirmed)
           return;
 
-        SettingsInterface* bsi = GetEditingSettingsInterface();
+        auto lock = Host::GetSettingsLock();
+        SettingsInterface* bsi = GetPostProcessingSettingsInterface(game_settings, serial, section);
+        if (!bsi)
+          return;
+
         PostProcessing::Config::ClearStages(*bsi, section);
         PopulatePostProcessingChain(bsi, section);
         SetSettingsChanged(bsi);
@@ -4683,6 +5564,8 @@ void FullscreenUI::DrawPostProcessingSettingsPage()
 
   SmallString str;
   SmallString tstr;
+  ImGui::PushID(section);
+  ImGui::PushID(game_settings ? serial.c_str() : "global");
   for (u32 stage_index = 0; stage_index < static_cast<u32>(s_postprocessing_stages.size()); stage_index++)
   {
     PostProcessingStageInfo& si = s_postprocessing_stages[stage_index];
@@ -4712,17 +5595,70 @@ void FullscreenUI::DrawPostProcessingSettingsPage()
       postprocessing_action_index = stage_index;
     }
 
+    if (MenuButton(FSUI_CSTR("Restore Shader Defaults"), FSUI_CSTR("Resets the settings for this shader."),
+                   !si.options.empty()))
+    {
+      for (PostProcessing::ShaderOption& option : si.options)
+      {
+        PostProcessing::Config::UnsetStageOption(*bsi, section, stage_index, option);
+        option.value = option.default_value;
+      }
+      SetSettingsChanged(bsi);
+    }
+
     for (PostProcessing::ShaderOption& opt : si.options)
     {
       if (opt.ui_name.empty())
         continue;
+
+      if (opt.type == PostProcessing::ShaderOption::Type::Int && !opt.choice_options.empty())
+      {
+        tstr.format("{}##{}", opt.ui_name, opt.name);
+        const s32 selected = opt.value[0].int_value;
+        const char* value = (selected >= 0 && static_cast<size_t>(selected) < opt.choice_options.size()) ?
+                              opt.choice_options[selected].c_str() : FSUI_CSTR("Unknown");
+        if (MenuButtonWithValue(tstr, opt.tooltip.empty() ? nullptr : opt.tooltip.c_str(), value))
+        {
+          ImGuiFullscreen::ChoiceDialogOptions options;
+          for (size_t i = 0; i < opt.choice_options.size(); i++)
+            options.emplace_back(opt.choice_options[i], static_cast<s32>(i) == selected);
+
+          OpenChoiceDialog(
+            opt.ui_name.c_str(), false, std::move(options),
+            [game_settings, serial, section, stage_index, shader_name = si.name,
+             option_name = opt.name](s32 index, const std::string&, bool) {
+              if (index < 0)
+                return;
+
+              auto lock = Host::GetSettingsLock();
+              SettingsInterface* bsi = GetPostProcessingSettingsInterface(game_settings, serial, section);
+              if (bsi && !s_postprocessing_stages_dirty && stage_index < s_postprocessing_stages.size())
+              {
+                PostProcessingStageInfo& stage = s_postprocessing_stages[stage_index];
+                if (stage.name == shader_name)
+                {
+                  const auto it = std::find_if(stage.options.begin(), stage.options.end(),
+                                               [&option_name](const auto& option) { return option.name == option_name; });
+                  if (it != stage.options.end() && static_cast<size_t>(index) < it->choice_options.size())
+                  {
+                    it->value[0].int_value = index;
+                    PostProcessing::Config::SetStageOption(*bsi, section, stage_index, *it);
+                    SetSettingsChanged(bsi);
+                  }
+                }
+              }
+              CloseChoiceDialog();
+            });
+        }
+        continue;
+      }
 
       switch (opt.type)
       {
         case PostProcessing::ShaderOption::Type::Bool:
         {
           bool value = (opt.value[0].int_value != 0);
-          tstr.format(ICON_FA_COGS "{}", opt.ui_name);
+          tstr.format(ICON_FA_COGS "{}##{}", opt.ui_name, opt.name);
           if (ToggleButton(tstr,
                            (opt.default_value[0].int_value != 0) ? FSUI_CSTR("Default: Enabled") :
                                                                    FSUI_CSTR("Default: Disabled"),
@@ -4736,113 +5672,28 @@ void FullscreenUI::DrawPostProcessingSettingsPage()
         break;
 
         case PostProcessing::ShaderOption::Type::Float:
-        {
-          tstr.format(ICON_FA_RULER_VERTICAL "{}##{}", opt.ui_name, opt.name);
-          str.format(FSUI_FSTR("Value: {} | Default: {} | Minimum: {} | Maximum: {}"), opt.value[0].float_value,
-                     opt.default_value[0].float_value, opt.min_value[0].float_value, opt.max_value[0].float_value);
-          if (MenuButton(tstr, str))
-            ImGui::OpenPopup(tstr);
-
-          ImGui::SetNextWindowSize(LayoutScale(500.0f, 190.0f));
-          ImGui::SetNextWindowPos(ImGui::GetIO().DisplaySize * 0.5f, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-
-          ImGui::PushFont(g_large_font);
-          ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, LayoutScale(10.0f));
-          ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, LayoutScale(ImGuiFullscreen::LAYOUT_MENU_BUTTON_X_PADDING,
-                                                                      ImGuiFullscreen::LAYOUT_MENU_BUTTON_Y_PADDING));
-          ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, LayoutScale(20.0f, 20.0f));
-
-          bool is_open = true;
-          if (ImGui::BeginPopupModal(tstr, &is_open,
-                                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove))
-          {
-            BeginMenuButtons();
-
-            const float end = ImGui::GetCurrentWindow()->WorkRect.GetWidth();
-
-#if 0
-            for (u32 i = 0; i < opt.vector_size; i++)
-            {
-              static constexpr const char* components[] = { "X", "Y", "Z", "W" };
-              if (opt.vector_size == 1)
-                tstr.Assign("##value");
-              else
-                tstr.Fmt("{}##value{}", components[i], i);
-
-              ImGui::SetNextItemWidth(end);
-              if (ImGui::SliderFloat(tstr, &opt.value[i].float_value, opt.min_value[i].float_value,
-                opt.max_value[i].float_value, "%f", ImGuiSliderFlags_NoInput))
-              {
-                SavePostProcessingChain();
-              }
-            }
-#else
-            ImGui::SetNextItemWidth(end);
-
-            bool changed = false;
-            switch (opt.vector_size)
-            {
-              case 1:
-              {
-                changed = ImGui::SliderFloat("##value", &opt.value[0].float_value, opt.min_value[0].float_value,
-                                             opt.max_value[0].float_value);
-              }
-              break;
-
-              case 2:
-              {
-                changed = ImGui::SliderFloat2("##value", &opt.value[0].float_value, opt.min_value[0].float_value,
-                                              opt.max_value[0].float_value);
-              }
-              break;
-
-              case 3:
-              {
-                changed = ImGui::SliderFloat3("##value", &opt.value[0].float_value, opt.min_value[0].float_value,
-                                              opt.max_value[0].float_value);
-              }
-              break;
-
-              case 4:
-              {
-                changed = ImGui::SliderFloat4("##value", &opt.value[0].float_value, opt.min_value[0].float_value,
-                                              opt.max_value[0].float_value);
-              }
-              break;
-            }
-
-            if (changed)
-            {
-              PostProcessing::Config::SetStageOption(*bsi, section, stage_index, opt);
-              SetSettingsChanged(bsi);
-            }
-#endif
-
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + LayoutScale(10.0f));
-            if (MenuButtonWithoutSummary(FSUI_CSTR("OK"), true, LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY, g_large_font,
-                                         ImVec2(0.5f, 0.0f)))
-            {
-              ImGui::CloseCurrentPopup();
-            }
-            EndMenuButtons();
-
-            ImGui::EndPopup();
-          }
-
-          ImGui::PopStyleVar(3);
-          ImGui::PopFont();
-        }
-        break;
-
         case PostProcessing::ShaderOption::Type::Int:
         {
+          const bool is_float = opt.type == PostProcessing::ShaderOption::Type::Float;
+          const u32 component_count = std::min<u32>(opt.vector_size, PostProcessing::ShaderOption::MAX_VECTOR_COMPONENTS);
+          if (component_count == 0)
+            break;
+
           tstr.format(ICON_FA_RULER_VERTICAL "{}##{}", opt.ui_name, opt.name);
-          str.format(FSUI_FSTR("Value: {} | Default: {} | Minimum: {} | Maximum: {}"), opt.value[0].int_value,
-                     opt.default_value[0].int_value, opt.min_value[0].int_value, opt.max_value[0].int_value);
+          if (is_float)
+          {
+            str.format(FSUI_FSTR("Value: {} | Default: {} | Minimum: {} | Maximum: {}"), opt.value[0].float_value,
+                       opt.default_value[0].float_value, opt.min_value[0].float_value, opt.max_value[0].float_value);
+          }
+          else
+          {
+            str.format(FSUI_FSTR("Value: {} | Default: {} | Minimum: {} | Maximum: {}"), opt.value[0].int_value,
+                       opt.default_value[0].int_value, opt.min_value[0].int_value, opt.max_value[0].int_value);
+          }
           if (MenuButton(tstr, str))
             ImGui::OpenPopup(tstr);
 
-          ImGui::SetNextWindowSize(LayoutScale(500.0f, 190.0f));
+          ImGui::SetNextWindowSize(LayoutScale(500.0f, 190.0f + (component_count - 1) * 48.0f));
           ImGui::SetNextWindowPos(ImGui::GetIO().DisplaySize * 0.5f, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 
           ImGui::PushFont(g_large_font);
@@ -4857,56 +5708,25 @@ void FullscreenUI::DrawPostProcessingSettingsPage()
           {
             BeginMenuButtons();
 
+            static constexpr const char* components[] = {"R", "G", "B", "A"};
             const float end = ImGui::GetCurrentWindow()->WorkRect.GetWidth();
-
-#if 0
-            for (u32 i = 0; i < opt.vector_size; i++)
-            {
-              static constexpr const char* components[] = { "X", "Y", "Z", "W" };
-              if (opt.vector_size == 1)
-                tstr.Assign("##value");
-              else
-                tstr.Fmt("{}##value{}", components[i], i);
-
-              ImGui::SetNextItemWidth(end);
-              if (ImGui::SliderInt(tstr, &opt.value[i].int_value, opt.min_value[i].int_value,
-                opt.max_value[i].int_value, "%d", ImGuiSliderFlags_NoInput))
-              {
-                SavePostProcessingChain();
-              }
-            }
-#else
             bool changed = false;
-            ImGui::SetNextItemWidth(end);
-            switch (opt.vector_size)
+            for (u32 i = 0; i < component_count; i++)
             {
-              case 1:
+              ImGui::PushID(static_cast<int>(i));
+              const char* label = component_count == 1 ? "##value" : components[i];
+              ImGui::SetNextItemWidth(component_count == 1 ? end : end - LayoutScale(30.0f));
+              if (is_float)
               {
-                changed = ImGui::SliderInt("##value", &opt.value[0].int_value, opt.min_value[0].int_value,
-                                           opt.max_value[0].int_value);
+                changed |= ImGui::SliderFloat(label, &opt.value[i].float_value, opt.min_value[i].float_value,
+                                              opt.max_value[i].float_value);
               }
-              break;
-
-              case 2:
+              else
               {
-                changed = ImGui::SliderInt2("##value", &opt.value[0].int_value, opt.min_value[0].int_value,
-                                            opt.max_value[0].int_value);
+                changed |= ImGui::SliderInt(label, &opt.value[i].int_value, opt.min_value[i].int_value,
+                                            opt.max_value[i].int_value);
               }
-              break;
-
-              case 3:
-              {
-                changed = ImGui::SliderInt3("##value", &opt.value[0].int_value, opt.min_value[0].int_value,
-                                            opt.max_value[0].int_value);
-              }
-              break;
-
-              case 4:
-              {
-                changed = ImGui::SliderInt4("##value", &opt.value[0].int_value, opt.min_value[0].int_value,
-                                            opt.max_value[0].int_value);
-              }
-              break;
+              ImGui::PopID();
             }
 
             if (changed)
@@ -4914,7 +5734,6 @@ void FullscreenUI::DrawPostProcessingSettingsPage()
               PostProcessing::Config::SetStageOption(*bsi, section, stage_index, opt);
               SetSettingsChanged(bsi);
             }
-#endif
 
             ImGui::SetCursorPosY(ImGui::GetCursorPosY() + LayoutScale(10.0f));
             if (MenuButtonWithoutSummary(FSUI_CSTR("OK"), true, LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY, g_large_font,
@@ -4939,6 +5758,8 @@ void FullscreenUI::DrawPostProcessingSettingsPage()
 
     ImGui::PopID();
   }
+  ImGui::PopID();
+  ImGui::PopID();
 
   switch (postprocessing_action)
   {
@@ -4979,14 +5800,14 @@ void FullscreenUI::DrawAudioSettingsPage()
 
   BeginMenuButtons();
 
-  MenuHeading(FSUI_CSTR("Audio Control"));
+  MenuHeading(IsEditingGameSettings(bsi) ? FSUI_CSTR("Game Audio") : FSUI_CSTR("Audio Control"));
 
   DrawIntRangeSetting(bsi, FSUI_CSTR("Output Volume"),
                       FSUI_CSTR("Controls the volume of the audio played on the host."), "Audio", "OutputVolume", 100,
                       0, 200, "%d%%");
   DrawIntRangeSetting(bsi, FSUI_CSTR("Fast Forward Volume"),
                       FSUI_CSTR("Controls the volume of the audio played on the host when fast forwarding."), "Audio",
-                      "FastForwardVolume", 200, 0, 100, "%d%%");
+                      "FastForwardVolume", 100, 0, 200, "%d%%");
   DrawIntRangeSetting(
     bsi, FSUI_CSTR("Arcade Gain Adjustment"),
     FSUI_CSTR("Adjusts arcade playback level relative to ArcadeDuck's cabinet-normalized default. 0 dB is the "
@@ -4995,6 +5816,12 @@ void FullscreenUI::DrawAudioSettingsPage()
   DrawToggleSetting(bsi, FSUI_CSTR("Mute All Sound"),
                     FSUI_CSTR("Prevents the emulator from producing any audible sound."), "Audio", "OutputMuted",
                     false);
+
+  if (IsEditingGameSettings(bsi))
+  {
+    EndMenuButtons();
+    return;
+  }
 
   MenuHeading(FSUI_CSTR("Backend Settings"));
 
@@ -5352,7 +6179,7 @@ void FullscreenUI::DrawPauseMenu()
   {
     static constexpr u32 submenu_item_count[] = {
       10, // None
-      5,  // Exit
+      5, // Exit
       3,  // Achievements
     };
 
@@ -5415,8 +6242,19 @@ void FullscreenUI::DrawPauseMenu()
           ClosePauseMenu();
         }
 
-        if (ActiveButton(FSUI_ICONSTR(ICON_FA_SLIDERS_H, "Settings"), false))
-          SwitchToSettings();
+        if (ActiveButton(FSUI_ICONSTR(ICON_FA_VIDEO, "Toggle Media Capture"), false, has_game))
+        {
+          ClosePauseMenu();
+          Host::RunOnCPUThread([]() {
+            if (!System::IsValid())
+              return;
+
+            if (System::GetMediaCapture())
+              System::StopMediaCapture();
+            else
+              System::StartMediaCapture();
+          });
+        }
 
         if (ActiveButton(FSUI_ICONSTR(ICON_FA_POWER_OFF, "Power Off Arcade Set"), false))
         {
@@ -5663,26 +6501,22 @@ void FullscreenUI::DoSaveNamedState()
                         });
 }
 
-bool FullscreenUI::OpenLoadStateSelectorForGame(const std::string& game_path)
+bool FullscreenUI::OpenLoadStateSelectorForGame(const GameList::Entry* entry)
 {
-  auto lock = GameList::GetLock();
-  const GameList::Entry* entry = GameList::GetEntryForPath(game_path);
-  if (entry)
+  if (!ArcadeGameSupportsSaveStates(GetArcadeGameForEntry(entry)))
   {
-    if (!ArcadeGameSupportsSaveStates(GetArcadeGameForEntry(entry)))
-    {
-      ShowToast({}, System::GetSaveStateUnsupportedMessage());
-      return false;
-    }
+    ShowToast({}, System::GetSaveStateUnsupportedMessage());
+    return false;
+  }
 
-    s_save_state_selector_loading = true;
-    if (PopulateSaveStateListEntries(entry->title, entry->serial) > 0)
-    {
-      s_save_state_selector_open = true;
-      s_save_state_selector_resuming = false;
-      s_save_state_selector_game_path = game_path;
-      return true;
-    }
+  s_save_state_selector_loading = true;
+  if (PopulateSaveStateListEntries(entry->title, entry->serial) > 0)
+  {
+    s_save_state_selector_open = true;
+    s_save_state_selector_resuming = false;
+    s_save_state_selector_game_path = entry->path;
+    s_save_state_selector_game_id = entry->serial;
+    return true;
   }
 
   ShowToast({}, FSUI_STR("No save states found."), 5.0f);
@@ -5698,6 +6532,7 @@ bool FullscreenUI::OpenSaveStateSelector(bool is_loading)
   }
 
   s_save_state_selector_game_path = {};
+  s_save_state_selector_game_id = {};
   s_save_state_selector_loading = is_loading;
   s_save_state_selector_resuming = false;
   if (PopulateSaveStateListEntries(System::GetGameTitle(), System::GetGameSerial()) > 0)
@@ -5721,6 +6556,7 @@ void FullscreenUI::CloseSaveStateSelector()
   s_save_state_selector_loading = false;
   s_save_state_selector_resuming = false;
   s_save_state_selector_game_path = {};
+  s_save_state_selector_game_id = {};
 }
 
 void FullscreenUI::DrawSaveStateSelector(bool is_loading)
@@ -6072,6 +6908,7 @@ bool FullscreenUI::OpenLoadStateSelectorForGameResume(const GameList::Entry* ent
   CloseSaveStateSelector();
   s_save_state_selector_slots.push_back(std::move(slentry));
   s_save_state_selector_game_path = entry->path;
+  s_save_state_selector_game_id = entry->serial;
   s_save_state_selector_loading = true;
   s_save_state_selector_open = true;
   s_save_state_selector_resuming = true;
@@ -6117,13 +6954,13 @@ void FullscreenUI::DrawResumeStateSelector()
 
     if (ActiveButton(FSUI_ICONSTR(ICON_FA_PLAY, "Load State"), false))
     {
-      DoStartPath(s_save_state_selector_game_path, std::move(entry.path));
+      DoStartPath(s_save_state_selector_game_path, std::move(entry.path), s_save_state_selector_game_id);
       is_open = false;
     }
 
     if (ActiveButton(FSUI_ICONSTR(ICON_FA_LIGHTBULB, "Clean Boot"), false))
     {
-      DoStartPath(s_save_state_selector_game_path);
+      DoStartPath(s_save_state_selector_game_path, {}, s_save_state_selector_game_id);
       is_open = false;
     }
 
@@ -6131,7 +6968,7 @@ void FullscreenUI::DrawResumeStateSelector()
     {
       if (FileSystem::DeleteFile(entry.path.c_str()))
       {
-        DoStartPath(s_save_state_selector_game_path);
+        DoStartPath(s_save_state_selector_game_path, {}, s_save_state_selector_game_id);
         is_open = false;
       }
       else
@@ -6160,6 +6997,7 @@ void FullscreenUI::DrawResumeStateSelector()
     s_save_state_selector_loading = false;
     s_save_state_selector_resuming = false;
     s_save_state_selector_game_path = {};
+    s_save_state_selector_game_id = {};
   }
   else
   {
@@ -6169,7 +7007,8 @@ void FullscreenUI::DrawResumeStateSelector()
 
 void FullscreenUI::DoLoadState(std::string path)
 {
-  Host::RunOnCPUThread([boot_path = s_save_state_selector_game_path, path = std::move(path)]() {
+  Host::RunOnCPUThread([boot_path = s_save_state_selector_game_path, game_id = s_save_state_selector_game_id,
+                        path = std::move(path)]() {
     CloseSaveStateSelector();
 
     if (System::IsValid())
@@ -6198,7 +7037,7 @@ void FullscreenUI::DoLoadState(std::string path)
     }
     else
     {
-      DoStartPath(std::move(boot_path), std::move(path));
+      DoStartPath(std::move(boot_path), std::move(path), std::move(game_id));
     }
   });
 }
@@ -6788,8 +7627,9 @@ void FullscreenUI::HandleGameListActivate(const GameList::Entry* entry)
     return;
   }
 
-  if (!OpenLoadStateSelectorForGameResume(entry))
-    DoStartPath(entry->path, {}, entry->serial);
+  const GameList::Entry resolved = GameList::ResolveDefaultVersion(*entry);
+  if (!OpenLoadStateSelectorForGameResume(&resolved))
+    DoStartPath(resolved.path, {}, resolved.serial);
 }
 
 void FullscreenUI::HandleGameListOptions(const GameList::Entry* entry)
@@ -6797,7 +7637,8 @@ void FullscreenUI::HandleGameListOptions(const GameList::Entry* entry)
   const Arcade::Database::GameDefinition* game = GetArcadeGameForEntry(entry);
   if (!game)
     return;
-  const bool supports_save_states = ArcadeGameSupportsSaveStates(game);
+  const GameList::Entry resolved = GameList::ResolveDefaultVersion(*entry);
+  const bool supports_save_states = ArcadeGameSupportsSaveStates(GetArcadeGameForEntry(&resolved));
 
   struct CloneLaunchOption
   {
@@ -6806,27 +7647,27 @@ void FullscreenUI::HandleGameListOptions(const GameList::Entry* entry)
   };
 
   std::vector<CloneLaunchOption> clone_launch_options;
+  const std::string start_label =
+    resolved.serial == entry->serial ? std::string(FSUI_ICONSTR(ICON_FA_PLAY_CIRCLE, "Start Arcade Set")) :
+                                      fmt::format("{} {}", ICON_FA_PLAY_CIRCLE,
+                                                  fmt::format(FSUI_FSTR("Start Arcade Set ({})"), resolved.serial));
   ImGuiFullscreen::ChoiceDialogOptions options = {
     {FSUI_ICONSTR(ICON_FA_WRENCH, "Set Properties"), false},
     {FSUI_ICONSTR(ICON_FA_FOLDER_OPEN, "Open Containing Directory"), false},
     {FSUI_ICONSTR(ICON_FA_PLAY, "Resume Arcade Set"), false},
     {FSUI_ICONSTR(ICON_FA_UNDO, "Load State"), false},
-    {FSUI_ICONSTR(ICON_FA_PLAY_CIRCLE, "Start Arcade Set"), false},
+    {start_label, false},
   };
 
+  const std::string default_version =
+    game->parent.empty() ? GameList::GetDefaultVersionForPath(entry->path) : std::string();
   const Arcade::Database::SystemDefinition* const system = Arcade::Database::GetSystem(game->system_id);
   if (game->parent.empty() && system && Arcade::MachineHandlerSupportsSplitMergedSets(system->machine_handler))
   {
     for (const Arcade::Database::GameDefinition* const clone : Arcade::Database::GetClones(game->id))
     {
-      const bool is_gnet = system->machine_handler == "taito_gnet";
-      std::string clone_path = is_gnet ? GameList::GetGNetGamePath(clone->id) : entry->path;
+      std::string clone_path = GameList::GetCloneLaunchPath(*entry, clone->id);
       if (clone_path.empty())
-        continue;
-
-      const auto search_scope = is_gnet ? Arcade::Database::ROMArchiveSearchScope::AllDirectories :
-                                          Arcade::Database::ROMArchiveSearchScope::SameDirectory;
-      if (Arcade::Database::IsArchivePath(clone_path) && !Arcade::CanResolveGameROMs(clone_path, *clone, search_scope))
         continue;
 
       std::string label = clone->title;
@@ -6837,8 +7678,26 @@ void FullscreenUI::HandleGameListOptions(const GameList::Entry* entry)
       label.append(fmt::format(" [{}]", clone->id));
       options.emplace_back(fmt::format("{} Start Clone: {}", ICON_FA_PLAY_CIRCLE, label), false);
       options.emplace_back(fmt::format("{} Clone Properties: {}", ICON_FA_WRENCH, label), false);
+      options.emplace_back(
+        fmt::format("{} {}", ICON_FA_PLAY_CIRCLE, fmt::format(FSUI_FSTR("Set Default Version: {}"), label)),
+        clone->id == default_version);
       clone_launch_options.push_back({std::move(clone_path), clone->id});
     }
+  }
+
+  const s32 clone_options_end = static_cast<s32>(options.size());
+  s32 default_parent_index = -1;
+  s32 start_parent_index = -1;
+  if (!clone_launch_options.empty() || !default_version.empty())
+  {
+    default_parent_index = static_cast<s32>(options.size());
+    options.emplace_back(FSUI_ICONSTR(ICON_FA_PLAY_CIRCLE, "Set Default Version: Parent Version"),
+                         default_version.empty());
+  }
+  if (!default_version.empty())
+  {
+    start_parent_index = static_cast<s32>(options.size());
+    options.emplace_back(FSUI_ICONSTR(ICON_FA_PLAY_CIRCLE, "Start Parent Version"), false);
   }
 
   const s32 reset_play_time_index = static_cast<s32>(options.size());
@@ -6848,9 +7707,11 @@ void FullscreenUI::HandleGameListOptions(const GameList::Entry* entry)
 
   OpenChoiceDialog(
     game->title.c_str(), false, std::move(options),
-    [entry_path = entry->path, set_name = game->id, supports_save_states,
-     clone_launch_options = std::move(clone_launch_options), reset_play_time_index,
-     close_menu_index](s32 index, const std::string&, bool) mutable {
+    [entry_path = entry->path, set_name = game->id, resolved, supports_save_states,
+     clone_launch_options = std::move(clone_launch_options), clone_options_end, default_parent_index,
+     start_parent_index, reset_play_time_index, close_menu_index](s32 index, const std::string&, bool) mutable {
+      if (index < 0)
+        return;
       switch (index)
       {
         case 0:
@@ -6861,25 +7722,36 @@ void FullscreenUI::HandleGameListOptions(const GameList::Entry* entry)
           break;
         case 2:
           if (supports_save_states)
-            DoStartPath(entry_path, System::GetGameSaveStateFileName(set_name, -1), set_name);
+            DoStartPath(resolved.path, System::GetGameSaveStateFileName(resolved.serial, -1), resolved.serial);
           else
             ShowToast({}, System::GetSaveStateUnsupportedMessage());
           break;
         case 3:
-          OpenLoadStateSelectorForGame(entry_path);
+          OpenLoadStateSelectorForGame(&resolved);
           break;
         case 4:
-          DoStartPath(entry_path, {}, set_name);
+          DoStartPath(resolved.path, {}, resolved.serial);
           break;
         default:
-          if (index >= 5 && index < reset_play_time_index)
+          if (index >= 5 && index < clone_options_end)
           {
             const size_t clone_option = static_cast<size_t>(index - 5);
-            CloneLaunchOption& clone = clone_launch_options[clone_option / 2];
-            if ((clone_option % 2) == 0)
+            CloneLaunchOption& clone = clone_launch_options[clone_option / 3];
+            if ((clone_option % 3) == 0)
               DoStartPath(std::move(clone.path), {}, std::move(clone.game_id));
-            else
+            else if ((clone_option % 3) == 1)
               SwitchToGameSettingsForSet(clone.game_id, clone.path);
+            else if (!GameList::SaveDefaultVersionForPath(entry_path, clone.game_id))
+              ShowToast({}, FSUI_CSTR("Failed to save default version."));
+          }
+          else if (index == default_parent_index)
+          {
+            if (!GameList::SaveDefaultVersionForPath(entry_path, {}))
+              ShowToast({}, FSUI_CSTR("Failed to save default version."));
+          }
+          else if (index == start_parent_index)
+          {
+            DoStartPath(entry_path, {}, set_name);
           }
           else if (index == reset_play_time_index)
           {
@@ -7418,6 +8290,7 @@ TRANSLATE_NOOP("FullscreenUI", "Disable All Enhancements");
 TRANSLATE_NOOP("FullscreenUI", "Disable Interlacing");
 TRANSLATE_NOOP("FullscreenUI", "Disable Mailbox Presentation");
 TRANSLATE_NOOP("FullscreenUI", "Disable Subdirectory Scanning");
+TRANSLATE_NOOP("FullscreenUI", "Disable Window Resizing");
 TRANSLATE_NOOP("FullscreenUI", "Disable on 2D Polygons");
 TRANSLATE_NOOP("FullscreenUI", "Disabled");
 TRANSLATE_NOOP("FullscreenUI", "Disables low-latency mailbox presentation and uses a fallback presentation path. This can increase latency or worsen frame pacing. Leave disabled unless required by a specific GPU driver or display.");
@@ -7494,6 +8367,7 @@ TRANSLATE_NOOP("FullscreenUI", "Fullscreen Resolution");
 TRANSLATE_NOOP("FullscreenUI", "GPU Adapter");
 TRANSLATE_NOOP("FullscreenUI", "GPU Renderer");
 TRANSLATE_NOOP("FullscreenUI", "GPU adapter will be applied after restarting.");
+TRANSLATE_NOOP("FullscreenUI", "Game Audio");
 TRANSLATE_NOOP("FullscreenUI", "Game Grid");
 TRANSLATE_NOOP("FullscreenUI", "Game List");
 TRANSLATE_NOOP("FullscreenUI", "Game Quick Save");
@@ -7517,6 +8391,8 @@ TRANSLATE_NOOP("FullscreenUI", "Hardware");
 TRANSLATE_NOOP("FullscreenUI", "Hardware copied to clipboard.");
 TRANSLATE_NOOP("FullscreenUI", "Hardware: %s");
 TRANSLATE_NOOP("FullscreenUI", "Hide Cursor In Fullscreen");
+TRANSLATE_NOOP("FullscreenUI", "Hide Main Window When Running");
+TRANSLATE_NOOP("FullscreenUI", "Hides the main window when the game is running in a separate window.");
 TRANSLATE_NOOP("FullscreenUI", "Hides the mouse pointer/cursor when the emulator is in fullscreen mode.");
 TRANSLATE_NOOP("FullscreenUI", "Host IPv4 Address");
 TRANSLATE_NOOP("FullscreenUI", "Hotkeys");
@@ -7642,6 +8518,7 @@ TRANSLATE_NOOP("FullscreenUI", "Power Off Without Saving");
 TRANSLATE_NOOP("FullscreenUI", "Preload Replacement Textures");
 TRANSLATE_NOOP("FullscreenUI", "Presents frames on a background thread when fast forwarding or vsync is disabled.");
 TRANSLATE_NOOP("FullscreenUI", "Preserve Projection Precision");
+TRANSLATE_NOOP("FullscreenUI", "Prevents resizing the game window.");
 TRANSLATE_NOOP("FullscreenUI", "Prevents the emulator from producing any audible sound.");
 TRANSLATE_NOOP("FullscreenUI", "Prevents the screen saver from activating and the host from sleeping while emulation is running.");
 TRANSLATE_NOOP("FullscreenUI", "Processes rendering work on a separate thread. It is recommended and enabled by default because it generally improves performance without changing emulation behavior.");
@@ -7665,7 +8542,9 @@ TRANSLATE_NOOP("FullscreenUI", "Remove From Chain");
 TRANSLATE_NOOP("FullscreenUI", "Remove From List");
 TRANSLATE_NOOP("FullscreenUI", "Removed stage {} ({}).");
 TRANSLATE_NOOP("FullscreenUI", "Removes this shader from the chain.");
+TRANSLATE_NOOP("FullscreenUI", "Render To Separate Window");
 TRANSLATE_NOOP("FullscreenUI", "Rendering");
+TRANSLATE_NOOP("FullscreenUI", "Renders the game in a separate window instead of the main window.");
 TRANSLATE_NOOP("FullscreenUI", "Replaces the original 15-bit color and dithering with higher-precision color. Leave disabled for hardware-accurate arcade presentation.");
 TRANSLATE_NOOP("FullscreenUI", "Replaces these arcade controls with a saved input profile.");
 TRANSLATE_NOOP("FullscreenUI", "Rescan All Games");
@@ -7686,15 +8565,18 @@ TRANSLATE_NOOP("FullscreenUI", "Rewind for {0} frames, lasting {1:.2f} seconds w
 TRANSLATE_NOOP("FullscreenUI", "Rewind is disabled because runahead is enabled. Runahead will significantly increase system requirements.");
 TRANSLATE_NOOP("FullscreenUI", "Rewind is not enabled. Please note that enabling rewind may significantly increase system requirements.");
 TRANSLATE_NOOP("FullscreenUI", "Rich presence inactive or unsupported.");
-TRANSLATE_NOOP("FullscreenUI", "Rotates the displayed arcade image. No Rotation is the default; choose another orientation only for games or cabinets mounted that way.");
+TRANSLATE_NOOP("FullscreenUI", "Rotates only vertical arcade games relative to their upright database orientation. Explicit per-game rotation takes priority.");
+TRANSLATE_NOOP("FullscreenUI", "Rotates the displayed arcade image. Arcade database defaults take priority over global rotation. Select an explicit per-game rotation to override the database and Vertical Rotation (TATE).");
 TRANSLATE_NOOP("FullscreenUI", "Round Upscaled Texture Coordinates");
 TRANSLATE_NOOP("FullscreenUI", "Runahead");
 TRANSLATE_NOOP("FullscreenUI", "Runahead/Rewind");
 TRANSLATE_NOOP("FullscreenUI", "Save Profile");
 TRANSLATE_NOOP("FullscreenUI", "Save Screenshot");
 TRANSLATE_NOOP("FullscreenUI", "Save State");
+TRANSLATE_NOOP("FullscreenUI", "Save State For Resume");
 TRANSLATE_NOOP("FullscreenUI", "Save States Directory");
 TRANSLATE_NOOP("FullscreenUI", "Saved {:%c}");
+TRANSLATE_NOOP("FullscreenUI", "Saves a resume state when shutting down a supported game.");
 TRANSLATE_NOOP("FullscreenUI", "Saves state periodically so you can rewind any mistakes while playing.");
 TRANSLATE_NOOP("FullscreenUI", "Scaled Dithering");
 TRANSLATE_NOOP("FullscreenUI", "Scales relative horizontal pointer movement.");
@@ -7813,6 +8695,7 @@ TRANSLATE_NOOP("FullscreenUI", "Title");
 TRANSLATE_NOOP("FullscreenUI", "Title copied to clipboard.");
 TRANSLATE_NOOP("FullscreenUI", "Toggle Fast Forward");
 TRANSLATE_NOOP("FullscreenUI", "Toggle Fullscreen");
+TRANSLATE_NOOP("FullscreenUI", "Toggle Media Capture");
 TRANSLATE_NOOP("FullscreenUI", "True Color Debanding");
 TRANSLATE_NOOP("FullscreenUI", "True Color Rendering");
 TRANSLATE_NOOP("FullscreenUI", "Turbo Speed");
@@ -7823,8 +8706,10 @@ TRANSLATE_NOOP("FullscreenUI", "Unknown");
 TRANSLATE_NOOP("FullscreenUI", "Unlimited");
 TRANSLATE_NOOP("FullscreenUI", "Use Blit Swap Chain");
 TRANSLATE_NOOP("FullscreenUI", "Use Debug GPU Device");
+TRANSLATE_NOOP("FullscreenUI", "Use Arcade Default");
 TRANSLATE_NOOP("FullscreenUI", "Use Global Setting");
 TRANSLATE_NOOP("FullscreenUI", "Use Global Settings");
+TRANSLATE_NOOP("FullscreenUI", "Vertical Rotation (TATE)");
 TRANSLATE_NOOP("FullscreenUI", "Use Light Theme");
 TRANSLATE_NOOP("FullscreenUI", "Use Old MDEC Routines");
 TRANSLATE_NOOP("FullscreenUI", "Use Software Renderer For Readbacks");
@@ -7854,5 +8739,117 @@ TRANSLATE_NOOP("FullscreenUI", "{:%H:%M}");
 TRANSLATE_NOOP("FullscreenUI", "{:%Y-%m-%d %H:%M:%S}");
 TRANSLATE_NOOP("FullscreenUI", "{} deleted.");
 TRANSLATE_NOOP("FullscreenUI", "{} does not exist.");
+TRANSLATE_NOOP("FullscreenUI", "6 Stage End");
+TRANSLATE_NOOP("FullscreenUI", "BIOS Service Mode (S551:2)");
+TRANSLATE_NOOP("FullscreenUI", "Bust-A-Move 2 COH-1002E DIP Switches");
+TRANSLATE_NOOP("FullscreenUI", "Cabinet Type (S551:1)");
+TRANSLATE_NOOP("FullscreenUI", "Coin Mechanism (2-player only)");
+TRANSLATE_NOOP("FullscreenUI", "Common");
+TRANSLATE_NOOP("FullscreenUI", "Crypt Killer GQ420 DIP Switches");
+TRANSLATE_NOOP("FullscreenUI", "DIP1 Test (SW2:1)");
+TRANSLATE_NOOP("FullscreenUI", "DIP2 Freeze (SW2:2)");
+TRANSLATE_NOOP("FullscreenUI", "Dedicated Cab");
+TRANSLATE_NOOP("FullscreenUI", "Enables the game software test mode.");
+TRANSLATE_NOOP("FullscreenUI", "Endless");
+TRANSLATE_NOOP("FullscreenUI", "English");
+TRANSLATE_NOOP("FullscreenUI", "Forces the ZN BIOS service/test configuration.");
+TRANSLATE_NOOP("FullscreenUI", "Game Test Mode (S551:3)");
+TRANSLATE_NOOP("FullscreenUI", "Game Test Mode (S551:4)");
+TRANSLATE_NOOP("FullscreenUI", "Generic cabinet support is unavailable for this game.");
+TRANSLATE_NOOP("FullscreenUI", "Independent");
+TRANSLATE_NOOP("FullscreenUI", "Japanese");
+TRANSLATE_NOOP("FullscreenUI", "Japanese (2)");
+TRANSLATE_NOOP("FullscreenUI", "Korean");
+TRANSLATE_NOOP("FullscreenUI", "Mirror");
+TRANSLATE_NOOP("FullscreenUI", "Mono");
+TRANSLATE_NOOP("FullscreenUI", "Namco System 11 DIP Switches");
+TRANSLATE_NOOP("FullscreenUI", "No");
+TRANSLATE_NOOP("FullscreenUI", "No physical DIP switch settings are available for this game.");
+TRANSLATE_NOOP("FullscreenUI", "Number of Players");
+TRANSLATE_NOOP("FullscreenUI", "Off");
+TRANSLATE_NOOP("FullscreenUI", "On");
+TRANSLATE_NOOP("FullscreenUI", "Physical DIP SW2:1. This is separate from the cabinet Test switch/hotkey.");
+TRANSLATE_NOOP("FullscreenUI", "Physical DIP SW2:2. Freezes game execution.");
+TRANSLATE_NOOP("FullscreenUI", "Physical DIP switch 1. Selects stereo or mono cabinet audio output.");
+TRANSLATE_NOOP("FullscreenUI", "Physical DIP switch 2. Selects normal or endless play.");
+TRANSLATE_NOOP("FullscreenUI", "Physical DIP switch 3. Enables the cabinet mirror configuration.");
+TRANSLATE_NOOP("FullscreenUI", "Physical DIP switch 4. Enables the cabinet woofer configuration.");
+TRANSLATE_NOOP("FullscreenUI", "Physical DIP switch 5. Selects a two-player or three-player cabinet.");
+TRANSLATE_NOOP("FullscreenUI", "Physical DIP switch 6. Selects common or independent coin mechanisms in two-player mode.");
+TRANSLATE_NOOP("FullscreenUI", "Physical motherboard region encoding.");
+TRANSLATE_NOOP("FullscreenUI", "Region (S551:3-4)");
+TRANSLATE_NOOP("FullscreenUI", "Restart the game after changing a DIP switch.");
+TRANSLATE_NOOP("FullscreenUI", "Save (S551:4)");
+TRANSLATE_NOOP("FullscreenUI", "Sony ZN Motherboard DIP Switches");
+TRANSLATE_NOOP("FullscreenUI", "Sound Output");
+TRANSLATE_NOOP("FullscreenUI", "Stage Set");
+TRANSLATE_NOOP("FullscreenUI", "Stereo");
+TRANSLATE_NOOP("FullscreenUI", "Video System COH-1002V DIP Switches");
+TRANSLATE_NOOP("FullscreenUI", "Woofer");
+TRANSLATE_NOOP("FullscreenUI", "Yes");
+TRANSLATE_NOOP("FullscreenUI", "Yes is the normal setting; No disables the game's save setting.");
+TRANSLATE_NOOP("FullscreenUI", "1x Native (Default)");
+TRANSLATE_NOOP("FullscreenUI", "Anti-Aliasing");
+TRANSLATE_NOOP("FullscreenUI", "Arcade Monitor Adjustment");
+TRANSLATE_NOOP("FullscreenUI", "Bottom Crop");
+TRANSLATE_NOOP("FullscreenUI", "Controls whether Vulkan uses exclusive fullscreen where supported.");
+TRANSLATE_NOOP("FullscreenUI", "Crops scanlines from the bottom edge of the arcade image.");
+TRANSLATE_NOOP("FullscreenUI", "Crops scanlines from the top edge of the arcade image.");
+TRANSLATE_NOOP("FullscreenUI", "Custom Aspect Ratio Denominator");
+TRANSLATE_NOOP("FullscreenUI", "Custom Aspect Ratio Numerator");
+TRANSLATE_NOOP("FullscreenUI", "Exclusive Fullscreen Control");
+TRANSLATE_NOOP("FullscreenUI", "Horizontal Position");
+TRANSLATE_NOOP("FullscreenUI", "Minimum Dumped VRAM Write Height");
+TRANSLATE_NOOP("FullscreenUI", "Minimum Dumped VRAM Write Width");
+TRANSLATE_NOOP("FullscreenUI", "Moves the arcade image left (negative) or right (positive).");
+TRANSLATE_NOOP("FullscreenUI", "Removes this game's monitor overrides.");
+TRANSLATE_NOOP("FullscreenUI", "Restore ArcadeDB Defaults");
+TRANSLATE_NOOP("FullscreenUI", "Selects MSAA or SSAA for hardware rendering.");
+TRANSLATE_NOOP("FullscreenUI", "Show Inputs");
+TRANSLATE_NOOP("FullscreenUI", "Shows the current input state for the game.");
+TRANSLATE_NOOP("FullscreenUI", "Top Crop");
+TRANSLATE_NOOP("FullscreenUI", "Clears all shaders from the current chain.");
+TRANSLATE_NOOP("FullscreenUI", "Display");
+TRANSLATE_NOOP("FullscreenUI", "Failed to load shader {}: {}");
+TRANSLATE_NOOP("FullscreenUI", "Internal");
+TRANSLATE_NOOP("FullscreenUI", "No shaders available.");
+TRANSLATE_NOOP("FullscreenUI", "Resets the settings for this shader.");
+TRANSLATE_NOOP("FullscreenUI", "Restore Shader Defaults");
+TRANSLATE_NOOP("FullscreenUI", "Selects the display or internal rendering shader chain.");
+TRANSLATE_NOOP("FullscreenUI", "Shader Chain");
+TRANSLATE_NOOP("FullscreenUI", "Use Global Setting uses the entire global chain. Enable to use this game's own chain.");
+TRANSLATE_NOOP("FullscreenUI", "A file or directory with that name already exists.");
+TRANSLATE_NOOP("FullscreenUI", "Another program changed {} after the card was inserted. Replace the file with the game's data? The other program's version will be kept as a .external.mcd file.");
+TRANSLATE_NOOP("FullscreenUI", "Card Status");
+TRANSLATE_NOOP("FullscreenUI", "Clear Card Selection");
+TRANSLATE_NOOP("FullscreenUI", "Clears the card used at startup without ejecting an inserted card.");
+TRANSLATE_NOOP("FullscreenUI", "Create Blank Card");
+TRANSLATE_NOOP("FullscreenUI", "Create Blank Memory Card");
+TRANSLATE_NOOP("FullscreenUI", "Creates a new card image and selects it for this player.");
+TRANSLATE_NOOP("FullscreenUI", "Eject");
+TRANSLATE_NOOP("FullscreenUI", "Enter a new memory card filename (.mcd or .mcr).");
+TRANSLATE_NOOP("FullscreenUI", "Enter a valid filename.");
+TRANSLATE_NOOP("FullscreenUI", "Insert");
+TRANSLATE_NOOP("FullscreenUI", "Inserted: {}");
+TRANSLATE_NOOP("FullscreenUI", "Inserts the selected card into the running game.");
+TRANSLATE_NOOP("FullscreenUI", "Keeps a backup of the externally changed file before saving the inserted card.");
+TRANSLATE_NOOP("FullscreenUI", "Memory Cards");
+TRANSLATE_NOOP("FullscreenUI", "No card inserted.");
+TRANSLATE_NOOP("FullscreenUI", "No card selected.");
+TRANSLATE_NOOP("FullscreenUI", "Player 1 Memory Card");
+TRANSLATE_NOOP("FullscreenUI", "Player 2 Memory Card");
+TRANSLATE_NOOP("FullscreenUI", "Replace File");
+TRANSLATE_NOOP("FullscreenUI", "Replace Memory Card File");
+TRANSLATE_NOOP("FullscreenUI", "Saves the card before ejecting it.");
+TRANSLATE_NOOP("FullscreenUI", "Select Memory Card");
+TRANSLATE_NOOP("FullscreenUI", "Select Memory Card Directory");
+TRANSLATE_NOOP("FullscreenUI", "The file must be a raw PlayStation memory card image (131,072 bytes).");
+TRANSLATE_NOOP("FullscreenUI", "The game is not running.");
+TRANSLATE_NOOP("FullscreenUI", "Use a .mcd or .mcr filename.");
+TRANSLATE_NOOP("FullscreenUI", "\nFix the problem and eject again.");
+TRANSLATE_NOOP("FullscreenUI", "\nNot saved: {}. The card stays inserted until it can be saved.");
+TRANSLATE_NOOP("FullscreenUI", "\nRestore the file and eject again, or use Replace File.");
+TRANSLATE_NOOP("FullscreenUI", "\nThe game's data is still on the inserted card.");
+TRANSLATE_NOOP("FullscreenUI", "\nThe game's unsaved data was written to {}.");
 // TRANSLATION-STRING-AREA-END
 #endif
