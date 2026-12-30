@@ -181,17 +181,42 @@ public final class Prefs {
         get(context).edit().putInt("aspect_ratio", value).apply();
     }
 
+    /** Touch-scale key for one orientation; portrait and landscape are sized separately. */
+    public static String touchScaleKey(boolean landscape) {
+        return landscape ? "touch_scale_landscape" : "touch_scale_portrait";
+    }
+
+    private static boolean isLandscape(Context context) {
+        return context.getResources().getConfiguration().orientation ==
+               android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+    }
+
+    /**
+     * Touch control size for the current orientation. An orientation-specific value
+     * (per-game override first, then global) wins; the shared legacy touch_scale
+     * value applies to both orientations until one of them is set separately.
+     */
     public static int getTouchScale(Context context) {
-        final Integer override = getOverrideInt("touch_scale");
-        return (override != null) ? override : get(context).getInt("touch_scale", DEFAULT_TOUCH_SCALE);
+        final String key = touchScaleKey(isLandscape(context));
+        final Integer override = getOverrideInt(key);
+        if (override != null)
+            return override;
+
+        final SharedPreferences prefs = get(context);
+        if (prefs.contains(key))
+            return prefs.getInt(key, DEFAULT_TOUCH_SCALE);
+
+        final Integer legacyOverride = getOverrideInt("touch_scale");
+        return (legacyOverride != null) ? legacyOverride : prefs.getInt("touch_scale", DEFAULT_TOUCH_SCALE);
     }
 
     public static void setTouchScale(Context context, int value) {
+        final String key = touchScaleKey(isLandscape(context));
         if (sEditingOverrides) {
-            sOverrides.put("touch_scale", Integer.toString(value));
+            sOverrides.put(key, Integer.toString(value));
             return;
         }
-        get(context).edit().putInt("touch_scale", value).apply();
+        get(context).edit().putInt(key, value).apply();
     }
 
     public static int getTouchAlpha(Context context) {

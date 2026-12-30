@@ -311,6 +311,7 @@ public final class RemotePlayViewerActivity extends Activity implements SurfaceH
     public void onConfigurationChanged(android.content.res.Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         if (mTouchControls != null) {
+            mTouchControls.setControlScale(Prefs.getTouchScale(this) / 100.0f);
             mTouchControls.setLayout(Prefs.getTouchLayout(this, mTouchGameId, isLandscape()));
             if (mControllerPreset >= 0)
                 mTouchControls.applyControllerPreset(mControllerPreset);

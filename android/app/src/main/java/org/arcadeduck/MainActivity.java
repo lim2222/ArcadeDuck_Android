@@ -386,8 +386,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void applyTouchLayout() {
         mTouchControls.setPadMode(Prefs.getPadMode(this));
         mTouchControls.setStickAsDPad(Prefs.getStickAsDPad(this));
-        mTouchControls.setButtonSkinFolder(Prefs.getButtonSkinFolder(this));
-        applyBackgroundImage();
+        // Re-reads scale/alpha/skin/background: at boot this runs after the game's
+        // overrides were loaded, whereas enterGame applied the previous game's values.
+        applyTouchSettings();
+        updateTouchSizeView();
         applyCustomScreenRect();
         mTouchControls.setLayout(Prefs.getTouchLayout(this, sCurrentGameId, isLandscape()));
         final int preset = Prefs.getControllerPreset(this, sCurrentGameId);
@@ -453,7 +455,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private void adjustTouchSize(int delta) {
         final int value = Math.max(50, Math.min(150, Prefs.getTouchScale(this) + delta));
         Prefs.setTouchScale(this, value);
-        Prefs.recordGameSettingValue(this, sCurrentGameId, "touch_scale", Integer.toString(value));
+        Prefs.recordGameSettingValue(this, sCurrentGameId, Prefs.touchScaleKey(isLandscape()),
+                                     Integer.toString(value));
         mTouchControls.setControlScale(value / 100.0f);
         updateTouchSizeView();
     }
