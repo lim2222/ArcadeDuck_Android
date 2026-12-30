@@ -781,10 +781,14 @@ std::string NormalizeCenteredControllerAxisBinding(std::string_view binding)
   return InputManager::ConvertInputBindingKeyToString(InputBindingInfo::Type::Axis, parsed.value());
 }
 
-void AddCircularAxisBindings(SettingsInterface& si, const std::string& section, u32 port)
+void AddCircularAxisBindings(SettingsInterface& si, const std::string& section, u32 port,
+                             SettingsInterface* fallback_si = nullptr)
 {
   const s32 sensitivity = std::clamp(si.GetIntValue(section.c_str(), "XSensitivity", 100), 1, 500);
-  for (const std::string& binding : si.GetStringList(section.c_str(), "TrackballX"))
+  std::vector<std::string> bindings = si.GetStringList(section.c_str(), "TrackballX");
+  if (bindings.empty() && fallback_si)
+    bindings = fallback_si->GetStringList(section.c_str(), "TrackballX");
+  for (const std::string& binding : bindings)
   {
     if (!IsSingleControllerAxisBinding(binding))
       continue;
@@ -819,9 +823,13 @@ void AddCircularAxisBindings(SettingsInterface& si, const std::string& section, 
   }
 }
 
-void AddAxisBindings(SettingsInterface& si, const std::string& section, u32 port, std::string_view key, bool x_axis)
+void AddAxisBindings(SettingsInterface& si, const std::string& section, u32 port, std::string_view key, bool x_axis,
+                      SettingsInterface* fallback_si = nullptr)
 {
-  for (const std::string& binding : si.GetStringList(section.c_str(), key.data()))
+  std::vector<std::string> bindings = si.GetStringList(section.c_str(), key.data());
+  if (bindings.empty() && fallback_si)
+    bindings = fallback_si->GetStringList(section.c_str(), key.data());
+  for (const std::string& binding : bindings)
   {
     const bool controller_axis = IsSingleControllerAxisBinding(binding);
     const std::string normalized_binding = controller_axis ? NormalizeCenteredControllerAxisBinding(binding) : binding;
@@ -833,9 +841,12 @@ void AddAxisBindings(SettingsInterface& si, const std::string& section, u32 port
 }
 
 void AddDrivingAxisBindings(SettingsInterface& si, const std::string& section, u32 port, std::string_view key,
-                            DrivingAxis axis)
+                            DrivingAxis axis, SettingsInterface* fallback_si = nullptr)
 {
-  for (const std::string& binding : si.GetStringList(section.c_str(), key.data()))
+  std::vector<std::string> bindings = si.GetStringList(section.c_str(), key.data());
+  if (bindings.empty() && fallback_si)
+    bindings = fallback_si->GetStringList(section.c_str(), key.data());
+  for (const std::string& binding : bindings)
   {
     const std::string normalized_binding =
       (axis == DrivingAxis::Steering) ? NormalizeCenteredControllerAxisBinding(binding) : binding;
@@ -1454,7 +1465,7 @@ void RegisterBindings(SettingsInterface& binding_si, SettingsInterface& operator
           AddDigitalBindings(si, section, port, "TrackballRight", fallback_si);
         }
         if (state.input_mode != "NativeRawInputDevice")
-          AddAxisBindings(si, section, port, "TrackballX", true);
+          AddAxisBindings(si, section, port, "TrackballX", true, fallback_si);
       }
     }
     if (state.type == Arcade::ArcadeControllerType::Trackball)
@@ -1468,8 +1479,8 @@ void RegisterBindings(SettingsInterface& binding_si, SettingsInterface& operator
       }
       else
       {
-        AddAxisBindings(si, section, port, "TrackballX", true);
-        AddAxisBindings(si, section, port, "TrackballY", false);
+        AddAxisBindings(si, section, port, "TrackballX", true, fallback_si);
+        AddAxisBindings(si, section, port, "TrackballY", false, fallback_si);
       }
     }
     else if (state.type == Arcade::ArcadeControllerType::Turntable)
@@ -1485,9 +1496,9 @@ void RegisterBindings(SettingsInterface& binding_si, SettingsInterface& operator
       {
         state.circular_axis = si.GetBoolValue(section.c_str(), "CircularAxis", false);
         if (state.circular_axis)
-          AddCircularAxisBindings(si, section, port);
+          AddCircularAxisBindings(si, section, port, fallback_si);
         else
-          AddAxisBindings(si, section, port, "TrackballX", true);
+          AddAxisBindings(si, section, port, "TrackballX", true, fallback_si);
       }
     }
     else if (state.type == Arcade::ArcadeControllerType::Lightgun)
@@ -1502,8 +1513,8 @@ void RegisterBindings(SettingsInterface& binding_si, SettingsInterface& operator
       }
       else
       {
-        AddAxisBindings(si, section, port, "GunX", true);
-        AddAxisBindings(si, section, port, "GunY", false);
+        AddAxisBindings(si, section, port, "GunX", true, fallback_si);
+        AddAxisBindings(si, section, port, "GunY", false, fallback_si);
       }
     }
     else if (state.type == Arcade::ArcadeControllerType::Driving)
@@ -1525,11 +1536,11 @@ void RegisterBindings(SettingsInterface& binding_si, SettingsInterface& operator
         }
         else
         {
-          AddDrivingAxisBindings(si, section, port, "Accelerator", DrivingAxis::Accelerator);
+          AddDrivingAxisBindings(si, section, port, "Accelerator", DrivingAxis::Accelerator, fallback_si);
         }
         continue;
       }
-      AddDrivingAxisBindings(si, section, port, "Steering", DrivingAxis::Steering);
+      AddDrivingAxisBindings(si, section, port, "Steering", DrivingAxis::Steering, fallback_si);
       if (use_buttons_as_axis)
       {
         AddDrivingSteeringButtonBindings(si, section, port, "SteeringLeft", false);
@@ -1548,7 +1559,7 @@ void RegisterBindings(SettingsInterface& binding_si, SettingsInterface& operator
 
         const char* button_key = use_buttons_as_axis && layout ?
           Arcade::GetArcadePedalButtonKey(layout->layout_key, key) : nullptr;
-        AddDrivingAxisBindings(si, section, port, key, axis);
+        AddDrivingAxisBindings(si, section, port, key, axis, fallback_si);
         if (button_key)
           AddDrivingPedalButtonBindings(si, section, port, button_key, axis);
       };
