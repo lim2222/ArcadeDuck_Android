@@ -1508,6 +1508,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void showSettings(boolean perGame) {
+        showSettings(perGame, false);
+    }
+
+    private void showSettings(boolean perGame, boolean restoreScroll) {
+        final int scrollPosition = (restoreScroll && mSettingsView != null) ?
+                                       mSettingsView.getScrollPosition() : 0;
         if (mSettingsView != null && mSettingsView.getParent() == mRoot)
             mRoot.removeView(mSettingsView);
 
@@ -1628,6 +1634,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         mRoot.addView(mSettingsView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                                                                  FrameLayout.LayoutParams.MATCH_PARENT));
+        mSettingsView.restoreScrollPosition(scrollPosition);
         mLibraryView.setVisibility(View.GONE);
         if (mSetupView != null)
             mSetupView.setVisibility(View.GONE);
@@ -2008,7 +2015,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void refreshSettingsView() {
-        showSettings(mGameSettingsId != null);
+        // Rebuilding the screen after a change (skin, background, driver, ...)
+        // keeps the list where the user left it instead of jumping to the top.
+        showSettings(mGameSettingsId != null, true);
     }
 
     private void importDriver() {

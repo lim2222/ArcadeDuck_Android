@@ -72,6 +72,7 @@ public final class SettingsView extends FrameLayout {
     }
 
     private final Listener mListener;
+    private ScrollView mScrollView;
     private final TextView[] mMemoryCardLabels = new TextView[2];
     private TextView mExtraButtonSummary;
 
@@ -110,6 +111,7 @@ public final class SettingsView extends FrameLayout {
 
         // Content.
         final ScrollView scroll = new ScrollView(context);
+        mScrollView = scroll;
         final LinearLayout content = new LinearLayout(context);
         content.setOrientation(LinearLayout.VERTICAL);
         final int padding = Ui.dp(context, 20);
@@ -446,6 +448,17 @@ public final class SettingsView extends FrameLayout {
                                        Ui.TEXT_SECONDARY, false);
         about.setPadding(0, Ui.dp(context, 10), 0, Ui.dp(context, 10));
         aboutCard.addView(about);
+    }
+
+    /** Current scroll position of the settings list, for surviving a rebuild. */
+    public int getScrollPosition() {
+        return (mScrollView != null) ? mScrollView.getScrollY() : 0;
+    }
+
+    /** Restores a scroll position captured from the previous incarnation of this screen. */
+    public void restoreScrollPosition(int scrollY) {
+        if (mScrollView != null && scrollY > 0)
+            mScrollView.post(() -> mScrollView.scrollTo(0, scrollY));
     }
 
     /** Re-reads the configured cards, e.g. after a create, import or erase. */
