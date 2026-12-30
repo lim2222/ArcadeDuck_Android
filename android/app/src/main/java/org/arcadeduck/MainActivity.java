@@ -136,6 +136,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView mOsdButton;
     private TextView mTouchSizeView;
     private TextView mRemotePlayButton;
+    private TextView mSettingsMenuButton;
+    private boolean mSettingsFromGame;
     private TextView mRemotePlayInfoView;
     private TextView mRemotePlaySizeButton;
     private RemotePlayVideoEncoder mVideoEncoder;
@@ -722,6 +724,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mTouchPadSlot = 1;
         NativeBridge.setTouchPlayer(1);
         mNetplayPeer = new NetplayPeer();
+        updateSettingsMenuButton();
         mNetplayPeer.startHost(getNetplayStateFile(), mPendingNetplayCode,
                                createNetplayListener(mNetplayPeer));
         mPendingNetplayCode = null;
@@ -880,6 +883,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         peer.setInputDelayOverride(mPendingNetplayDelay);
         mPendingNetplayDelay = -1;
         mNetplayPeer = peer;
+        updateSettingsMenuButton();
         mPendingJoinPeer = peer;
         peer.join(host, port, code, gameId, getNetplayStateFile(), createNetplayListener(peer),
                   hostGameId -> {
@@ -901,6 +905,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         if (joinPeer != null && joinPeer != peer)
             joinPeer.notifyGameBooted(false);
         NativeBridge.setTouchPlayer(Prefs.getPlayAsP2(this) ? 2 : 1);
+        updateSettingsMenuButton();
     }
 
     /** Runs the action now, or once the local-network permission is granted. Returns true if it ran now. */
@@ -931,6 +936,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 mRemotePlayInfoView.setVisibility(View.GONE);
             }
         }
+        updateSettingsMenuButton();
     }
 
     private void togglePlayAsP2() {
@@ -1508,6 +1514,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mSettingsView = new SettingsView(this, new SettingsView.Listener() {
             @Override
             public void onClose() {
+                if (mSettingsFromGame) {
+                    finishInGameSettings();
+                    return;
+                }
                 if (mGameSettingsId != null) {
                     final java.util.Map<String, String> values = Prefs.endOverrideSession();
                     GameSettingsStore.save(MainActivity.this, mGameSettingsId, values);
@@ -2205,6 +2215,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         addMenuAction(content, R.string.menu_load_state, false, v -> loadState());
         addMenuAction(content, R.string.menu_edit_controls, false, v -> startEditingControls());
         addMenuAction(content, R.string.menu_edit_screen, false, v -> startEditingScreen());
+        mSettingsMenuButton = addMenuAction(content, R.string.menu_settings, false, v -> openInGameSettings());
+        updateSettingsMenuButton();
         mHapticsButton = addMenuAction(content, R.string.menu_haptics_on, false, v -> toggleHaptics());
         updateHapticsButton();
         mOsdButton = addMenuAction(content, R.string.menu_osd_on, false, v -> toggleOsd());
@@ -2334,6 +2346,57 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         return button;
     }
 
+    /** LAN Play and Remote Play own every input on this device, so settings are locked then. */
+    private boolean isSessionActiveForSettings() {
+        return RemotePlayHost.getInstance().isRunning() || mNetplayPeer != null || mPendingJoinPeer != null;
+    }
+
+    private void updateSettingsMenuButton() {
+        if (mSettingsMenuButton != null)
+            setSubOptionEnabled(mSettingsMenuButton, !isSessionActiveForSettings());
+    }
+
+    /** Opens this game's settings while the game stays paused behind them. */
+    private void openInGameSettings() {
+        if (isSessionActiveForSettings() || sCurrentGameId == null)
+            return;
+
+        if (mGameSettingsId != null)
+            Prefs.endOverrideSession();
+        mGameSettingsId = sCurrentGameId;
+        Prefs.beginOverrideSession(GameSettingsStore.load(this, sCurrentGameId));
+        mSettingsFromGame = true;
+        showSettings(true);
+    }
+
+    /** Ends an in-game settings session: saves, reloads the game's values and resumes. */
+    private void finishInGameSettings() {
+        java.util.Map<String, String> values = null;
+        if (mGameSettingsId != null) {
+            values = Prefs.endOverrideSession();
+            GameSettingsStore.save(this, mGameSettingsId, values);
+            mGameSettingsId = null;
+        }
+        mSettingsFromGame = false;
+        if (values != null)
+            Prefs.loadOverrides(values);
+
+        if (mSettingsView != null)
+            mSettingsView.setVisibility(View.GONE);
+        nativeHandler().post(() -> applyNativePreferences());
+        applyTouchLayout();
+        applyTouchSettings();
+        applyOsdSettings();
+        applyDisplayAspectRatio();
+        applyDisplayAlignment();
+
+        mTouchControls.setVisibility(View.VISIBLE);
+        if (sBooted)
+            mEdgeSwipeZone.setVisibility(View.VISIBLE);
+        nativeHandler().post(() -> NativeBridge.setPaused(false));
+        restartTouchAutoHide();
+    }
+
     private void openMenu() {
         if (mMenuOverlay.getVisibility() == View.VISIBLE)
             return;
@@ -2343,6 +2406,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         mVolume = Prefs.getVolume(this);
         mMuted = Prefs.getMuted(this);
         mMenuStatusView.setText("");
+        updateSettingsMenuButton();
         updateVolumeViews();
         mEdgeSwipeZone.setVisibility(View.GONE);
         showMenuDrawer(true);
@@ -4259,6 +4323,8 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             finishEditingControls();
         } else if (mMenuOverlay.getVisibility() == View.VISIBLE) {
             closeMenu();
+        } else if (mSettingsView != null && mSettingsView.getVisibility() == View.VISIBLE && mSettingsFromGame) {
+            finishInGameSettings();
         } else if (mSettingsView != null && mSettingsView.getVisibility() == View.VISIBLE) {
             // Leaving without Done discards the per-game edits.
             if (mGameSettingsId != null) {
